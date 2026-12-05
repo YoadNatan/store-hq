@@ -282,7 +282,8 @@ async function ensureSeed() {
   try {
     // Only the batches this deployment doesn't have yet, so older items don't overwrite later changes.
     const have = done ? Number(done.version) || 0 : 0;
-    const items = [...(have < 2 ? ITEMS : []), ...(have < 3 ? V3 : []), ...(have < 4 ? V4 : [])];
+    // V3 links to tasks by title; on a fresh store some of them don't exist, so those links stay empty.
+    const items = [...(have < 2 ? ITEMS : []), ...(have < 3 ? V3.map((it) => ({ ...it, optional_refs: true })) : []), ...(have < 4 ? V4 : [])];
     const r = await M.importRecords(items, "import");
     // v4 brings the competitor scout agent (once; install() skips an agent that's already there).
     if (have < 4) await require("./agents.js").install("competitor_scout", "import").catch((e) => r.errors.push({ type: "agent", error: e.message }));
