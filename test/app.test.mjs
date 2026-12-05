@@ -156,7 +156,22 @@ test("tick needs the cron secret outside dev", async () => {
   assert.equal((await req("/api/tick")).status, 401);
   const r = await req("/api/tick", { headers: { authorization: "Bearer s3cret" } });
   assert.equal(r.status, 200);
+  assert.equal(r.json.mode, "daily");
+  const f = await req("/api/tick?mode=frequent", { headers: { authorization: "Bearer s3cret" } });
+  assert.equal(f.status, 200);
+  assert.equal(f.json.mode, "frequent");
+  // the daily tick that follows an hourly one waits for each agent's hour too
+  const d = await req("/api/tick", { headers: { authorization: "Bearer s3cret" } });
+  assert.equal(d.json.mode, "frequent");
   delete process.env.CRON_SECRET;
+});
+
+test("frequent mode waits for each agent's hour (Israel time)", async () => {
+  const { createRequire } = await import("node:module");
+  const AG = createRequire(import.meta.url)("../api/_lib/agents.js");
+  const early = new Date("2026-12-07T03:30:00Z"); // 05:30 in Israel
+  assert.equal((await AG.due(early, true)).length, 0);
+  assert.ok((await AG.due(early, false)).length > 0);
 });
 
 test("shopify webhook: bad HMAC refused, good one upserts the order without customer details", async () => {
