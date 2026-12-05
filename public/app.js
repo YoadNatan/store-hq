@@ -1902,7 +1902,7 @@ async function checkCompetitor(id, btn, after) {
   const old = [...btn.childNodes];
   btn.disabled = true; btn.replaceChildren(h("span", { class: "spin" }), "בודק…");
   try {
-    const r = await tool("competitor_check", { id });
+    const r = await tool("competitor_check", { id, intel: true });
     if (r.ok) toast(r.changes && r.changes[0] ? r.changes[0] : "נבדק");
     else toast(r.action ? `האתר חוסם קריאה מהשרת. הוכנה בדיקה בדפדפן (${r.action}) במסך "מוכן לביצוע".` : r.why || "הבדיקה לא הצליחה", { bad: !r.action, ms: 8000 });
     if (after) after();
@@ -1962,7 +1962,7 @@ async function competitorView(c, shown, ctx) {
     k("איום", c.threat ? `${c.threat}/5` : "–")));
   out.push(h("div", { class: "row-flex wrap" }, FLAG_FIELDS.map(([f, l]) => h("span", { class: `tag ${c[f] === "yes" || c[f] === "free" || c[f] === "interactive" ? "good" : ""}` }, `${l}: ${label(c[f] || "unknown")}`)),
     c.free_shipping_over != null ? h("span", { class: "tag" }, `משלוח חינם מעל ${money(c.free_shipping_over)}`) : null));
-  ["ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count"].forEach((f) => shown.add(f));
+  ["ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "intel_status", "fb_page", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count"].forEach((f) => shown.add(f));
   const intelK = [
     k("הזמנות בחודש (הערכה)", c.est_orders_month != null ? `~${fmt(c.est_orders_month)}` : "–"),
     k("מכירות בחודש (הערכה)", c.est_revenue_month != null ? `~${money(c.est_revenue_month)}` : "–"),
@@ -1976,7 +1976,7 @@ async function competitorView(c, shown, ctx) {
   out.push(h("div", { class: "block" }, h("h4", {}, "מודיעין: מכירות, מודעות ותנועה"), h("div", { class: "kpis" }, intelK),
     c.sales_signals ? h("div", { class: "card" }, md(c.sales_signals)) : null,
     c.ads_formats || c.ads_angles ? h("p", { class: "small" }, [c.ads_formats ? `פורמטים: ${c.ads_formats}` : null, c.ads_angles ? `סוגי הוק: ${c.ads_angles}` : null].filter(Boolean).join(" · ")) : null,
-    h("p", { class: "xs faint" }, [c.ads_checked ? `מודעות נבדקו ${ago(c.ads_checked)}` : "המודעות עוד לא נבדקו (פעולה שבועית במסך \"מוכן לביצוע\")", c.traffic_source ? `ביקורים: ${c.traffic_source}` : null, c.followers != null ? `${fmt(c.followers)} עוקבים` : null].filter(Boolean).join(" · "))));
+    h("p", { class: "xs faint" }, [c.intel_status || (c.ads_checked ? `מודעות נבדקו ${ago(c.ads_checked)}` : "המודעות עוד לא נבדקו"), c.traffic_source ? `ביקורים: ${c.traffic_source}` : null, c.followers != null ? `${fmt(c.followers)} עוקבים` : null].filter(Boolean).join(" · "))));
   if (c.changes) out.push(h("div", { class: "block" }, h("h4", {}, `מה השתנה${c.last_checked ? ` · ${ago(c.last_checked)}` : ""}`), h("div", { class: "card" }, md(c.changes)), c.check_status ? h("p", { class: "xs faint" }, c.check_status) : null));
   const hist = Array.isArray(c.history) ? c.history : [];
   if (hist.length > 1) out.push(h("div", { class: "block" }, h("h4", {}, "היסטוריה"), h("div", { class: "tbl" }, h("table", {},

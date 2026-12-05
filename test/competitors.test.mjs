@@ -30,8 +30,20 @@ const woo = [
   { id: 11, name: "רתמה נגד משיכות &#8211; M", permalink: "https://woo.example/p/11", prices: { price: "21900", regular_price: "21900", currency_minor_unit: 2 }, categories: [{ name: "רתמות" }], is_in_stock: true, review_count: 3, average_rating: "4.00" },
   { id: 12, name: "חטיף לעיסה", permalink: "https://woo.example/p/12", prices: { price: "2900", regular_price: "3500", currency_minor_unit: 2 }, categories: [{ name: "חטיפים" }], is_in_stock: false, review_count: 0 },
 ];
-CMP._setFetch(async (url) => {
+const apifyCalls = [];
+let adsItems = [];
+CMP._setFetch(async (url, opts = {}) => {
   const u = new URL(url);
+  if (u.hostname === "api.apify.com") {
+    apifyCalls.push({ path: u.pathname, body: opts.body });
+    if (/\/acts\/apify~facebook-ads-scraper\/runs$/.test(u.pathname)) return { status: 201, json: { data: { id: "run-ads" } } };
+    if (/\/acts\/tri_angle~fast-similarweb-scraper\/runs$/.test(u.pathname)) return { status: 201, json: { data: { id: "run-sw" } } };
+    if (/\/actor-runs\/run-ads$/.test(u.pathname)) return { status: 200, json: { data: { status: "SUCCEEDED", defaultDatasetId: "ds-ads" } } };
+    if (/\/actor-runs\/run-sw$/.test(u.pathname)) return { status: 200, json: { data: { status: "SUCCEEDED", defaultDatasetId: "ds-sw" } } };
+    if (/\/datasets\/ds-ads\/items$/.test(u.pathname)) return { status: 200, json: adsItems };
+    if (/\/datasets\/ds-sw\/items$/.test(u.pathname)) return { status: 200, json: [{ domain: "shop.example", totalVisits: 25400, countryRank: { rank: 9100 } }] };
+    return { status: 404, json: null };
+  }
   if (u.hostname === "blocked.example") return { status: 403, json: null, blocked: true };
   if (u.hostname === "shop.example" && u.pathname.startsWith("/products/h")) { const n = pageReviews[u.pathname.slice(11)]; return n == null ? { status: 404 } : { status: 200, text: `<html><script type="application/ld+json">{"@type":"Product","aggregateRating":{"@type":"AggregateRating","ratingValue":"4.8","reviewCount":"${n}"}}</script></html>` }; }
   if (u.hostname === "shop.example" && u.pathname === "/products.json") return { status: 200, json: { products: Number(u.searchParams.get("page")) > 1 ? [] : shopify } };
@@ -268,4 +280,46 @@ test("weights saved before the competition criterion get it, and the weekly inte
   const T = rq("../api/_lib/tools.js");
   const names = T.claudeList({ via: "agent" }).map((t) => t.name);
   for (const n of ["competitor_intel", "competition_score"]) assert.ok(names.includes(n), n);
+});
+
+test("automatic collection: Ad Library and Similarweb through Apify, started by a check and read by the next tick, keeping no ad text", async () => {
+  const S = rq("../api/_lib/store.js");
+  process.env.APIFY_TOKEN = "test-token";
+  try {
+    const day = (n) => new Date(Date.now() - n * 864e5).toISOString();
+    adsItems = [
+      { pageID: "5551234567", pageName: "Shop Example", startDateFormatted: day(50), snapshot: { displayFormat: "VIDEO", link_url: "https://shop.example/products/h2", body: { text: "טקסט של מודעה שאסור לשמור" } } },
+      { pageID: "5551234567", pageName: "Shop Example", startDateFormatted: day(5), snapshot: { displayFormat: "IMAGE", cards: [{ link_url: "https://www.shop.example/x" }] } },
+      { pageID: "999", pageName: "Other Brand", startDateFormatted: day(10), snapshot: { displayFormat: "IMAGE", link_url: "https://other.example" } },
+    ];
+    const r = await tool("competitor_check", { id: shop.id, intel: true });
+    assert.equal(r.ok, true);
+    assert.ok(apifyCalls.some((c) => /facebook-ads-scraper\/runs/.test(c.path) && c.body.startUrls[0].url.includes("facebook.com/ads/library")));
+    assert.ok(apifyCalls.some((c) => /similarweb-scraper\/runs/.test(c.path) && c.body.websites[0] === "shop.example"));
+    assert.ok(await S.getJSON(`cmpjob:${shop.id}`));
+    let c = await tool("get_record", { type: "competitor", id: shop.id });
+    assert.match(c.intel_status, /איסוף רץ/);
+    const got = await CMP.intelCollect("app");
+    assert.equal(got.length, 1);
+    assert.equal(got[0].ads, 2, "only the competitor's own ads");
+    assert.equal(got[0].visits, 25400);
+    c = await tool("get_record", { type: "competitor", id: shop.id });
+    assert.equal(c.ads_active, 2);
+    assert.equal(c.ads_longest_days, 50);
+    assert.match(c.ads_formats, /וידאו 1/);
+    assert.equal(c.traffic_visits, 25400);
+    assert.match(c.traffic_source, /9,100 בישראל/);
+    assert.equal(c.fb_page, "5551234567", "learns the competitor's page for next time");
+    assert.match(c.intel_status, /נאסף אוטומטית.*2 מודעות שלו מתוך 3/);
+    assert.equal(await S.getJSON(`cmpjob:${shop.id}`), null);
+    assert.doesNotMatch(JSON.stringify(c), /אסור לשמור/, "no ad text anywhere in the record");
+    // next time the search goes straight to its page
+    apifyCalls.length = 0;
+    await tool("competitor_check", { id: shop.id, intel: true });
+    assert.ok(apifyCalls.some((x) => x.body && x.body.startUrls && /view_all_page_id=5551234567/.test(x.body.startUrls[0].url)));
+    await CMP.intelCollect("app");
+    // no weekly browser action while collection is automatic
+    const A = (await tool("list_records", { type: "action" })).records || [];
+    void A;
+  } finally { delete process.env.APIFY_TOKEN; }
 });

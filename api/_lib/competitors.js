@@ -217,6 +217,8 @@ async function check(id, o = {}, by) {
     const why = cat.blocked ? `חסום (${(cat.tried || []).map((t) => t.status).join("/")})` : "לא נמצא קטלוג Shopify או WooCommerce ציבורי";
     const action = cat.blocked ? await browserTask({ ...c, ...extra }, why) : null;
     await M.setSystem("competitor", id, { ...extra, last_checked: at, check_status: action ? `${why}: הוכנה בדיקה בדפדפן ${action.id}` : why }, by || "app");
+    // The Ad Library and Similarweb don't depend on the site letting us in.
+    if (autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...extra }, by).catch(() => null);
     return { id, name: c.name, ok: false, blocked: !!cat.blocked, why, action: action ? action.id : null };
   }
 
@@ -279,6 +281,8 @@ async function check(id, o = {}, by) {
   await M.setSystem("competitor", id, fields, by || "app");
   await S.setJSON(`cmpsnap:${id}`, { at, partial: !!cat.partial, items: cat.items.map(({ key, title, price, compare, type, url, created, in_stock, reviews: rv }) => ({ key, title, price, compare, type, url, created, in_stock, reviews: rv ?? null })) });
   await refreshMarkets(c, by);
+  // Ads and traffic: started now, read by a later tick.
+  if (autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...fields }, by).catch(() => null);
   // A browser check that came back closes its prepared action.
   if (cat.via === "browser") {
     const a = (await M.list("action")).find((x) => x.title === `בדיקת מתחרה בדפדפן: ${c.name}` && x.status !== "done");
@@ -381,6 +385,139 @@ async function intel(id, o = {}, by) {
   return { id, name: c.name, ...fields, ads_history: undefined, alerts: lines };
 }
 
+// ---------- automatic collection from the server (Apify, when APIFY_TOKEN is set) ----------
+// The owner chose (5.12.2026) to collect the Ad Library and traffic estimates automatically, logged out, through Apify:
+// apify/facebook-ads-scraper (public Ad Library) and tri_angle/fast-similarweb-scraper (public Similarweb estimates).
+// A run is started on one tick and read on a later one (runs take minutes; a tick has seconds). From the ads only the
+// start date, the format and the hook type are kept: the text is read in memory by Claude (Haiku) to name the hook type
+// and is never stored.
+const ADS_ACTOR = "apify~facebook-ads-scraper";
+const TRAFFIC_ACTOR = "tri_angle~fast-similarweb-scraper";
+const ADS_LIMIT = 30; // ≈ $0.17 a competitor a week on Apify's free tier; the count beyond it comes from totalCount
+async function apify(path, body) {
+  const tok = process.env.APIFY_TOKEN;
+  const url = `https://api.apify.com/v2/${path}`;
+  if (fetcher) return fetcher(url, { apify: true, body });
+  const r = await fetch(url, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, json: await r.json().catch(() => null) };
+}
+const autoOn = () => !!process.env.APIFY_TOKEN;
+const ilTime = (iso) => new Date(iso || Date.now()).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+function adsUrl(c) {
+  const page = String(c.fb_page || "");
+  if (/^https:\/\/(www\.)?facebook\.com\//.test(page)) return page;
+  if (/^\d{5,}$/.test(page)) return `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=IL&media_type=all&search_type=page&view_all_page_id=${page}`;
+  return c.ad_library_url || ADLIB(domainOf(c.url) || c.name);
+}
+async function intelStart(c, by) {
+  if (!autoOn()) return null;
+  const job = { at: now(), runs: {} };
+  const a = await apify(`acts/${ADS_ACTOR}/runs`, { startUrls: [{ url: adsUrl(c) }], resultsLimit: ADS_LIMIT, activeStatus: "active" });
+  if (a.json && a.json.data && a.json.data.id) job.runs.ads = a.json.data.id;
+  const d = domainOf(c.url);
+  if (d) { const t = await apify(`acts/${TRAFFIC_ACTOR}/runs`, { websites: [d] }); if (t.json && t.json.data && t.json.data.id) job.runs.traffic = t.json.data.id; }
+  if (!Object.keys(job.runs).length) { await M.setSystem("competitor", c.id, { intel_status: `האיסוף לא התחיל (Apify ${a.status})` }, by || "app"); return null; }
+  await S.setJSON(`cmpjob:${c.id}`, job);
+  await M.setSystem("competitor", c.id, { intel_status: `איסוף רץ מ-${ilTime(job.at)}` }, by || "app");
+  return job;
+}
+const words = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+function adLinks(ad) {
+  const sn = ad.snapshot || {};
+  return [sn.link_url, sn.linkUrl, sn.caption, ...(Array.isArray(sn.cards) ? sn.cards.flatMap((x) => [x.link_url, x.linkUrl, x.caption]) : [])].filter(Boolean).map(String);
+}
+// The competitor's own ads among a keyword search's results: by its domain in the ad's link or its name as the page.
+function ownAds(c, items) {
+  const d = domainOf(c.url);
+  const nameW = words(c.name);
+  return items.filter((ad) => {
+    if (!ad || ad.error) return false;
+    if (/view_all_page_id|facebook\.com\/(?!ads)/.test(adsUrl(c))) return true;
+    if (d && adLinks(ad).some((l) => l.toLowerCase().includes(d))) return true;
+    const pw = words(ad.pageName);
+    return nameW.length && nameW.every((w) => pw.includes(w));
+  });
+}
+const FORMAT_OF = { VIDEO: "video", IMAGE: "image", CAROUSEL: "carousel", DCO: "carousel", DPA: "carousel" };
+function adText(ad) {
+  const sn = ad.snapshot || {};
+  const b = sn.body && (sn.body.text || (sn.body.markup && sn.body.markup.__html));
+  return [sn.title, b, ...(Array.isArray(sn.cards) ? sn.cards.map((x) => x.body || x.title) : [])].filter(Boolean).join(" · ").replace(/<[^>]+>/g, " ").slice(0, 600);
+}
+// The hook type of each ad (one of ANGLES), named by Claude from the ad's text in memory. null where unclear or no key.
+async function anglesOf(texts) {
+  if (!texts.length || !process.env.ANTHROPIC_API_KEY) return texts.map(() => null);
+  try {
+    const c = require("./agents.js").anthropic();
+    const res = await c.messages.create({
+      model: "claude-haiku-5-5", max_tokens: 1500,
+      system: `Classify each ad's opening hook into exactly one type: ${ANGLES().join(", ")}. Reply only with the types, in order. Do not quote or repeat the ads.`,
+      messages: [{ role: "user", content: texts.map((t, i) => `<ad n="${i + 1}">${t}</ad>`).join("\n") }],
+      output_config: { format: { type: "json_schema", schema: { type: "object", properties: { types: { type: "array", items: { type: "string", enum: ANGLES() } } }, required: ["types"], additionalProperties: false } } },
+    });
+    const t = JSON.parse(res.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    return texts.map((_, i) => (t.types && t.types[i]) || null);
+  } catch { return texts.map(() => null); }
+}
+function trafficOf(items) {
+  const it = (items || []).find((x) => x && !x.error) || null;
+  if (!it) return null;
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null);
+  let visits = n(it.totalVisits) ?? n(it.visits) ?? n(it.monthlyVisits) ?? n(it.engagements && (it.engagements.visits || it.engagements.Visits)) ?? n(it.engagments && it.engagments.visits);
+  const est = it.estimatedMonthlyVisits || it.EstimatedMonthlyVisits;
+  if (visits == null && est && typeof est === "object") { const keys = Object.keys(est).sort(); visits = n(est[keys[keys.length - 1]]); }
+  const rank = it.globalRank && typeof it.globalRank === "object" ? n(it.globalRank.rank ?? it.globalRank.Rank) : n(it.globalRank);
+  const crank = it.countryRank && typeof it.countryRank === "object" ? n(it.countryRank.rank ?? it.countryRank.Rank) : n(it.countryRank);
+  return { visits, rank, crank };
+}
+async function runItems(runId) {
+  const r = await apify(`actor-runs/${runId}`);
+  const st = r.json && r.json.data && r.json.data.status;
+  if (!st || st === "READY" || st === "RUNNING") return { pending: true };
+  if (st !== "SUCCEEDED") return { failed: st };
+  const ds = r.json.data.defaultDatasetId;
+  const items = await apify(`datasets/${ds}/items?clean=true&limit=${ADS_LIMIT + 20}`);
+  return { items: Array.isArray(items.json) ? items.json : [] };
+}
+// Read finished runs into the records. Called by the clock before new checks.
+async function intelCollect(by) {
+  const out = [];
+  for (const c of (await M.list("competitor")).filter((x) => x.status !== "ignored")) {
+    const job = await S.getJSON(`cmpjob:${c.id}`);
+    if (!job) continue;
+    const done = {};
+    let pending = false;
+    for (const [k, id] of Object.entries(job.runs || {})) { done[k] = await runItems(id).catch((e) => ({ failed: e.message })); if (done[k].pending) pending = true; }
+    const old = Date.now() - Date.parse(job.at) > 45 * 60e3;
+    if (pending && !old) continue;
+    const o = { source: "auto" };
+    const notes = [];
+    if (done.ads && done.ads.items) {
+      const mine = ownAds(c, done.ads.items);
+      const texts = mine.map(adText);
+      const angles = await anglesOf(texts);
+      o.ads = mine.map((ad, i) => ({
+        started: String(ad.startDateFormatted || (ad.startDate ? new Date(ad.startDate * 1000).toISOString() : "")).slice(0, 10) || null,
+        format: FORMAT_OF[String((ad.snapshot && ad.snapshot.displayFormat) || "").toUpperCase()] || "other",
+        angle: angles[i],
+      }));
+      const total = Math.max(0, ...mine.map((ad) => Number(ad.totalCount) || 0));
+      o.ads_active = /view_all_page_id/.test(adsUrl(c)) && total > mine.length ? total : mine.length;
+      const pages = [...new Set(mine.map((ad) => ad.pageID || ad.pageId).filter(Boolean))];
+      if (!c.fb_page && pages.length === 1) await M.setSystem("competitor", c.id, { fb_page: pages[0] }, by || "app");
+      notes.push(`${mine.length} מודעות שלו מתוך ${done.ads.items.filter((x) => !x.error).length} שנמצאו`);
+    } else if (done.ads) notes.push(`מודעות: ${done.ads.failed || "לא הסתיים"}`);
+    const tr = done.traffic && done.traffic.items ? trafficOf(done.traffic.items) : null;
+    if (tr && tr.visits != null) { o.traffic_visits = tr.visits; o.traffic_source = `Similarweb (אוטומטי)${tr.crank ? `, מקום ${tr.crank.toLocaleString("en-US")} בישראל` : ""}`; }
+    else if (done.traffic) notes.push(done.traffic.items ? "Similarweb: אין נתוני תנועה (אתר קטן)" : `תנועה: ${done.traffic.failed || "לא הסתיים"}`);
+    await S.del(`cmpjob:${c.id}`);
+    const r = await intel(c.id, o, by || "app").catch((e) => ({ error: e.message }));
+    await M.setSystem("competitor", c.id, { intel_status: `נאסף אוטומטית ${ilTime()}${notes.length ? `: ${notes.join(" · ")}` : ""}` }, by || "app");
+    out.push({ id: c.id, ads: o.ads_active ?? null, visits: o.traffic_visits ?? null, error: r.error || null });
+  }
+  return out;
+}
+
 // One weekly look for every competitor at once: the Ad Library and a public traffic estimate, in the owner's browser.
 const INTEL_TITLE = "מודיעין מתחרים שבועי: מודעות ותנועה";
 const SIMILARWEB = (d) => `https://www.similarweb.com/website/${d}/`;
@@ -473,6 +610,7 @@ async function refreshMarkets(c, by) {
 // The clock: competitors whose check is due, oldest first, while there's time (a few seconds each).
 async function checkDue(budgetMs, by) {
   const t0 = Date.now();
+  if (autoOn()) await intelCollect(by).catch(() => null);
   const rows = (await M.list("competitor")).filter((c) => c.url && c.status !== "ignored")
     .filter((c) => !c.last_checked || Date.now() - Date.parse(c.last_checked) >= (Number(c.check_days) || 7) * 864e5 - 3600e3)
     .sort((a, b) => String(a.last_checked || "").localeCompare(String(b.last_checked || "")));
@@ -482,7 +620,7 @@ async function checkDue(budgetMs, by) {
     const r = await check(c.id, {}, by || "app").catch((e) => ({ id: c.id, ok: false, error: e.message }));
     out.push({ id: c.id, ok: r.ok, changed: r.ok ? (r.new_focus || []).length + (r.price_moves || []).length : 0, blocked: !!r.blocked });
   }
-  await intelTask(false).catch(() => null);
+  if (!autoOn()) await intelTask(false).catch(() => null);
   return out;
 }
 
@@ -528,4 +666,4 @@ async function compare(productId) {
   return { product: { id: p.id, name: p.name }, ours, competitors: theirs, insights, market: m };
 }
 
-module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, market, marketOf, reviewsIn, estimateSales };
+module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, intelStart, intelCollect, ownAds, trafficOf, market, marketOf, reviewsIn, estimateSales };
