@@ -15,8 +15,10 @@ module.exports = async (req, res) => {
     await require("./_lib/seed.js").ensureSeed();
     await require("./_lib/notify.js").digest().catch((e) => console.error("digest:", e && e.message));
     const follow_ups = (await require("./_lib/actions.js").followUps("app").catch((e) => { console.error("follow-ups:", e && e.message); return []; })).length;
-    const r = await AG.tick(250000, { frequent: H.query(req).mode === "frequent" });
-    return H.send(res, 200, { ok: true, ...r, follow_ups, ms: Date.now() - t0 });
+    // Competitors whose weekly check is due: plain catalogue reads, no Claude (up to ~40s of the tick).
+    const competitors = (await require("./_lib/competitors.js").checkDue(40000, "app").catch((e) => { console.error("competitors:", e && e.message); return []; })).length;
+    const r = await AG.tick(250000 - (Date.now() - t0), { frequent: H.query(req).mode === "frequent" });
+    return H.send(res, 200, { ok: true, ...r, follow_ups, competitors, ms: Date.now() - t0 });
   } catch (e) {
     console.error("tick:", e && e.message);
     return H.send(res, 500, { ok: false, error: e && e.message ? e.message.slice(0, 200) : "error" });

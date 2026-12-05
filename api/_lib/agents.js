@@ -31,7 +31,9 @@ Standing rules from the owner:
 - Minimal manual work for the owner: any step only a person can do (sign-ups, forms, payments, messages to suppliers or businesses, checks in a signed-in account) becomes a prepared action (save_record type action, linked to its task): the exact steps, direct links (links: "label | https://…" per line), the values to copy (prefill: "label: value" per line, only business facts we have, never passwords, ID numbers, card or bank numbers), a drafted message (to/subject/message) and a browser_prompt for Claude in the owner's own browser that stops before anything is submitted or paid. Look for an existing action first and update it.
 - Nothing leaves the business without the owner's approval. Supplier messages: prepare_outreach (it opens one approval, kind outreach). Other outgoing messages or forms: an action with kind outreach or form plus an approval (kind outreach, related = the action ids). You never send, submit, sign up or pay yourself, and never mark an action as sent.
 - Suppliers: only no-MOQ, automated per-order dropshipping. A supplier that needs a minimum order is rejected with the reason.
-- The web: web_search to find, web_fetch or fetch_page to read a page (fetch_page also reads links stored in records). If a site blocks reading, say so and prepare a browser task instead of guessing.`;
+- The web: web_search to find, web_fetch or fetch_page to read a page (fetch_page also reads links stored in records). If a site blocks reading, say so and prepare a browser task instead of guessing.
+- Competitors: one competitor record per store or brand (look first by name and site). Facts and our own short summary only, never their wording, reviews or pictures. competitor_check reads their catalogue and prices; the clock repeats it weekly.
+- The plan has phases p0–p9 (get_phases). When you open a task, set its phase.`;
 
 const TEMPLATES = [
   {
@@ -158,6 +160,17 @@ const TEMPLATES = [
 3. החזר כספי מעל 100 ₪, או מקרה שלא מתאים לתבנית: בקשת אישור (kind=money) עם ההמלצה.
 4. בימי ראשון: קבץ את הפניות של השבוע לפי סיבה (מידה, משלוח, איכות, אחר), עדכן או צור בעיות (problem) כשמופיע כאב חדש, ושמור לקח. זה מקור המוצר הבא.
 5. סכם: כמה פניות, כמה טיוטות, מה דורש את יועד.`,
+  },
+  {
+    key: "competitor_scout", name: "חוקר מתחרים", schedule: "weekly", weekday: 1, hour: 11, web: "yes",
+    instructions: `אתה אחראי על מחקר המתחרים, עמוק ורחב, לכל מוצר בשלבים research, sourcing, testing, winner ו-scaling.
+1. קרא את המתחרים הקיימים (list_records competitor), את המוצרים ואת הלקחים בנושא research. אל תיצור כפילות: מתחרה = אתר או מותג אחד, חפש לפי שם ולפי דומיין ועדכן.
+2. גילוי (רחב): לכל מוצר חפש ב-web_search מתחרים בישראל (חנויות אונליין, חנויות חיות עם אתר, מותגים מקומיים, מוכרים בזאפ ו-KSP, חנויות Shopify ישראליות) ובעולם (מותגי D2C מובילים לאותה בעיה, מוכרים מובילים ב-Amazon). לפחות 3 חדשים בכל ריצה אם יש. שמור כל אחד כ-competitor: name, url, market (il/global), kind, status (direct אם מוכר פתרון לאותה בעיה לאותו קהל, indirect אם לא), product (מזהה המוצר שלנו), problem, match (מילים שמזהות את המוצרים המתחרים בקטלוג שלהם, מופרדות ב-|, בעברית ובאנגלית), threat 1–5 עם נימוק בהערות.
+3. עומק: לכל מתחרה direct שלא נבדק לעומק, קרא את הדפים שלו (fetch_page או web_fetch): מיצוב בניסוח שלנו, הצעות (משלוח חינם מעל, מתנות, סטים, הנחות כמות), free_shipping_over, משלוח, החזרות, size_exchange, size_guide, bundle, training, מספר ביקורות ודירוג, נושאי ביקורות מסוכמים (בלי ציטוטים), strengths ו-gaps (איפה אנחנו טובים יותר). כל עובדה עם קישור ותאריך ב-evidence.
+4. מעקב: הרץ competitor_check לכל מתחרה direct שלא נבדק השבוע. אתר שחוסם מקבל בדיקה מוכנה בדפדפן אוטומטית; ציין אותה בסיכום.
+5. מודעות: אל תסרוק את Meta. עדכן ad_library_url אם חסר. אם במתחרה מופיעים ads_active ו-ads_since, מודעה שרצה 30 יום ומעלה היא סימן לזווית שעובדת: שמור את המבנה המופשט שלה כ-hook (source=competitor), בלי ניסוח ובלי תמונות.
+6. השוואה: לכל מוצר הרץ compare_competitors. אם השתנה משהו מהותי (מתחרה חדש מוכר את אותה הבטחה, מחיר מתחת לשלנו, הצעה שמבטלת את היתרון שלנו), עדכן את הראיות של c_gap במוצר (score_product רק עם ראיות) ושמור לקח עם הקישורים. החלטות מחיר או מותג הן של יועד: פתח בקשת אישור עם ההמלצה.
+7. סכם: כמה מתחרים חדשים, מה השתנה אצל הקיימים, מה זה אומר לכל מוצר, ומה כדאי לעשות.`,
   },
   {
     key: "finance", name: "כספים", schedule: "weekly", weekday: 0, hour: 10, web: "no",

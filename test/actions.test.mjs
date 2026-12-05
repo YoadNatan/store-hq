@@ -139,7 +139,8 @@ test("fetch_page refuses private addresses", async () => {
 test("the opening data's prepared actions are well formed", async () => {
   const S = req_("../api/_lib/seed.js");
   const M = req_("../api/_lib/model.js");
-  assert.equal(S.VERSION, 3);
+  assert.equal(S.VERSION, 4);
+  for (const it of S.V4) assert.equal(it.type, "competitor", "v4 holds competitors");
   for (const it of S.V3.filter((x) => x.type === "action")) {
     assert.ok(M.TYPES.action.fields.kind.options.includes(it.fields.kind), it.fields.title);
     for (const l of String(it.fields.links || "").split("\n").filter(Boolean)) assert.match(l, / \| https:\/\//, l);

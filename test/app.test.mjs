@@ -144,7 +144,7 @@ test("finance snapshot computes VAT reserve and profit", async () => {
 
 test("all templates install at once; hourly agents get one slot per hour", async () => {
   const r = await tool("install_all_agents", {});
-  assert.equal(r.agents.length, 15);
+  assert.equal(r.agents.length, 16);
   const { createRequire } = await import("node:module");
   const AG = createRequire(import.meta.url)("../api/_lib/agents.js");
   const due = (await AG.due(new Date("2026-12-06T10:00:00Z"))).map((a) => a.name);
@@ -259,6 +259,10 @@ test("opening data imports once and links records by title", async () => {
   assert.ok(leash.score > 3.9 && !leash.veto, "scored (weights may have moved in the recalibration test)");
   const prob = await tool("get_record", { type: "problem", id: leash.problem });
   assert.match(prob.title, /מושך ברצועה/);
+  const cms = (await tool("list_records", { type: "competitor" })).records;
+  const petrix = cms.find((c) => c.name === "Petrix");
+  assert.ok(petrix && petrix.product === leash.id && petrix.problem === prob.id, "v4 competitors linked to the kit");
+  assert.ok(cms.some((c) => /DOGO/.test(c.name)) && cms.some((c) => c.name === "רגלי"));
   const count = (await tool("list_records", { type: "problem" })).records.length;
   await req("/api/app?op=schema", { headers: { cookie } });
   assert.equal((await tool("list_records", { type: "problem" })).records.length, count, "no duplicates on a second open");
