@@ -176,12 +176,48 @@ const TYPES = {
     },
     list: ["title", "area", "status", "due"],
   },
+  approval: {
+    label: "אישורים", one: "בקשת אישור", prefix: "AP",
+    note: "רק כסף, פרסום לציבור, משפט ומותג מגיעים לכאן. ההחלטה נעשית בכפתורים (או בכלי decide_approval), לא בעריכת הסטטוס.",
+    fields: {
+      title: { type: "text", label: "מה לאשר", required: true },
+      kind: { type: "select", label: "סוג", options: opt("money", "publish", "legal", "brand"), required: true },
+      recommendation: { type: "longtext", label: "ההמלצה ולמה", required: true },
+      alternatives: { type: "longtext", label: "חלופות" },
+      cost: { type: "number", label: "עלות (₪)" },
+      evidence: { type: "longtext", label: "ראיות (קישורים, רשומות)" },
+      related: { type: "text", label: "רשומות קשורות (מזהים)" },
+      status: { type: "select", label: "סטטוס", options: opt("pending", "approved", "rejected", "changes"), default: "pending", computed: true },
+      decision_note: { type: "longtext", label: "הערת ההחלטה", computed: true },
+      decided_at: { type: "text", label: "הוחלט", computed: true },
+      task: { type: "text", label: "משימת ביצוע", computed: true },
+    },
+    list: ["title", "kind", "status", "cost"],
+  },
+  finance: {
+    label: "כספים", one: "תמונת מצב כספית", prefix: "FN",
+    note: "סכומים בש״ח. ההכנסות כוללות מע״מ; רזרבת המע״מ והרווח מחושבים (בלי קיזוז מע״מ תשומות, שהרו״ח מחשב).",
+    fields: {
+      period: { type: "text", label: "תקופה (2027-01 או 2027-W05)", required: true },
+      revenue: { type: "number", label: "הכנסות כולל מע״מ" },
+      refunds: { type: "number", label: "החזרים" },
+      cogs: { type: "number", label: "עלות מוצרים" },
+      shipping: { type: "number", label: "משלוחים" },
+      fees: { type: "number", label: "עמלות סליקה ופלטפורמה" },
+      ad_spend: { type: "number", label: "פרסום" },
+      tools: { type: "number", label: "כלים ומנויים" },
+      vat_reserve: { type: "number", label: "רזרבת מע״מ", computed: true },
+      profit: { type: "number", label: "רווח לפני מס", computed: true },
+      notes: { type: "longtext", label: "הערות (מה הוערך ומה נמדד)" },
+    },
+    list: ["period", "revenue", "ad_spend", "profit", "vat_reserve"],
+  },
   agent: {
     label: "סוכנים", one: "סוכן", prefix: "AG",
     fields: {
       name: { type: "text", label: "שם", required: true },
       instructions: { type: "longtext", label: "הוראות", required: true },
-      schedule: { type: "select", label: "תזמון", options: opt("manual", "daily", "weekly"), default: "manual" },
+      schedule: { type: "select", label: "תזמון", options: opt("manual", "hourly", "daily", "weekly"), default: "manual" },
       weekday: { type: "number", label: "יום בשבוע (0=ראשון)", min: 0, max: 6 },
       hour: { type: "number", label: "שעה (שעון ישראל)", min: 0, max: 23, default: 8 },
       web: { type: "select", label: "חיפוש ברשת", options: opt("yes", "no"), default: "yes" },
@@ -235,6 +271,13 @@ function computeFunnel(r) {
   r.ctr = r.impressions ? round((100 * (r.clicks || 0)) / r.impressions) : r.ctr ?? null;
   r.cpa = r.purchases ? round((r.spend || 0) / r.purchases) : null;
   r.roas = r.spend ? round((r.revenue || 0) / r.spend) : null;
+}
+
+function computeFinance(r) {
+  const gross = (r.revenue || 0) - (r.refunds || 0);
+  const net = gross / 1.18;
+  r.vat_reserve = round(gross - net);
+  r.profit = round(net - (r.cogs || 0) - (r.shipping || 0) - (r.fees || 0) - (r.ad_spend || 0) - (r.tools || 0));
 }
 
 function clean(type, input, existing) {
@@ -310,6 +353,9 @@ async function save(type, input, id, by) {
   r.updated_by = by || "owner";
   if (type === "product") computeProduct(r, (await weights()).values);
   if (type === "experiment" || type === "campaign") computeFunnel(r);
+  if (type === "finance") computeFinance(r);
+  // A request sent back for changes goes back to the owner once it is revised.
+  if (type === "approval" && existing && existing.status === "changes") r.status = "pending";
   await S.hset(`rec:${type}`, r.id, r);
   await S.push("log", { at: r.updated, by: r.updated_by, type, id: r.id, action: existing ? "update" : "create", title: titleOf(type, r) });
   // An experiment closed with a learning leaves a learning behind (once).
@@ -328,6 +374,33 @@ async function remove(type, id, by) {
   await S.push("log", { at: now(), by: by || "owner", type, id, action: "delete", title: titleOf(type, r) });
   return true;
 }
+// The owner's decision on an approval request. approved → a task to carry it out; rejected → a learning (why), so
+// the agents don't ask again; changes → back to the agents with the note (it returns to pending when revised).
+const KIND_AREA = { money: "ops", publish: "store", legal: "ops", brand: "store" };
+async function decide(id, decision, note, by) {
+  if (!["approved", "rejected", "changes"].includes(decision)) throw bad("decision: approved, rejected or changes.");
+  const r = await get("approval", id);
+  if (!r) throw Object.assign(bad(`No approval ${id}.`), { status: 404 });
+  if (!["pending", "changes"].includes(r.status)) throw bad(`${id} was already decided (${r.status}).`);
+  const n = note ? String(note).slice(0, 5000) : "";
+  if (decision === "rejected" && !n) throw bad("A rejection needs a reason (note), so the agents learn from it.");
+  r.status = decision;
+  r.decision_note = n;
+  r.decided_at = now();
+  r.updated = r.decided_at;
+  r.updated_by = by || "owner";
+  if (decision === "approved") {
+    const t = await save("task", { title: `לבצע (אושר ${id}): ${r.title}`.slice(0, 500), area: KIND_AREA[r.kind] || "ops", status: "todo", notes: `${r.recommendation}${r.cost != null ? `\nעלות מאושרת: ${r.cost} ₪` : ""}${n ? `\nהערת יואד: ${n}` : ""}` }, null, by);
+    r.task = t.id;
+  }
+  if (decision === "rejected") {
+    await save("learning", { insight: `יואד דחה: ${r.title}. הסיבה: ${n}`, topic: "ops", source: id, confidence: "high" }, null, by);
+  }
+  await S.hset("rec:approval", id, r);
+  await S.push("log", { at: r.updated, by: r.updated_by, type: "approval", id, action: decision, title: titleOf("approval", r) });
+  return r;
+}
+
 function titleOf(type, r) {
   const T = TYPES[type];
   const k = T.list[0];
@@ -421,10 +494,12 @@ async function overview() {
   const recent = orders.filter((o) => o.created && Date.parse(o.created) >= since);
   const stuck = orders.filter((o) => ["new", "ordered_from_supplier"].includes(o.status) && o.created && Date.parse(o.created) < Date.now() - 5 * 864e5).length;
   const tasks = (await list("task")).filter((t) => t.status !== "done");
+  const approvals = (await list("approval")).filter((a) => a.status === "pending");
   return {
     today: now().slice(0, 10), counts, products_by_stage: byStage, top_products: top,
     tests: { running: ex.filter((e) => e.outcome === "running").length, spend: round(spend), revenue: round(revenue), roas: spend ? round(revenue / spend) : null },
     orders_30d: { count: recent.length, revenue: round(recent.reduce((a, o) => a + (o.total || 0), 0)), stuck_over_5_days: stuck, issues: orders.filter((o) => o.status === "issue").length },
+    approvals_pending: approvals.map((a) => ({ id: a.id, title: a.title, kind: a.kind, cost: a.cost ?? null, by: a.created_by })),
     open_tasks: tasks.slice(0, 10).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due })),
     recent_learnings: (await list("learning", null, 5)).map((l) => ({ id: l.id, insight: l.insight, topic: l.topic })),
     weights: (await weights()).values,
@@ -462,4 +537,4 @@ async function importRecords(items, by) {
   return out;
 }
 
-module.exports = { TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords };
+module.exports = { TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords, decide };

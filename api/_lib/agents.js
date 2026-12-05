@@ -26,7 +26,8 @@ Standing rules from the owner:
 - Store aggregated insights and short paraphrases only, never raw review text.
 - Prefer updating an existing record to creating a duplicate: look first (search, list_records).
 - Every stage should learn: read get_learnings before deciding, and when a run teaches something durable, save it as a learning with its evidence.
-- You can't spend money, publish, change ads or message customers. Propose those as tasks for the owner.`;
+- You can't spend money, publish, change ads or message customers. The owner decides only money, publishing, legal and brand: for those, open an approval request (save_record type approval: title, kind money|publish|legal|brand, recommendation with the reason, alternatives, cost in NIS, evidence, related record ids). Check list_approvals first and don't open a second request for the same thing. A request in status "changes" carries the owner's note: revise it (update the same record) instead of opening a new one. Everything else you just do, and report it in your summary.
+- Never put customer names or contact details in records.`;
 
 const TEMPLATES = [
   {
@@ -55,7 +56,7 @@ const TEMPLATES = [
 4. דרג תבניות: קודם לפי התוצאות שלנו (our_ctr, our_cpa), ואז לפי אורך חיים אצל מתחרים.`,
   },
   {
-    key: "creative_briefer", name: "כותב בריפים", schedule: "manual", hour: 10, web: "no",
+    key: "creative_briefer", name: "כותב בריפים", schedule: "weekly", weekday: 2, hour: 11, web: "no",
     instructions: `כתוב בריפים מקוריים לקריאייטיב עבור מוצרים בשלב testing או sourcing.
 1. קרא את המוצר, הבעיה שלו, את תבניות ההוקים המובילות ואת הלקחים בתחום creative.
 2. לכל מוצר כתוב 3 בריפים שונים (save_record creative, status=brief): כל אחד מבוסס תבנית הוק אחרת, עם תסריט וידאו של 15–30 שניות בעברית, טקסט על המסך, שוטים, ופרומפט לייצור תמונה/וידאו ב-AI מהמוצר שלנו בלבד.
@@ -78,6 +79,77 @@ const TEMPLATES = [
 3. לכל אחת צור משימה (area=orders) אם אין כבר משימה פתוחה עליה.
 4. סכם: כמה הזמנות, כמה תקועות, ומה דורש פעולה היום.`,
   },
+  {
+    key: "business_manager", name: "מנהל העסק", schedule: "daily", hour: 10, web: "no",
+    instructions: `אתה מנהל העסק: אתה מוודא שהתוכנית מתקדמת ושיואד מחליט רק על מה שחשוב.
+התוכנית: https://claude.ai/artifact/EryDVBuj53DaPYP7ePVeps. אבני הדרך הן משימות שהכותרת שלהן מתחילה ב"אבן דרך".
+1. get_overview, list_approvals (pending ו-changes), ומשימות פתוחות (list_records task).
+2. מצא משימות שהיעד שלהן עבר או מגיע בתוך 7 ימים. אם סוכן יכול לקדם אותן, ציין איזה. אם רק יואד יכול (רישום עסק, תשלום, חתימה, פתיחת חשבון), ודא שיש משימה ברורה עם צעדים קצרים, ואם היא דורשת כסף ודא שיש בקשת אישור (kind=money) עם עלות.
+3. בדוק את אבן הדרך הקרובה: מה חסר כדי לעמוד בקריטריון שלה, ומה הסיכון הכי גדול.
+4. אל תפתח בקשת אישור כפולה. אל תשנה משימות של יואד מלבד הוספת הערה.
+5. סיכום יומי קצר בעברית: מה זז אתמול, מה מחכה לאישור של יואד (מזהים), אבן הדרך הבאה ומה מסכן אותה.`,
+  },
+  {
+    key: "budget_guard", name: "שומר תקציב", schedule: "hourly", hour: 8, web: "no",
+    instructions: `שמור על כספי הפרסום.
+1. קרא קמפיינים פעילים (list_records campaign, status=active) וניסויים רצים. אם אין, סיים בשורה אחת.
+2. חשב את נקודת האיזון לכל מוצר עם unit_economics.
+3. סמן חריגה: הוצאה מעל 120% מהתקציב היומי; CPA מעל פי 2 מנקודת האיזון אחרי הוצאה של לפחות פי 2 ממנה; הוצאה בלי אף רכישה 24 שעות (אולי הפיקסל שבור); הוצאה מצטברת שעוברת מעטפת חודשית שאושרה (approvals מסוג money שאושרו).
+4. לכל חריגה פתח בקשת אישור (kind=money) לעצור או להוריד תקציב, עם המספרים, ומשימה דחופה. אתה לא משנה מודעות בעצמך.
+5. סכם במשפט: הכל תקין, או מה חרג.`,
+  },
+  {
+    key: "supplier_scout", name: "צייד ספקים", schedule: "weekly", weekday: 1, hour: 9, web: "yes",
+    instructions: `מצא והשווה ספקים למוצרים בשלבים research, sourcing ו-testing.
+1. לכל מוצר מצא 3–8 ספקים (AliExpress, CJdropshipping, סוכני 1688). לכל ספק: מחיר יחידה, עלות וזמן משלוח לישראל, דירוג ומספר הזמנות, מידות זמינות, אפשרות לאריזה או כרטיס ממותגים, זמן תגובה אם ידוע. קישור לכל נתון.
+2. חשב unit_economics עם העלות הריאלית (מוצר + משלוח) במחיר המכירה של המוצר.
+3. עדכן את המוצר (cost, shipping_cost, shipping_days, supplier_url) רק מנתונים שמצאת, וכתוב בהערות מה נמדד ומה הוערך.
+4. אם כדאי להזמין דוגמאות, פתח בקשת אישור (kind=money) עם הספקים, הכמויות, המידות והעלות הכוללת בש״ח.
+5. שמור לקח אם למדת משהו עמיד (למשל זמני משלוח אמיתיים לישראל).`,
+  },
+  {
+    key: "creative_producer", name: "מפיק קריאייטיב", schedule: "weekly", weekday: 3, hour: 9, web: "no",
+    instructions: `הפוך בריפים לקריאייטיב מוכן להפקה.
+1. קרא קריאייטיבים בסטטוס brief, את המוצר, את תבנית ההוק ואת הלקחים בתחום creative.
+2. לכל בריף כתוב חבילת הפקה בתוך שדה brief (הוסף, אל תמחק): רשימת שוטים, טקסט על המסך, קריינות בעברית, פרומפטים לתמונות שמתבססים רק על צילומי המוצר שלנו, פרומפטים לווידאו (8 שניות לקטע, 9:16), ותוכנית עריכה. עבור ל-status=producing.
+3. אסור להשתמש בקריאייטיב, ניסוח, דמות או מותג של מתחרה, גם לא כרפרנס. דמויות AI לא מוצגות כלקוחות אמיתיים.
+4. קריאייטיבים עם asset_url מעבירים ל-ready. כשיש 3 ומעלה ready שלא אושרו, פתח בקשת אישור אחת (kind=publish) לאצווה, עם המזהים.
+5. חיבור למחוללי ה-AI עוד לא קיים (משימה TK-052); עד אז יואד או Claude מייצרים לפי החבילה.`,
+  },
+  {
+    key: "compliance_checker", name: "בודק ציות ומותג", schedule: "weekly", weekday: 3, hour: 14, web: "yes",
+    instructions: `בדוק כל מה שעומד לצאת לציבור: קריאייטיב בסטטוס producing או ready, וטיוטות לאתר (creative מסוג landing או copy).
+בדיקות: (1) זכויות יוצרים: אין ניסוח, צילום, מוזיקה, דמות או מותג של מתחרה; (2) טענות: אין טענות רפואיות או וטרינריות, ואין הבטחות שלא מוכחות; (3) חוק הגנת הצרכן: מחיר כולל מע״מ, זמני משלוח אמיתיים, ביטול 14 יום, דמי ביטול 5% או 100 ₪ (הנמוך); (4) אין ביקורות מומצאות ואין דמויות AI שמוצגות כלקוחות; (5) עברית תקינה וטון המותג.
+1. עובר: הוסף לסוף ה-brief שורה "בדיקת ציות עברה" עם התאריך.
+2. לא עובר: החזר ל-status=brief והוסף את הסיבות לסוף ה-brief.
+3. ספק משפטי אמיתי (לא ניסוח): פתח בקשת אישור (kind=legal) עם השאלה וההמלצה.
+4. שמור לקח כשאותה בעיה חוזרת פעמיים.`,
+  },
+  {
+    key: "store_writer", name: "כותב חנות", schedule: "weekly", weekday: 4, hour: 9, web: "yes",
+    instructions: `כתוב ושפר את הטקסטים של החנות, בעברית, בטון המותג.
+1. לכל מוצר בשלב sourcing ומעלה: דף מוצר (הבעיה, המנגנון, מה בערכה, מדריך מידות, תוכנית האימון, משלוח והחלפה, שאלות נפוצות). שמור כ-creative (kind=landing, status=brief), טיוטה בלבד.
+2. כשמתקרבת השקה: טיוטות לתקנון, מדיניות ביטולים והחזרות, פרטיות והצהרת נגישות, לפי החוק הישראלי, עם סימון מה צריך בדיקת עו״ד.
+3. כשיש נתוני ניסויים מהאתר: הצע בדיקת A/B אחת בשבוע (מה משנים, למה, איך מודדים) כ-experiment בערוץ site עם outcome=running רק אחרי אישור.
+4. כל טיוטה מוכנה לפרסום: בקשת אישור אחת (kind=publish) עם המזהים. אתה לא מפרסם.`,
+  },
+  {
+    key: "customer_service", name: "שירות לקוחות", schedule: "daily", hour: 10, web: "no",
+    instructions: `טפל בפניות ובבעיות בהזמנות, בלי לפנות ללקוחות בעצמך.
+1. קרא הזמנות במצב issue ואת שדה issue שלהן.
+2. לכל אחת כתוב בסוף שדה issue "טיוטת מענה:" לפי התבניות שיואד אישר (משימה "תבניות מענה"). בלי שמות או פרטי קשר.
+3. החזר כספי מעל 100 ₪, או מקרה שלא מתאים לתבנית: בקשת אישור (kind=money) עם ההמלצה.
+4. בימי ראשון: קבץ את הפניות של השבוע לפי סיבה (מידה, משלוח, איכות, אחר), עדכן או צור בעיות (problem) כשמופיע כאב חדש, ושמור לקח. זה מקור המוצר הבא.
+5. סכם: כמה פניות, כמה טיוטות, מה דורש את יואד.`,
+  },
+  {
+    key: "finance", name: "כספים", schedule: "weekly", weekday: 0, hour: 10, web: "no",
+    instructions: `תמונת מצב כספית שבועית.
+1. לשבוע שעבר (ראשון עד שבת) בנה רשומת finance (period בפורמט YYYY-Www): הכנסות מהזמנות ששולמו, החזרים, עלות מוצרים ומשלוח לפי עלויות המוצרים, עמלות (3.5% מההכנסה נטו, הערכה), פרסום מהקמפיינים והניסויים, וכלים לפי בקשות כסף שאושרו. כתוב בהערות מה נמדד ומה הוערך. עדכן אם הרשומה קיימת.
+2. בשבוע הראשון של כל חודש עשה גם רשומה חודשית לחודש שעבר.
+3. השווה לתוכנית (רווח לפני פרסום כ-83 ₪ להזמנה ב-169 ₪, נקודת איזון CPA 83 ₪) ושמור לקח כשיש סטייה עקבית.
+4. סכם: הכנסות, רווח, רזרבת מע״מ שצריך לשמור בצד, ותחזית מזומנים ל-8 שבועות אם יש מספיק נתונים.`,
+  },
 ];
 
 const israel = (d) => {
@@ -92,6 +164,12 @@ async function install(key, by) {
   if (existing) return { already: true, agent: existing };
   const { key: _k, ...fields } = t;
   return { agent: await M.save("agent", fields, null, by || "owner") };
+}
+
+async function installAll(by) {
+  const out = [];
+  for (const t of TEMPLATES) { const r = await install(t.key, by); out.push({ key: t.key, id: r.agent.id, already: !!r.already }); }
+  return { agents: out };
 }
 
 // ---------- the Claude loop ----------
@@ -195,14 +273,16 @@ async function runByRef(ref, opts) {
   return runAgent(a, opts);
 }
 
-// Which agents are due now. clock: cfg "clock" { <agentId>: last scheduled date }.
+// Which agents are due now. clock: cfg "clock" { <agentId>: last scheduled slot } (a date, or date + hour for hourly
+// agents). On the Hobby plan the clock ticks once a day, so an hourly agent runs once a day there.
+const slot = (a, t) => (a.schedule === "hourly" ? `${t.date}T${t.hour}` : t.date);
 async function due(now) {
   const t = israel(now);
   const frequent = H.env("CRON_MODE") === "frequent";
   const clock = (await S.hget("cfg", "clock")) || {};
   return (await M.list("agent")).filter((a) => {
-    if (a.enabled === "no" || !["daily", "weekly"].includes(a.schedule)) return false;
-    if (clock[a.id] === t.date) return false;
+    if (a.enabled === "no" || !["hourly", "daily", "weekly"].includes(a.schedule)) return false;
+    if (clock[a.id] === slot(a, t)) return false;
     if (a.schedule === "weekly" && Number(a.weekday ?? 0) !== t.weekday) return false;
     if (frequent && t.hour < Number(a.hour ?? 8)) return false;
     return true;
@@ -215,7 +295,7 @@ async function tick(budgetMs) {
   const clock = (await S.hget("cfg", "clock")) || {};
   for (const a of list) {
     if (Date.now() - t0 > (budgetMs || 30000)) { out.left++; continue; }
-    clock[a.id] = israel().date;
+    clock[a.id] = slot(a, israel());
     await S.hset("cfg", "clock", clock);
     const r = await runAgent(a, { trigger: "schedule" });
     out.ran.push({ agent: a.id, status: r.status || r.reason });
@@ -235,4 +315,4 @@ async function chat(id, text) {
   return { id: cid, text: r.text, steps: r.steps, stop: r.stop };
 }
 
-module.exports = { TEMPLATES, RULES, install, runAgent, runByRef, due, tick, chat, israel, loop };
+module.exports = { TEMPLATES, RULES, install, installAll, runAgent, runByRef, due, tick, chat, israel, loop };

@@ -14,7 +14,8 @@ const LABELS = {
   new: "חדשה", ordered_from_supplier: "הוזמנה מהספק", shipped: "נשלחה", delivered: "נמסרה", issue: "בעיה", cancelled: "בוטלה",
   pending: "ממתין", paid: "שולם", refunded: "הוחזר", partially_refunded: "הוחזר חלקית", voided: "בוטל",
   todo: "לעשות", doing: "בעבודה", waiting: "ממתין", done: "בוצע", manual: "ידני", daily: "יומי", weekly: "שבועי",
-  low: "נמוך", medium: "בינוני", high: "גבוה",
+  low: "נמוך", medium: "בינוני", high: "גבוה", hourly: "כל שעה",
+  approved: "אושר", changes: "לתיקון", money: "כסף", publish: "פרסום", legal: "משפט", brand: "מותג",
 };
 const label = (v) => LABELS[v] || v;
 
@@ -43,7 +44,7 @@ const tool = async (name, args) => (await post({ op: "tool", name, args })).resu
 const fmt = (v) => (v == null || v === "" ? "" : typeof v === "number" ? v.toLocaleString("he-IL", { maximumFractionDigits: 2 }) : String(v));
 const when = (iso) => (iso ? new Date(iso).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) : "");
 function pill(v) {
-  const bad = ["killed", "loser", "rejected", "issue", "cancelled", "failed", "refused"], good = ["winner", "scaling", "validated", "done", "delivered", "live"], warn = ["testing", "running", "waiting", "new"];
+  const bad = ["killed", "loser", "rejected", "issue", "cancelled", "failed", "refused"], good = ["winner", "scaling", "validated", "done", "delivered", "live", "approved"], warn = ["testing", "running", "waiting", "new", "pending", "changes"];
   return h("span", { class: `pill ${bad.includes(v) ? "bad" : good.includes(v) ? "good" : warn.includes(v) ? "warn" : ""}` }, label(v));
 }
 
@@ -63,7 +64,7 @@ function showLogin(msg) {
 }
 
 // ---------- layout ----------
-const ORDER = ["problem", "product", "hook", "creative", "experiment", "campaign", "order", "learning", "task"];
+const ORDER = ["approval", "problem", "product", "hook", "creative", "experiment", "campaign", "order", "finance", "learning", "task"];
 function layout(view, content) {
   const link = (v, text, count) => h("a", { href: `#${v}`, class: view === v ? "on" : "" }, h("span", {}, text), count != null ? h("span", { class: "count" }, count) : null);
   const nav = h("nav", {}, h("h1", {}, "Store HQ"),
@@ -78,6 +79,22 @@ function layout(view, content) {
   $root.replaceChildren(h("div", { class: "layout" }, nav, h("main", {}, content)));
 }
 
+// ---------- approvals ----------
+// The owner's decision: approve (→ a task), reject (needs a reason → a learning), or send back with a note.
+async function decideApproval(id, decision, after) {
+  const ask = { approved: "הערה לביצוע (לא חובה):", rejected: "למה לא? (חובה, הסוכנים לומדים מזה)", changes: "מה לשנות?" };
+  const note = prompt(ask[decision], "");
+  if (note === null) return;
+  if (decision !== "approved" && !note.trim()) { alert("צריך לכתוב הערה."); return; }
+  try { await tool("decide_approval", { id, decision, note: note.trim() || undefined }); } catch (e) { alert(e.message); return; }
+  (after || route)();
+}
+const decisionButtons = (id, after) => [
+  h("button", { class: "primary", type: "button", onclick: () => decideApproval(id, "approved", after) }, "אישור"),
+  h("button", { type: "button", onclick: () => decideApproval(id, "changes", after) }, "לתקן"),
+  h("button", { class: "danger", type: "button", onclick: () => decideApproval(id, "rejected", after) }, "דחייה"),
+];
+
 // ---------- overview ----------
 async function viewOverview() {
   const o = await get("overview");
@@ -90,6 +107,8 @@ async function viewOverview() {
       card("בעיות במחקר", o.counts.problem), card("מוצרים", o.counts.product), card("ניסויים רצים", o.tests.running),
       card("הוצאה בניסויים (₪)", o.tests.spend), card("ROAS ניסויים", o.tests.roas ?? "–"),
       card("הזמנות 30 יום", o.orders_30d.count), card("הכנסות 30 יום (₪)", o.orders_30d.revenue), card("הזמנות תקועות", o.orders_30d.stuck_over_5_days)),
+    h("div", { class: "box" }, h("h3", {}, `ממתין לאישורך (${o.approvals_pending.length})`),
+      o.approvals_pending.length ? h("ul", {}, o.approvals_pending.map((a) => h("li", {}, pill(a.kind), " ", h("a", { href: `#approval/${a.id}` }, a.title), a.cost != null ? ` · ${fmt(a.cost)} ₪` : "", " ", h("span", { class: "actions inline" }, decisionButtons(a.id))))) : h("p", { class: "muted" }, "אין כרגע. הסוכנים מעבירים לכאן רק כסף, פרסום, משפט ומותג.")),
     h("div", { class: "grid2" },
       h("div", { class: "box" }, h("h3", {}, "המוצרים המובילים לפי המודל"), h("p", { class: "muted small" }, stages),
         o.top_products.length ? h("ul", {}, o.top_products.map((p) => h("li", {}, h("a", { href: `#product/${p.id}` }, p.name), ` · ${p.score} · `, pill(p.stage)))) : h("p", { class: "muted" }, "עוד אין מוצרים עם ציון.")),
@@ -171,6 +190,9 @@ function openRecord(type, rec) {
       try { const r = await tool("unit_economics", { price: rec.price || 0, cost: rec.cost || 0, shipping_cost: rec.shipping_cost || 0, ...(cpa ? { cpa: Number(cpa) } : {}) }); out.hidden = false; out.textContent = JSON.stringify(r, null, 2); } catch (e) { err.textContent = e.message; }
     } }, "כלכלת יחידה"), out);
   }
+  if (type === "approval" && rec && ["pending", "changes"].includes(rec.status)) {
+    extra.push(...decisionButtons(rec.id, () => { bg.remove(); route(); }));
+  }
   if (type === "agent" && rec) {
     extra.push(h("button", { type: "button", onclick: (e) => runAgent(rec, e.target) }, "הרץ עכשיו"));
   }
@@ -205,7 +227,7 @@ async function viewAgents() {
     integ.anthropic ? null : h("div", { class: "note" }, "הסוכנים כבויים עד שמוסיפים ANTHROPIC_API_KEY בהגדרות Vercel."),
     h("p", { class: "muted small" }, "הסוכנים רצים לפי תזמון (שעון ישראל), מהכפתור כאן, או כש-Claude מריץ אותם דרך החיבור. לפני כל ריצה הם קוראים את הלקחים האחרונים, וכל ריצה נשמרת עם הצעדים שלה."),
     h("div", { class: "box" }, h("h3", {}, "תבניות מוכנות"),
-      h("div", { class: "actions" }, SCHEMA.templates.map((t) => h("button", { disabled: installed.has(t.name), onclick: async () => { await tool("install_agent", { template: t.key }); route(); } }, installed.has(t.name) ? `✓ ${t.name}` : `+ ${t.name} (${label(t.schedule)})`)))),
+      h("div", { class: "actions" }, SCHEMA.templates.every((t) => installed.has(t.name)) ? null : h("button", { class: "primary", onclick: async () => { if (!confirm("להתקין את כל הסוכנים? כל אחד ירוץ לפי התזמון שלו על חשבון ה-API שלך.")) return; await tool("install_all_agents", {}); route(); } }, "+ כל התבניות"), SCHEMA.templates.map((t) => h("button", { disabled: installed.has(t.name), onclick: async () => { await tool("install_agent", { template: t.key }); route(); } }, installed.has(t.name) ? `✓ ${t.name}` : `+ ${t.name} (${label(t.schedule)})`)))),
     agents.length ? h("table", {}, h("thead", {}, h("tr", {}, ["סוכן", "תזמון", "פעיל", "ריצה אחרונה", "תוצאה", ""].map((x) => h("th", {}, x)))),
       h("tbody", {}, agents.map((a) => h("tr", {},
         h("td", {}, h("a", { href: `#agent/${a.id}` }, a.name)), h("td", {}, `${label(a.schedule)}${a.schedule === "weekly" ? ` (יום ${Number(a.weekday ?? 0) + 1})` : ""}${a.schedule !== "manual" ? ` ${a.hour ?? 8}:00` : ""}`),
