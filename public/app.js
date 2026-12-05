@@ -24,6 +24,7 @@ const LABELS = {
   running: "רץ", loser: "מפסיד", inconclusive: "לא חד", draft: "טיוטה", active: "פעיל", paused: "מושהה", ended: "הסתיים",
   new: "חדשה", ordered_from_supplier: "הוזמנה מהספק", shipped: "נשלחה", delivered: "נמסרה", issue: "בעיה", cancelled: "בוטלה",
   pending: "ממתין לך", paid: "שולם", refunded: "הוחזר", partially_refunded: "הוחזר חלקית", voided: "בוטל",
+  partial: "נעצרה באמצע", refused: "נדחתה",
   todo: "לעשות", doing: "בעבודה", waiting: "ממתין", done: "בוצע", manual: "ידני", daily: "יומי", weekly: "שבועי", hourly: "כל שעה",
   low: "נמוך", medium: "בינוני", high: "גבוה",
   approved: "אושר", changes: "הוחזר לתיקון", money: "כסף", publish: "פרסום", legal: "משפטי", brand: "מותג",
@@ -39,11 +40,14 @@ const LABELS = {
   needs_approval: "מחכה לאישור", waiting_reply: "מחכה לתשובה", skipped: "דולג", whatsapp: "וואטסאפ", platform: "דרך הפלטפורמה", phone: "טלפון", none: "—",
   planning: "בתכנון", store_created: "חנות נפתחה", connected: "מחובר לשופיפיי", setup: "בהקמה",
 };
-const label = (v) => LABELS[v] || v;
+const label = (v) => LABELS[v] || (/^stopped \(/.test(String(v)) ? "נעצרה באמצע" : v);
+// A run's status for pills: old runs say "stopped (time_budget)", new ones "partial".
+const runStatus = (s) => (/^stopped \(/.test(String(s || "")) ? "partial" : s);
+const runPill = (s) => pill(runStatus(s), s === "running" ? "רץ עכשיו" : s === "failed" ? "נכשל" : label(runStatus(s)));
 const TONE = {
   bad: ["killed", "loser", "rejected", "issue", "cancelled", "failed", "refused", "refunded", "voided"],
   good: ["winner", "scaling", "validated", "done", "delivered", "live", "approved", "chosen", "paid", "ours", "high"],
-  warn: ["needs_approval", "pending", "changes", "waiting", "running", "issue", "testing", "sample", "quoted", "medium", "maybe", "planning"],
+  warn: ["partial", "needs_approval", "pending", "changes", "waiting", "running", "issue", "testing", "sample", "quoted", "medium", "maybe", "planning"],
   info: ["waiting_reply", "doing", "research", "sourcing", "producing", "brief", "contacted", "shipped", "ordered_from_supplier", "active", "new", "store_created", "connected", "setup"],
 };
 const toneOf = (v) => (TONE.bad.includes(v) ? "bad" : TONE.good.includes(v) ? "good" : TONE.warn.includes(v) ? "warn" : TONE.info.includes(v) ? "info" : "");
@@ -493,7 +497,7 @@ async function viewOverview() {
   const activity = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "מה הסוכנים עשו ב-24 השעות האחרונות"), h("a", { class: "small", href: "#agents" }, "לכל הסוכנים")),
     h("div", { class: "card-body" }, runs.length ? h("ul", { class: "timeline" }, runs.map((r) => h("li", {},
       h("span", { class: `avatar ${r.status === "failed" ? "bad" : ""}` }, icon(r.status === "failed" ? "alert" : "bot")),
-      h("a", { href: `#run/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", r.id); } }, h("div", { class: "row-flex" }, h("span", { class: "who" }, r.agent_name), r.status !== "done" ? pill(r.status === "running" ? "running" : "failed", r.status === "running" ? "רץ עכשיו" : "נכשל") : null, h("span", { class: "xs faint" }, ago(r.started))),
+      h("a", { href: `#run/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", r.id); } }, h("div", { class: "row-flex" }, h("span", { class: "who" }, r.agent_name), r.status !== "done" ? runPill(r.status) : null, h("span", { class: "xs faint" }, ago(r.started))),
         h("div", { class: "what", dir: "auto" }, lastParagraph(r.summary)))))) : h("p", { class: "muted small" }, `לא היו ריצות ביממה האחרונה. ${o.agents_active || 0} סוכנים פעילים ורצים לפי התזמון שלהם.`)));
 
   // 3. numbers
@@ -704,7 +708,7 @@ async function readView(type, r, ctx) {
   const parts = [];
   const shown = new Set([TT.list[0], "id", "created", "created_by", "updated", "updated_by"]);
   const statusKey = (ROW[type] || {}).status;
-  const head = h("div", { class: "row-flex" }, statusKey && r[statusKey] ? pill(r[statusKey]) : null, ...Object.entries(F).filter(([k, f]) => f.type === "select" && k !== statusKey && r[k] != null && r[k] !== "none" && k !== "regulated").slice(0, 4).map(([k]) => h("span", { class: "tag" }, `${F[k].label}: ${label(r[k])}`)));
+  const head = h("div", { class: "row-flex" }, statusKey && r[statusKey] ? (type === "run" ? runPill(r[statusKey]) : pill(r[statusKey])) : null, ...Object.entries(F).filter(([k, f]) => f.type === "select" && k !== statusKey && r[k] != null && r[k] !== "none" && k !== "regulated").slice(0, 4).map(([k]) => h("span", { class: "tag" }, `${F[k].label}: ${label(r[k])}`)));
   if (statusKey) shown.add(statusKey);
   Object.entries(F).filter(([k, f]) => f.type === "select" && k !== statusKey && r[k] != null && k !== "regulated").slice(0, 4).forEach(([k]) => shown.add(k));
   parts.push(head);
@@ -719,7 +723,7 @@ async function readView(type, r, ctx) {
       if (acIds.length) parts.push(await approvalActions(acIds));
       if (r.decision_note || r.decided_at) { shown.add("decision_note"); shown.add("decided_at"); parts.push(h("div", { class: `banner ${r.status === "rejected" ? "bad" : "info"}` }, icon("info"), h("p", {}, `${label(r.status)} ${stamp(r.decided_at)}${r.decision_note ? `: ${r.decision_note}` : ""}`))); }
     }
-    if (type === "run") { parts.push(...runView(r)); ["summary", "steps", "usage"].forEach((k) => shown.add(k)); }
+    if (type === "run") { parts.push(...runView(r)); ["summary", "steps", "usage", "stop", "continued_from", "continued_by", "continues"].forEach((k) => shown.add(k)); }
     if (type === "agent") parts.push(...(await agentView(r, shown)));
     parts.push(...factsAndTexts(type, r, shown));
     if (!["run", "agent"].includes(type)) parts.push(await connections(type, r));
@@ -1016,14 +1020,45 @@ async function runOnRecord(a, rec, btn, ctx) {
   btn.disabled = false; btn.replaceChildren(...old);
 }
 
+// Why a run stopped early, in plain Hebrew (mirrors STOP_TEXT in api/_lib/agents.js).
+const STOP_TEXT = {
+  time_budget: "נגמר הזמן של הריצה (עד 4 דקות לריצה, מגבלה של Vercel).",
+  token_budget: "הריצה הגיעה לתקרת הטוקנים שלה, כדי לא לבזבז כסף.",
+  max_steps: "הריצה הגיעה למספר הצעדים המרבי שלה.",
+  max_tokens: "התשובה נחתכה באורך המרבי.",
+  killed: "השרת עצר את הריצה באמצע (חרגה מ-5 דקות), לפני שנשמר סיכום.",
+};
+const runLink = (id) => h("a", { href: `#run/${id}`, class: "idref", onclick: (e) => { e.preventDefault(); openRecordById("run", id); } }, id);
+function runBanner(r) {
+  if (runStatus(r.status) !== "partial") return null;
+  const stop = r.stop || (String(r.status).match(/^stopped \((.+)\)$/) || [])[1];
+  const name = (OV && OV.agent_names && OV.agent_names[r.agent]) || r.agent;
+  const kids = [h("b", {}, "הריצה נעצרה לפני שסיימה. "), STOP_TEXT[stop] || "", " מה שהסוכן שמר עד אז נשאר ברשומות."];
+  if (r.continued_by) kids.push(" היא הומשכה בריצה ", runLink(r.continued_by), ".");
+  else kids.push(" ההמשך ירוץ לבד בפעימה הבאה של השעון, או עכשיו בכפתור.");
+  const btn = r.continued_by ? null : h("button", { class: "btn sm primary", onclick: async (e) => {
+    const b = e.currentTarget; const old = [...b.childNodes];
+    b.disabled = true; b.replaceChildren(h("span", { class: "spin" }), "ממשיך… (עד כמה דקות)");
+    try {
+      const run = await tool("run_agent", { agent: r.agent, continue_run: r.id });
+      if (run.skipped) toast(run.reason, { bad: true });
+      else { toast(run.status === "done" ? `${name} סיים.` : `${name}: ${label(runStatus(run.status))}`, { bad: run.status === "failed" }); openRecordById("run", run.id); return; }
+    } catch (x) { toast(x.message, { bad: true }); }
+    b.disabled = false; b.replaceChildren(...old);
+  } }, icon("play", "sm"), "המשך מאיפה שעצרה");
+  return h("div", { class: "banner" }, icon("alert"), h("div", { class: "grow stack" }, h("p", {}, ...kids), btn ? h("div", {}, btn) : null));
+}
 function runView(r) {
   const { body } = splitSuggestions(r.summary);
+  const u = r.usage || {};
   return [
+    runBanner(r),
+    r.continued_from ? h("p", { class: "small muted" }, "המשך של הריצה ", runLink(r.continued_from), r.continues ? ` (המשך מספר ${r.continues})` : "", ".") : null,
     h("div", { class: "facts" }, h("div", { class: "fact" }, h("div", { class: "k" }, "סוכן"), h("div", { class: "v" }, (OV && OV.agent_names && OV.agent_names[r.agent]) || r.agent)),
       h("div", { class: "fact" }, h("div", { class: "k" }, "התחיל"), h("div", { class: "v" }, stamp(r.started))), h("div", { class: "fact" }, h("div", { class: "k" }, "משך"), h("div", { class: "v" }, r.finished ? `${Math.max(1, Math.round((Date.parse(r.finished) - Date.parse(r.started)) / 6e4))} דק׳` : "רץ…"))),
     h("div", { class: "block" }, h("h4", {}, "הסיכום"), h("div", { class: "card" }, md(body || "אין סיכום."))),
     r.steps && r.steps.length ? h("details", {}, h("summary", {}, `${r.steps.length} צעדים`), h("pre", {}, r.steps.map((x) => x.note || `${x.ok === false ? "✗" : "•"} ${x.tool} ${x.input || ""}${x.result ? `\n   → ${x.result}` : ""}`).join("\n"))) : null,
-    r.usage ? h("p", { class: "xs faint" }, `טוקנים: קלט ${fmt(r.usage.input)}, פלט ${fmt(r.usage.output)}`) : null,
+    r.usage ? h("p", { class: "xs faint" }, `טוקנים: קלט ${fmt(u.input)}${u.cache_read ? `, מהמטמון ${fmt(u.cache_read)}` : ""}, פלט ${fmt(u.output)}${u.calls ? ` · ${u.calls} קריאות למודל` : ""}`) : null,
   ];
 }
 async function agentView(a, shown) {
@@ -1401,7 +1436,7 @@ async function runAgent(agent, btn) {
   try {
     const run = await tool("run_agent", { agent: agent.id });
     if (run.skipped) toast(run.reason, { bad: true });
-    else toast(run.status === "done" ? `${agent.name} סיים.` : `${agent.name}: ${run.status}`, { action: { label: "לסיכום", run: () => openRecordById("run", run.id) }, ms: 9000, bad: run.status !== "done" });
+    else toast(run.status === "done" ? `${agent.name} סיים.` : `${agent.name}: ${label(runStatus(run.status))}`, { action: { label: "לסיכום", run: () => openRecordById("run", run.id) }, ms: 9000, bad: run.status === "failed" });
   } catch (e) { toast(e.message, { bad: true }); }
   if (btn) { btn.disabled = false; btn.replaceChildren(...old); }
 }
@@ -1433,7 +1468,7 @@ async function viewAgents() {
     h("div", { class: "section-title" }, h("h2", {}, "ריצות אחרונות")),
     runs.length ? h("div", { class: "rows" }, runs.map((r) => h("a", { class: "rec-row", href: `#run/${r.id}`, onclick: (e) => { e.preventDefault(); openRecord("run", r); } },
       h("span", { class: `avatar ${r.status === "failed" ? "bad" : ""}` }, icon(r.status === "failed" ? "alert" : "bot")),
-      h("div", { class: "main" }, h("div", { class: "row-flex" }, h("b", {}, (agents.find((a) => a.id === r.agent) || {}).name || r.agent), r.status !== "done" ? pill(r.status === "running" ? "running" : "failed", r.status === "running" ? "רץ עכשיו" : label(r.status)) : null, h("span", { class: "xs faint" }, ago(r.started))),
+      h("div", { class: "main" }, h("div", { class: "row-flex" }, h("b", {}, (agents.find((a) => a.id === r.agent) || {}).name || r.agent), r.status !== "done" ? runPill(r.status) : null, h("span", { class: "xs faint" }, ago(r.started))),
         h("div", { class: "small muted", dir: "auto" }, lastParagraph(r.summary)))))) : h("p", { class: "muted" }, "אין ריצות עדיין."),
   ];
 }
