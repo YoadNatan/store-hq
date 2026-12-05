@@ -76,9 +76,9 @@ const TOOLS = [
   },
   {
     name: "decide_approval", title: "Decide an approval request", scope: "write", agents: false,
-    description: "Record the owner's decision on an approval request: approved (creates a task to carry it out), rejected (needs the reason; saved as a learning) or changes (sent back to the agents with the note). Through the connector, only when the owner said so in their own words.",
+    description: "Record the owner's decision on an approval request: approved (creates a task to carry it out), rejected (needs the reason; saved as a learning) or changes (sent back to the agents with the note). Only the owner and admins decide. Through the connector, only when they said so in their own words.",
     input_schema: obj({ id: { type: "string" }, decision: { type: "string", enum: ["approved", "rejected", "changes"] }, note: { type: "string" } }, ["id", "decision"]),
-    run: async (c, a) => M.decide(a.id, a.decision, a.note, c.by),
+    run: async (c, a) => M.decide(a.id, a.decision, a.note, c.by, c.name),
   },
   {
     name: "score_product", title: "Score a product", scope: "write",
@@ -191,9 +191,11 @@ const TOOLS = [
 const byName = new Map(TOOLS.map((t) => [t.name, t]));
 const describe = (t) => (typeof t.description === "function" ? t.description() : t.description);
 
-// ctx: { via: "mcp" | "app" | "agent", by }
+// ctx: { via: "mcp" | "app" | "agent", by, name?, admin? }. admin false = a team member (users.js ADMIN_TOOLS are out).
+const ADMIN_TOOLS = require("./users.js").ADMIN_TOOLS;
 function allowed(ctx, t) {
   if (ctx.via === "agent") return t.agents !== false && t.scope !== "delete";
+  if (ctx.admin === false && ADMIN_TOOLS.includes(t.name)) return false;
   return true;
 }
 function forCaller(ctx) { return TOOLS.filter((t) => allowed(ctx, t)); }

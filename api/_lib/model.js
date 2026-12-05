@@ -462,7 +462,8 @@ async function remove(type, id, by) {
 // The owner's decision on an approval request. approved → a task to carry it out; rejected → a learning (why), so
 // the agents don't ask again; changes → back to the agents with the note (it returns to pending when revised).
 const KIND_AREA = { money: "ops", publish: "store", legal: "ops", brand: "store" };
-async function decide(id, decision, note, by) {
+async function decide(id, decision, note, by, name) {
+  const who = name || "הבעלים";
   if (!["approved", "rejected", "changes"].includes(decision)) throw bad("decision: approved, rejected or changes.");
   const r = await get("approval", id);
   if (!r) throw Object.assign(bad(`No approval ${id}.`), { status: 404 });
@@ -474,12 +475,13 @@ async function decide(id, decision, note, by) {
   r.decided_at = now();
   r.updated = r.decided_at;
   r.updated_by = by || "owner";
+  r.decided_by = by || "owner";
   if (decision === "approved") {
-    const t = await save("task", { title: `לבצע (אושר ${id}): ${r.title}`.slice(0, 500), area: KIND_AREA[r.kind] || "ops", status: "todo", notes: `${r.recommendation}${r.cost != null ? `\nעלות מאושרת: ${r.cost} ₪` : ""}${n ? `\nהערת יואד: ${n}` : ""}` }, null, by);
+    const t = await save("task", { title: `לבצע (אושר ${id}): ${r.title}`.slice(0, 500), area: KIND_AREA[r.kind] || "ops", status: "todo", notes: `${r.recommendation}${r.cost != null ? `\nעלות מאושרת: ${r.cost} ₪` : ""}${n ? `\nהערת ${who}: ${n}` : ""}` }, null, by);
     r.task = t.id;
   }
   if (decision === "rejected") {
-    await save("learning", { insight: `יואד דחה: ${r.title}. הסיבה: ${n}`, topic: "ops", source: id, confidence: "high" }, null, by);
+    await save("learning", { insight: `${who} דחה: ${r.title}. הסיבה: ${n}`, topic: "ops", source: id, confidence: "high" }, null, by);
   }
   await S.hset("rec:approval", id, r);
   await S.push("log", { at: r.updated, by: r.updated_by, type: "approval", id, action: decision, title: titleOf("approval", r) });

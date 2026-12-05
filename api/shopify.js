@@ -1,6 +1,6 @@
 // Store HQ · Shopify.
 //   POST /api/shopify                         webhooks (orders/*, app/uninstalled), verified over the raw body
-//   GET  /api/shopify?op=install&shop=…       the signed-in owner connects a store (authorization code grant)
+//   GET  /api/shopify?op=install&shop=…       a signed-in admin connects a store (authorization code grant)
 //   GET  /shopify/callback (→ op=callback)    Shopify sends the owner back here with a code
 // The raw body is read from the stream before anything parses it (http.js rawBody).
 "use strict";
@@ -16,7 +16,8 @@ module.exports = async (req, res) => {
     if (req.method === "GET") {
       const q = H.query(req);
       if (q.op === "install") {
-        if (!A.owner(req)) { res.statusCode = 302; res.setHeader("Location", "/#settings"); return res.end(); }
+        const u = await A.user(req);
+        if (!u || !A.who(u, "app").admin) { res.statusCode = 302; res.setHeader("Location", "/#settings"); return res.end(); }
         const url = await SH.installUrl(q.shop, req);
         res.statusCode = 302; res.setHeader("Location", url); return res.end();
       }

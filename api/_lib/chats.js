@@ -1,6 +1,7 @@
 // Store HQ · conversations with the in-app assistant.
-// Kept forever (no expiry) until the owner deletes one:
-//   chats            hash id → meta { id, title, titled, created, updated, model, effort, count, preview }
+// Each person has their own conversations (meta.user; older ones without it are the owner's), kept forever (no
+// expiry) until they delete one:
+//   chats            hash id → meta { id, user, title, titled, created, updated, model, effort, count, preview }
 //   chat:<id>        the raw Messages API history, every response appended unchanged
 //   chatui:<id>      what the screen shows: [{ role:"me", text, at, context? } | { role:"claude", text, steps, at, model, effort, error? }]
 // Before this file chats lived a day under chat:<id> with no index; recover() adopts any of those still there.
@@ -32,10 +33,10 @@ const clip = (s, n) => { const t = String(s || "").replace(/\s+/g, " ").trim(); 
 const plain = (s, n) => clip(String(s || "").split("\n").filter((l) => !l.trim().startsWith("→")).join(" ").replace(/[*_`#>|]+/g, "").replace(/\]\([^)]*\)/g, "]"), n);
 const PENDING_MS = 6 * 60 * 1000;
 
-// The screen context goes in front of the owner's words ("[המסך שיואד רואה…]…\n\n<text>"); show only the words.
+// The screen context goes in front of the person's words ("[המסך ש… רואה…]…\n\n<text>"); show only the words.
 function ownerWords(content) {
   if (typeof content !== "string") return null;
-  if (!content.startsWith("[המסך שיואד רואה")) return content;
+  if (!content.startsWith("[המסך ש")) return content;
   const i = content.indexOf("\n\n");
   return i >= 0 ? content.slice(i + 2) : "";
 }
@@ -93,36 +94,41 @@ async function ensureRecovered() {
   await S.hset("cfg", "chats_recovered", now());
 }
 
-async function list() {
+// who: the signed-in person ({ me }); a conversation is theirs alone.
+const ownerOf = (meta) => meta.user || "owner";
+const mine = (meta, who) => !!meta && (!who || ownerOf(meta) === who.me);
+const notFound = () => Object.assign(new Error("אין שיחה כזו."), { status: 404 });
+
+async function list(who) {
   await ensureRecovered();
-  const rows = Object.values(await index());
+  const rows = Object.values(await index()).filter((m) => mine(m, who));
   rows.sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
   return { chats: rows, models: MODELS, efforts: EFFORTS, defaults: DEFAULTS };
 }
 
-async function get(id) {
-  if (!okId(id)) throw Object.assign(new Error("אין שיחה כזו."), { status: 404 });
+async function get(id, who) {
+  if (!okId(id)) throw notFound();
   const meta = await S.hget("chats", id);
-  if (!meta) throw Object.assign(new Error("אין שיחה כזו."), { status: 404 });
+  if (!mine(meta, who)) throw notFound();
   const items = (await S.getJSON(`chatui:${id}`)) || [];
   // A turn that never finished (the function was cut off) stays visible, marked.
   for (const it of items) if (it.pending && Date.now() - Date.parse(it.at) > PENDING_MS) { it.pending = false; it.error = "התשובה לא הושלמה. אפשר לשאול שוב."; }
   return { meta, items };
 }
 
-async function create(o = {}) {
+async function create(o = {}, who) {
   const id = crypto.randomBytes(9).toString("base64url");
   const at = now();
-  const meta = { id, title: "שיחה חדשה", titled: false, created: at, updated: at, model: okModel(o.model) || DEFAULTS.model, effort: okEffort(o.effort) || DEFAULTS.effort, count: 0, preview: "" };
+  const meta = { id, user: who ? who.me : "owner", title: "שיחה חדשה", titled: false, created: at, updated: at, model: okModel(o.model) || DEFAULTS.model, effort: okEffort(o.effort) || DEFAULTS.effort, count: 0, preview: "" };
   await S.hset("chats", id, meta);
   await S.setJSON(`chat:${id}`, []);
   await S.setJSON(`chatui:${id}`, []);
   return meta;
 }
 
-async function update(id, o = {}) {
+async function update(id, o = {}, who) {
   const meta = await S.hget("chats", id);
-  if (!meta) throw Object.assign(new Error("אין שיחה כזו."), { status: 404 });
+  if (!mine(meta, who)) throw notFound();
   if (typeof o.title === "string" && o.title.trim()) { meta.title = clip(o.title, 60); meta.titled = true; }
   if (okModel(o.model)) meta.model = o.model;
   if (okEffort(o.effort)) meta.effort = o.effort;
@@ -131,8 +137,9 @@ async function update(id, o = {}) {
   return meta;
 }
 
-async function remove(id) {
+async function remove(id, who) {
   if (!okId(id)) return { ok: false };
+  if (!mine(await S.hget("chats", id), who)) return { ok: false };
   await S.hdel("chats", id);
   await S.del(`chat:${id}`);
   await S.del(`chatui:${id}`);
@@ -153,21 +160,22 @@ async function autoTitle(question, answer) {
   return clip(question, 40);
 }
 
-const SYSTEM = `You are Yoad's personal assistant inside Store HQ, always at hand on every screen. Answer briefly in Hebrew.
-- Act for him: when he asks, do it with the tools (save or update records, score, run an agent with a note, open an approval request) and say what you changed with record ids. Don't change records he didn't ask about.
-- Be proactive: end every answer with up to 3 next steps you suggest, each on its own line starting with "→ ", short and concrete (e.g. "→ להריץ את צייד הספקים על PD-001"). He can tap one to ask you to do it.
-- Money, publishing, legal and brand decisions stay his: propose them as approval requests.`;
+const system = (who) => `You are the personal assistant of ${who && who.name ? who.name : "the owner"} inside Store HQ, always at hand on every screen. ${who && who.admin === false ? "They are a team member (not an admin): they can't decide approvals, delete records or install agents." : "They are an admin, with the owner's full rights."} Answer briefly in Hebrew.
+- Act for them: when they ask, do it with the tools (save or update records, score, run an agent with a note, open an approval request) and say what you changed with record ids. Don't change records they didn't ask about.
+- Be proactive: end every answer with up to 3 next steps you suggest, each on its own line starting with "→ ", short and concrete (e.g. "→ להריץ את צייד הספקים על PD-001"). They can tap one to ask you to do it.
+- Money, publishing, legal and brand decisions stay with the owner and admins: propose them as approval requests.`;
 
 // id/text/steps too, for a screen still running the previous version.
 const out = (meta, item, mine) => ({ meta, item, mine, id: meta.id, text: item.text || item.error || "", steps: item.steps || [] });
 
 // One turn. No id → a new conversation. Returns { meta, item } (item = the answer as shown).
-async function send(o = {}) {
+async function send(o = {}, who) {
   const text = String(o.text || "").slice(0, 20000).trim();
   if (!text) throw Object.assign(new Error("ההודעה ריקה."), { status: 400 });
   let meta = okId(o.id) ? await S.hget("chats", o.id) : null;
   if (!meta && okId(o.id) && (await S.getJSON(`chat:${o.id}`))) { await recover(); meta = await S.hget("chats", o.id); } // an old screen still open
-  if (!meta) meta = await create(o);
+  if (meta && !mine(meta, who)) throw notFound();
+  if (!meta) meta = await create(o, who);
   const id = meta.id;
   if (okModel(o.model)) meta.model = o.model;
   if (okEffort(o.effort)) meta.effort = o.effort;
@@ -176,7 +184,7 @@ async function send(o = {}) {
   try {
     const messages = (await S.getJSON(`chat:${id}`)) || [];
     const items = (await S.getJSON(`chatui:${id}`)) || [];
-    const ctxText = await AG.screenContext(o.context);
+    const ctxText = await AG.screenContext(o.context, who && who.name);
     const ctxLabel = o.context && typeof o.context === "object" && o.context.label ? clip(o.context.label, 60) : null;
     const mine = { role: "me", text, at: now(), ...(ctxLabel ? { context: ctxLabel } : {}) };
     const wait = { role: "claude", text: "", at: now(), pending: true, model: meta.model, effort: meta.effort };
@@ -189,8 +197,8 @@ async function send(o = {}) {
     messages.push({ role: "user", content: `${ctxText ? `${ctxText}\n\n` : ""}${text}` });
     let r;
     try {
-      const system = await AG.systemPrompt(SYSTEM);
-      r = await AG.loop({ messages, system, ctx: { via: "app", by: "claude" }, web: true, budgetMs: 230000, model: meta.model, effort: meta.effort });
+      const sys = await AG.systemPrompt(system(who));
+      r = await AG.loop({ messages, system: sys, ctx: { via: "app", by: "claude", name: who && who.name, admin: who ? who.admin : true }, web: true, budgetMs: 230000, model: meta.model, effort: meta.effort });
     } catch (e) {
       messages.length = before; // the history stays valid for the next question
       const msg = String(e && e.message ? e.message : e).slice(0, 300);

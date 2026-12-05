@@ -351,3 +351,63 @@ test("assistant conversations: old chats recovered, kept, listed, renamed, model
   assert.equal((await get({ op: "chat", id: n.json.id })).status, 404);
   assert.ok(!(await get({ op: "chats" })).json.chats.some((c) => c.id === n.json.id));
 });
+
+test("users: owner and the first admin exist; invite, accept, sign in by email, roles, removal ends access", async () => {
+  const sch = (await req("/api/app?op=schema", { headers: { cookie } })).json;
+  assert.equal(sch.me.id, "owner");
+  assert.equal(sch.me.name, "יועד נתן");
+  assert.equal(sch.me.admin, true);
+  let { users } = (await req("/api/app?op=users", { headers: { cookie } })).json;
+  const itay = users.find((u) => u.name === "איתי לילינג");
+  assert.ok(itay && itay.role === "admin" && !itay.has_password);
+  assert.ok(!users.some((u) => "pass" in u || "invite" in u), "no hashes leave the server");
+
+  // An invite link for Itay; he sets email + password and is in, as an admin.
+  const inv = await app({ op: "user_reinvite", id: itay.id });
+  const token = inv.json.link.split("#invite/")[1];
+  assert.equal((await req(`/api/session?invite=${token}`)).json.name, "איתי לילינג");
+  assert.equal((await req("/api/session", { method: "POST", body: JSON.stringify({ op: "accept", token, email: "itay@example.com", password: "short" }) })).status, 400);
+  const acc = await req("/api/session", { method: "POST", body: JSON.stringify({ op: "accept", token, email: "Itay@Example.com", password: "itay-pass-123" }) });
+  assert.equal(acc.status, 200);
+  assert.equal((await req(`/api/session?invite=${token}`)).status, 404, "the link is used up");
+  const login = await req("/api/session", { method: "POST", body: JSON.stringify({ email: "itay@example.com", password: "itay-pass-123" }) });
+  assert.equal(login.status, 200);
+  const itayCookie = login.headers.get("set-cookie").split(";")[0];
+  const asItay = (body) => req("/api/app", { method: "POST", headers: { cookie: itayCookie }, body: JSON.stringify(body) });
+  const me = (await req("/api/app?op=schema", { headers: { cookie: itayCookie } })).json.me;
+  assert.equal(me.name, "איתי לילינג"); assert.equal(me.admin, true);
+  // Itay (admin) adds a member; the member can't manage users or decide approvals.
+  const nm = await asItay({ op: "user_create", name: "חבר צוות", role: "member" });
+  assert.equal(nm.status, 200);
+  const t2 = nm.json.link.split("#invite/")[1];
+  const acc2 = await req("/api/session", { method: "POST", body: JSON.stringify({ op: "accept", token: t2, email: "member@example.com", password: "member-pass-1" }) });
+  const memberCookie = acc2.headers.get("set-cookie").split(";")[0];
+  const asMember = (body) => req("/api/app", { method: "POST", headers: { cookie: memberCookie }, body: JSON.stringify(body) });
+  assert.equal((await req("/api/app?op=users", { headers: { cookie: memberCookie } })).status, 403);
+  assert.equal((await asMember({ op: "user_create", name: "x" })).status, 403);
+  const ap = await asMember({ op: "tool", name: "save_record", args: { type: "approval", fields: { title: "בקשה של חבר צוות", kind: "money", recommendation: "לאשר" } } });
+  assert.equal(ap.status, 200);
+  assert.equal(ap.json.result.created_by, nm.json.user.id, "records say who made them");
+  assert.equal((await asMember({ op: "tool", name: "decide_approval", args: { id: ap.json.result.id, decision: "approved" } })).status, 400);
+  const dec = await asItay({ op: "tool", name: "decide_approval", args: { id: ap.json.result.id, decision: "rejected", note: "לא עכשיו" } });
+  assert.equal(dec.status, 200);
+  const { learnings } = await tool("get_learnings", {});
+  assert.ok(learnings.some((l) => l.insight.startsWith("איתי לילינג דחה")));
+  // Guards: the owner stays an admin and can't be removed.
+  assert.equal((await asItay({ op: "user_update", id: "owner", role: "member" })).status, 400);
+  assert.equal((await asItay({ op: "user_remove", id: "owner" })).status, 400);
+  // Each person's conversations are their own.
+  const c = await asMember({ op: "chat_new" });
+  assert.equal((await req(`/api/app?op=chat&id=${c.json.id}`, { headers: { cookie: itayCookie } })).status, 404);
+  // Removing the member ends their session at once.
+  assert.equal((await asItay({ op: "user_remove", id: nm.json.user.id })).status, 200);
+  assert.equal((await req("/api/app?op=overview", { headers: { cookie: memberCookie } })).status, 401);
+  assert.equal((await req("/api/session", { method: "POST", body: JSON.stringify({ email: "member@example.com", password: "member-pass-1" }) })).status, 401);
+  ({ users } = (await req("/api/app?op=users", { headers: { cookie } })).json);
+  assert.ok(!users.some((u) => u.id === nm.json.user.id));
+  // The owner's old name is gone from records written before.
+  const old = await tool("save_record", { type: "task", fields: { title: "משימה ישנה של יואד" } });
+  const U = (await import("../api/_lib/users.js")).default;
+  await U.renameEverywhere("יואד", "יועד");
+  assert.equal((await tool("get_record", { type: "task", id: old.id })).title, "משימה ישנה של יועד");
+});
