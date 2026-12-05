@@ -102,15 +102,27 @@ async function getText(url) {
     return { status: r.status, text: r.ok ? (await r.text()).slice(0, 1500000) : null };
   } catch { return { status: 0, text: null }; } finally { clearTimeout(timer); }
 }
-// The review count a product page publishes for its own product: schema.org aggregateRating (most review apps) or the
-// count attributes of Judge.me, Loox and Stamped. Only the number; never the reviews.
-function reviewsIn(html) {
-  if (!html) return null;
+// The review counts a product page publishes: schema.org aggregateRating (most review apps) or the count attributes of
+// Judge.me, Loox and Stamped. Only numbers; never the reviews. A page often carries the store's total too (an "all
+// reviews" badge): reviewsIn() returns every candidate, and pageReviews() drops the numbers every page repeats.
+function reviewCandidates(html) {
+  if (!html) return [];
   const nums = [];
   for (const re of [/"(?:reviewCount|ratingCount)"\s*:\s*"?(\d{1,7})/gi, /data-number-of-reviews=["'](\d{1,7})/gi, /data-raters=["'](\d{1,7})/gi, /data-reviews-count=["'](\d{1,7})/gi]) {
     let m; while ((m = re.exec(html))) nums.push(Number(m[1]));
   }
-  return nums.length ? Math.max(...nums) : null;
+  return nums;
+}
+function reviewsIn(html) { const n = reviewCandidates(html); return n.length ? Math.max(...n) : null; }
+// Per page: the product's own count, without the store-wide number that shows on (nearly) every page.
+function pageReviews(lists) {
+  const pages = lists.filter((l) => l && l.length);
+  const seen = new Map();
+  for (const l of pages) for (const n of new Set(l)) seen.set(n, (seen.get(n) || 0) + 1);
+  const storeWide = pages.length >= 2 ? [...seen].filter(([n, k]) => n > 0 && k >= Math.max(2, Math.ceil(pages.length * 0.6))).map(([n]) => n) : [];
+  const store = storeWide.length ? Math.max(...storeWide) : null;
+  const per = lists.map((l) => { if (!l || !l.length) return null; const own = l.filter((n) => !storeWide.includes(n)); return own.length ? Math.max(...own) : 0; });
+  return { per, store };
 }
 const REVIEW_RATE = { low: 0.07, mid: 0.037, high: 0.02 };
 const REVIEW_PAGES = 12;
@@ -231,10 +243,13 @@ async function check(id, o = {}, by) {
   if (cat.platform === "shopify" && cat.via !== "browser") {
     const had = new Set(((prev && prev.items) || []).filter((i) => i.reviews != null).map((i) => i.key));
     const pages = focus.filter((i) => i.url).sort((a, b) => (had.has(b.key) ? 1 : 0) - (had.has(a.key) ? 1 : 0)).slice(0, REVIEW_PAGES);
-    await Promise.all(pages.map(async (i) => { const r = await getText(i.url); const n = reviewsIn(r.text); if (n != null) i.reviews = n; }));
+    const lists = await Promise.all(pages.map(async (i) => reviewCandidates((await getText(i.url)).text)));
+    const pr = pageReviews(lists);
+    pages.forEach((i, k) => { if (pr.per[k] != null) i.reviews = pr.per[k]; });
+    if (pr.store != null) cat.store_reviews = pr.store;
   }
   const prices = focus.map((i) => i.price).filter((n) => n != null && n > 0);
-  const reviews = cat.items.reduce((a, i) => a + (i.reviews || 0), 0);
+  const reviews = focus.reduce((a, i) => a + (i.reviews || 0), 0);
 
   // What changed since the last snapshot. When either side is partial (only focus items), compare focus items only.
   const changes = { new_focus: [], new_other: 0, removed_focus: [], removed_other: 0, price_moves: [], back_in_stock: 0, out_of_stock: 0 };
@@ -272,7 +287,8 @@ async function check(id, o = {}, by) {
     last_checked: at, check_status: `${cat.via === "browser" ? "נבדק בדפדפן" : "נבדק אוטומטית"} (${cat.platform})`, changes: lines.length > 1 ? lines.map((l) => `- ${l}`).join("\n") : lines.join(""), history,
   };
   if (reviews) fields.reviews_count = reviews;
-  const sales = estimateSales(c, focus, prev, at);
+  if (cat.store_reviews != null) fields.store_reviews = cat.store_reviews;
+  const sales = estimateSales({ ...c, store_reviews: cat.store_reviews ?? c.store_reviews }, focus, prev, at);
   fields.est_orders_month = sales.orders;
   fields.est_revenue_month = sales.orders != null && (entry.median ?? entry.min) != null ? Math.round(sales.orders * (entry.median ?? entry.min)) : null;
   fields.sales_signals = sales.lines.map((l) => `- ${l}`).join("\n");
@@ -308,7 +324,8 @@ function estimateSales(c, focus, prev, at) {
     let delta = 0, n = 0;
     for (const i of counted) {
       const p = was.get(i.key);
-      if (p && p.reviews != null) { delta += Math.max(0, i.reviews - p.reviews); n++; } else if (!p) { delta += i.reviews; n++; }
+      // A count that went down was measured differently before (e.g. the store-wide badge): not comparable.
+      if (p && p.reviews != null) { if (p.reviews <= i.reviews) { delta += i.reviews - p.reviews; n++; } } else if (!p) { delta += i.reviews; n++; }
     }
     if (n && days >= 3) {
       const perMonth = (delta * 30) / days;
@@ -326,6 +343,8 @@ function estimateSales(c, focus, prev, at) {
     } else lines.push(`${total} ביקורות על המוצרים הרלוונטיים. אין תאריך עלייה למוצרים, אז אין הערכה לחודש עד הבדיקה הבאה.`);
   }
   if (!counted.length) lines.push("לא נמצאה ספירת ביקורות בדפי המוצרים הרלוונטיים (או שאין ביקורות). ההערכה תסתמך על המודעות.");
+  if (c.store_reviews) lines.push(`בכל החנות מוצגות ${c.store_reviews} ביקורות (כל המוצרים יחד, לא רק הרלוונטיים).`);
+  if (counted.length || c.store_reviews) lines.push("זהירות: חנויות דרופשיפינג מייבאות לפעמים ביקורות מ-AliExpress, וזה מנפח את ההערכה. קצב הגידול בין בדיקות אמין יותר מהסך הכולל.");
   if (c.ads_longest_days >= 30) lines.push(`מודעה רצה כבר ${c.ads_longest_days} ימים. מפרסמים לא משאירים מודעה מפסידה כל כך הרבה זמן, כך שזה סימן שהיא מוכרת.`);
   else if (c.ads_active) lines.push(`${c.ads_active} מודעות פעילות, הוותיקה ${c.ads_longest_days ?? "?"} ימים. מוקדם לדעת אם הן רווחיות (סימן אחרי 30 יום).`);
   if (orders != null) lines.push("הערכה בלבד, לא מספר אמיתי של המתחרה.");
@@ -666,4 +685,4 @@ async function compare(productId) {
   return { product: { id: p.id, name: p.name }, ours, competitors: theirs, insights, market: m };
 }
 
-module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, intelStart, intelCollect, ownAds, trafficOf, market, marketOf, reviewsIn, estimateSales };
+module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, intelStart, intelCollect, ownAds, trafficOf, market, marketOf, reviewsIn, pageReviews, estimateSales };

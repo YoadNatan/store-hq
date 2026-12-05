@@ -45,7 +45,7 @@ CMP._setFetch(async (url, opts = {}) => {
     return { status: 404, json: null };
   }
   if (u.hostname === "blocked.example") return { status: 403, json: null, blocked: true };
-  if (u.hostname === "shop.example" && u.pathname.startsWith("/products/h")) { const n = pageReviews[u.pathname.slice(11)]; return n == null ? { status: 404 } : { status: 200, text: `<html><script type="application/ld+json">{"@type":"Product","aggregateRating":{"@type":"AggregateRating","ratingValue":"4.8","reviewCount":"${n}"}}</script></html>` }; }
+  if (u.hostname === "shop.example" && u.pathname.startsWith("/products/h")) { const n = pageReviews[u.pathname.slice(11)]; return n == null ? { status: 404 } : { status: 200, text: `<html><script type="application/ld+json">{"@type":"Product","aggregateRating":{"@type":"AggregateRating","ratingValue":"4.8","reviewCount":"${n}"}}</script><div class="jdgm-all-reviews-badge" data-number-of-reviews="716"></div></html>` }; }
   if (u.hostname === "shop.example" && u.pathname === "/products.json") return { status: 200, json: { products: Number(u.searchParams.get("page")) > 1 ? [] : shopify } };
   if (u.hostname === "woo.example" && u.pathname.startsWith("/wp-json/wc/store")) return { status: 200, json: Number(u.searchParams.get("page")) > 1 ? [] : woo };
   return { status: 404, json: null };
@@ -200,7 +200,11 @@ test("reviews on product pages turn into an estimate of orders a month, with how
   assert.ok(c.est_orders_month > 2300 && c.est_orders_month < 2550, String(c.est_orders_month));
   assert.match(c.sales_signals, /30 חדשות ב-10 ימים/);
   assert.match(c.sales_signals, /הערכה בלבד/);
-  assert.equal(c.reviews_count, 120);
+  assert.equal(c.reviews_count, 120, "the store-wide badge on every page is not the product's count");
+  assert.equal(c.store_reviews, 716);
+  assert.match(c.sales_signals, /בכל החנות מוצגות 716/);
+  assert.deepEqual(CMP.pageReviews([[1, 716], [0, 716], [14, 716], null]).per, [1, 0, 14, null]);
+  assert.equal(CMP.pageReviews([[5]]).store, null);
   assert.ok(c.est_revenue_month > 0);
   // without a previous count: lifetime reviews over the months on sale
   const e = CMP.estimateSales({}, [{ key: "a", reviews: 37, created: new Date(Date.now() - 300 * 864e5).toISOString().slice(0, 10) }], null, new Date().toISOString());
