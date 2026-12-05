@@ -732,3 +732,9 @@ ul.plain { margin: 0; padding-inline-start: 1.1em; display: flex; flex-direction
 .phase-mini { display: flex; flex-direction: column; gap: 6px; color: inherit; }
 .phase-mini:hover { text-decoration: none; }
 @media (min-width: 760px) { .phase-cols { grid-template-columns: 1fr 1fr; } }
+/* competition score on the product page */
+.card.market { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.market-score { font-weight: 800; font-size: 1.25rem; padding: 6px 12px; border-radius: 12px; background: var(--info-soft); color: var(--info); }
+.market-score.s4, .market-score.s5 { background: var(--good-soft); color: var(--good); }
+.market-score.s3 { background: var(--warn-soft); color: var(--warn); }
+.market-score.s1, .market-score.s2 { background: var(--bad-soft); color: var(--bad); }

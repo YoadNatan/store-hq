@@ -683,7 +683,7 @@ const ROW = {
   finance: { meta: [], stats: [["revenue", "הכנסות", money], ["ad_spend", "פרסום", money], ["profit", "רווח", money]] },
   run: { status: "status", meta: ["agent", "trigger"], stats: [] },
   brand: { status: "status", meta: ["shop"], stats: [] },
-  competitor: { status: "status", meta: ["market", "kind", "platform", "product"], stats: [["threat", "איום", (v) => `${v}/5`], ["price_min", "מ-", money], ["price_max", "עד", money], ["focus_count", "רלוונטיים", fmt]], filter: "status" },
+  competitor: { status: "status", meta: ["market", "kind", "platform", "product"], stats: [["threat", "איום", (v) => `${v}/5`], ["price_min", "מ-", money], ["price_max", "עד", money], ["ads_active", "מודעות", fmt], ["est_orders_month", "הזמנות בחודש (הערכה)", (v) => `~${fmt(v)}`]], filter: "status" },
 };
 function recRow(type, r, after) {
   const cfg = ROW[type] || { meta: [], stats: [] };
@@ -992,14 +992,14 @@ async function productView(p, shown, ctx) {
   const F = T("product").fields;
   const W = SCHEMA.weights.values;
   const crits = Object.keys(W);
-  crits.forEach((c) => shown.add(c)); ["shopify_id", "shopify_status", "shopify_pushed", "shopify_admin_url", "score", "veto", "price", "cost", "shipping_cost", "shipping_days", "supplier_url", "evidence", "main_risk", "cheapest_test", "notes", "problem"].forEach((k) => shown.add(k));
+  crits.forEach((c) => shown.add(c)); ["competition_note", "market_orders_est"].forEach((k) => shown.add(k)); ["shopify_id", "shopify_status", "shopify_pushed", "shopify_admin_url", "score", "veto", "price", "cost", "shipping_cost", "shipping_days", "supplier_url", "evidence", "main_risk", "cheapest_test", "notes", "problem"].forEach((k) => shown.add(k));
   const rel = await get("related", { type: "product", id: p.id }).catch(() => ({}));
   const out = [];
   if (p.veto) out.push(h("div", { class: "banner bad" }, icon("alert"), h("p", {}, `${p.veto}. מוצר עם וטו לא ממשיך לבדיקה.`)));
   // score
   const rows = crits.map((c) => {
     const v = p[c]; const isVeto = F[c].veto && v === 1;
-    return h("div", { class: `crit-row ${isVeto ? "veto" : ""}` }, h("div", {}, F[c].label.replace("ציון: ", ""), " ", h("span", { class: "w" }, `${Math.round(W[c] * 100)}%`)),
+    return h("div", { class: `crit-row ${isVeto ? "veto" : ""}` }, h("div", {}, F[c].label.replace("ציון: ", ""), " ", h("span", { class: "w" }, `${Math.round(W[c] * 100)}%${F[c].computed ? " · מחושב מהמתחרים" : ""}`)),
       h("div", { class: `pips ${v == null ? "none" : v <= 2 ? "low" : v === 3 ? "mid" : ""}`, "aria-hidden": "true" }, [1, 2, 3, 4, 5].map((i) => h("i", { class: v != null && i <= v ? "on" : "" }))),
       h("span", { class: "n" }, v ?? "–"));
   });
@@ -1928,16 +1928,22 @@ async function competitorBlock(p, ctx) {
   if (!cmp || !cmp.competitors.length) return h("div", { class: "block" }, head, h("div", { class: "card empty" }, icon("eye"), h("b", {}, "עוד אין מתחרים מקושרים"), h("p", { class: "small" }, "חוקר המתחרים מחפש בישראל ובעולם, שומר כל מתחרה עם המחירים וההצעות שלו, ובודק אותו כל שבוע.")));
   const cell = (v) => (v === "yes" || v === "free" || v === "interactive" ? h("span", { class: "pill good" }, label(v)) : v === "no" || v === "none" ? h("span", { class: "pill bad" }, v === "none" ? "אין" : label(v)) : v && v !== "unknown" ? h("span", { dir: "auto" }, label(v)) : h("span", { class: "faint" }, "?"));
   const rows = [cmp.ours, ...cmp.competitors];
+  const m = cmp.market;
+  const marketCard = m ? h("div", { class: `card pad market s${m.score}` },
+    h("div", { class: "row-flex" }, h("span", { class: `market-score s${m.score}` }, `${m.score}/5`), h("div", { class: "grow" }, h("b", {}, `תחרות: ${m.label}`), h("div", { class: "xs muted" }, "ביקוש מוכח עם מעט מוכרים = גבוה. אין הוכחה, או שוק צפוף ומלחמת מחירים = נמוך. נכנס לציון המשוקלל ומתעדכן אחרי כל בדיקה.")),
+      m.market_orders != null ? h("div", { class: "kpi" }, h("div", { class: "k" }, "הישירים מוכרים (הערכה)"), h("div", { class: "v" }, `~${fmt(m.market_orders)}/חודש`)) : null),
+    h("ul", { class: "plain small" }, m.why.map((x) => h("li", {}, x)))) : null;
   const table = h("div", { class: "tbl" }, h("table", {},
-    h("thead", {}, h("tr", {}, ["", "מחיר", "משלוח חינם מעל", ...FLAG_FIELDS.map(([, l]) => l), "מודעות", "נבדק"].map((x) => h("th", {}, x)))),
+    h("thead", {}, h("tr", {}, ["", "מחיר", "משלוח חינם מעל", ...FLAG_FIELDS.map(([, l]) => l), "מודעות", "הזמנות בחודש (הערכה)", "נבדק"].map((x) => h("th", {}, x)))),
     h("tbody", {}, rows.map((r) => h("tr", { class: r.us ? "us" : "" },
       h("td", {}, r.us ? h("b", {}, "אנחנו") : h("a", { href: `#competitor/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("competitor", r.id); } }, r.name), r.us ? null : h("div", { class: "xs faint" }, [label(r.market), r.threat ? `איום ${r.threat}/5` : null].filter(Boolean).join(" · "))),
       h("td", { class: "num" }, r.us ? money(r.price_min) : range(r.price_min, r.price_max)),
       h("td", { class: "num" }, r.free_shipping_over != null ? money(r.free_shipping_over) : h("span", { class: "faint" }, "?")),
       ...FLAG_FIELDS.map(([k]) => h("td", {}, r.us && k === "size_exchange" && r.size_exchange ? h("span", { class: "small", dir: "auto" }, String(r.size_exchange).slice(0, 40)) : cell(r[k]))),
-      h("td", { class: "num" }, r.us ? "" : r.ads_active != null ? `${fmt(r.ads_active)}${r.ads_since ? ` · מ-${shortDate(r.ads_since)}` : ""}` : h("span", { class: "faint" }, "?")),
+      h("td", { class: "num" }, r.us ? "" : r.ads_active != null ? `${fmt(r.ads_active)}${r.ads_longest_days != null ? ` · ותיקה ${fmt(r.ads_longest_days)} ימים` : r.ads_since ? ` · מ-${shortDate(r.ads_since)}` : ""}` : h("span", { class: "faint" }, "?")),
+      h("td", { class: "num" }, r.us ? "" : r.est_orders_month != null ? `~${fmt(r.est_orders_month)}` : h("span", { class: "faint" }, "?")),
       h("td", { class: "xs" }, r.us ? "" : r.last_checked ? ago(r.last_checked) : h("span", { class: "faint" }, "עוד לא")))))));
-  return h("div", { class: "block" }, head,
+  return h("div", { class: "block" }, head, marketCard,
     cmp.insights.length ? h("div", { class: "banner info" }, icon("bulb"), h("ul", { class: "plain" }, cmp.insights.map((x) => h("li", {}, x)))) : null, table);
 }
 async function competitorView(c, shown, ctx) {
@@ -1956,6 +1962,21 @@ async function competitorView(c, shown, ctx) {
     k("איום", c.threat ? `${c.threat}/5` : "–")));
   out.push(h("div", { class: "row-flex wrap" }, FLAG_FIELDS.map(([f, l]) => h("span", { class: `tag ${c[f] === "yes" || c[f] === "free" || c[f] === "interactive" ? "good" : ""}` }, `${l}: ${label(c[f] || "unknown")}`)),
     c.free_shipping_over != null ? h("span", { class: "tag" }, `משלוח חינם מעל ${money(c.free_shipping_over)}`) : null));
+  ["ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count"].forEach((f) => shown.add(f));
+  const intelK = [
+    k("הזמנות בחודש (הערכה)", c.est_orders_month != null ? `~${fmt(c.est_orders_month)}` : "–"),
+    k("מכירות בחודש (הערכה)", c.est_revenue_month != null ? `~${money(c.est_revenue_month)}` : "–"),
+    k("מודעות פעילות", c.ads_active != null ? fmt(c.ads_active) : "–"),
+    k("הוותיקה רצה", c.ads_longest_days != null ? `${fmt(c.ads_longest_days)} ימים` : "–"),
+    k("חדשות ב-30 יום", c.ads_new_30d != null ? fmt(c.ads_new_30d) : "–"),
+    k("ביקורות", c.reviews_count != null ? fmt(c.reviews_count) : "–"),
+    k("ביקורים בחודש", c.traffic_visits != null ? fmt(c.traffic_visits) : "–"),
+    k("דירוג תנועה", c.traffic_rank || "–"),
+  ];
+  out.push(h("div", { class: "block" }, h("h4", {}, "מודיעין: מכירות, מודעות ותנועה"), h("div", { class: "kpis" }, intelK),
+    c.sales_signals ? h("div", { class: "card" }, md(c.sales_signals)) : null,
+    c.ads_formats || c.ads_angles ? h("p", { class: "small" }, [c.ads_formats ? `פורמטים: ${c.ads_formats}` : null, c.ads_angles ? `סוגי הוק: ${c.ads_angles}` : null].filter(Boolean).join(" · ")) : null,
+    h("p", { class: "xs faint" }, [c.ads_checked ? `מודעות נבדקו ${ago(c.ads_checked)}` : "המודעות עוד לא נבדקו (פעולה שבועית במסך \"מוכן לביצוע\")", c.traffic_source ? `ביקורים: ${c.traffic_source}` : null, c.followers != null ? `${fmt(c.followers)} עוקבים` : null].filter(Boolean).join(" · "))));
   if (c.changes) out.push(h("div", { class: "block" }, h("h4", {}, `מה השתנה${c.last_checked ? ` · ${ago(c.last_checked)}` : ""}`), h("div", { class: "card" }, md(c.changes)), c.check_status ? h("p", { class: "xs faint" }, c.check_status) : null));
   const hist = Array.isArray(c.history) ? c.history : [];
   if (hist.length > 1) out.push(h("div", { class: "block" }, h("h4", {}, "היסטוריה"), h("div", { class: "tbl" }, h("table", {},

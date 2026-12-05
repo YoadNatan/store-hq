@@ -25,6 +25,7 @@ const CMP = rq("../api/_lib/competitors.js");
 
 // A fake web: Shopify at shop.example, WooCommerce at woo.example, Cloudflare at blocked.example.
 let shopify = [];
+const pageReviews = {}; // product handle id → review count on its page
 const woo = [
   { id: 11, name: "רתמה נגד משיכות &#8211; M", permalink: "https://woo.example/p/11", prices: { price: "21900", regular_price: "21900", currency_minor_unit: 2 }, categories: [{ name: "רתמות" }], is_in_stock: true, review_count: 3, average_rating: "4.00" },
   { id: 12, name: "חטיף לעיסה", permalink: "https://woo.example/p/12", prices: { price: "2900", regular_price: "3500", currency_minor_unit: 2 }, categories: [{ name: "חטיפים" }], is_in_stock: false, review_count: 0 },
@@ -32,6 +33,7 @@ const woo = [
 CMP._setFetch(async (url) => {
   const u = new URL(url);
   if (u.hostname === "blocked.example") return { status: 403, json: null, blocked: true };
+  if (u.hostname === "shop.example" && u.pathname.startsWith("/products/h")) { const n = pageReviews[u.pathname.slice(11)]; return n == null ? { status: 404 } : { status: 200, text: `<html><script type="application/ld+json">{"@type":"Product","aggregateRating":{"@type":"AggregateRating","ratingValue":"4.8","reviewCount":"${n}"}}</script></html>` }; }
   if (u.hostname === "shop.example" && u.pathname === "/products.json") return { status: 200, json: { products: Number(u.searchParams.get("page")) > 1 ? [] : shopify } };
   if (u.hostname === "woo.example" && u.pathname.startsWith("/wp-json/wc/store")) return { status: 200, json: Number(u.searchParams.get("page")) > 1 ? [] : woo };
   return { status: 404, json: null };
@@ -165,4 +167,105 @@ test("phases: ten phases with dates, tasks placed by field, milestone, due date 
   const schema = (await get({ op: "schema" })).json;
   assert.equal(schema.phases.length, 10);
   assert.ok(schema.types.competitor && schema.types.task.fields.phase);
+});
+
+test("reviews on product pages turn into an estimate of orders a month, with how it was worked out", async () => {
+  assert.equal(CMP.reviewsIn('<div class="jdgm-prev-badge" data-number-of-reviews="41">'), 41);
+  assert.equal(CMP.reviewsIn('{"aggregateRating":{"reviewCount": 12}}'), 12);
+  assert.equal(CMP.reviewsIn("<html>nothing</html>"), null);
+  const M = rq("../api/_lib/model.js");
+  const S = rq("../api/_lib/store.js");
+  pageReviews[2] = 100; pageReviews[4] = 20;
+  // the last check was 10 days ago and counted 80 + 10 reviews on the same pages
+  const snap = await S.getJSON(`cmpsnap:${shop.id}`);
+  snap.at = new Date(Date.now() - 10 * 864e5).toISOString();
+  for (const i of snap.items) i.reviews = i.key === "s2" ? 80 : i.key === "s4" ? 10 : null;
+  await S.setJSON(`cmpsnap:${shop.id}`, snap);
+  const r = await tool("competitor_check", { id: shop.id });
+  assert.equal(r.ok, true);
+  const c = await tool("get_record", { type: "competitor", id: shop.id });
+  // 30 new reviews in 10 days = 90 a month ÷ 3.7% ≈ 2,432 orders
+  assert.ok(c.est_orders_month > 2300 && c.est_orders_month < 2550, String(c.est_orders_month));
+  assert.match(c.sales_signals, /30 חדשות ב-10 ימים/);
+  assert.match(c.sales_signals, /הערכה בלבד/);
+  assert.equal(c.reviews_count, 120);
+  assert.ok(c.est_revenue_month > 0);
+  // without a previous count: lifetime reviews over the months on sale
+  const e = CMP.estimateSales({}, [{ key: "a", reviews: 37, created: new Date(Date.now() - 300 * 864e5).toISOString().slice(0, 10) }], null, new Date().toISOString());
+  assert.ok(e.orders >= 95 && e.orders <= 105, String(e.orders));
+  assert.match(e.lines[0], /בממוצע/);
+  void M;
+});
+
+test("ads seen in the Ad Library: age of the oldest ad, new ads, formats and hook types, and an alert on a jump", async () => {
+  const S = rq("../api/_lib/store.js");
+  await S.del("notif:owner");
+  const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  const first = await tool("competitor_intel", { id: shop.id, ads: [{ started: day(40), format: "video", angle: "before_after" }], traffic_visits: 12000, traffic_source: "Similarweb, נובמבר 2026", followers: 3400 });
+  assert.equal(first.ads_active, 1);
+  assert.equal(first.ads_longest_days, 40);
+  // the weekly browser look runs as the app, so the owner hears about it (their own changes don't notify them)
+  const r = await CMP.intel(shop.id, { ads: [{ started: day(41), format: "video", angle: "before_after" }, { started: day(3), format: "image", angle: "social_proof" }, { started: day(2), format: "image", angle: "demo" }, { started: day(1), format: "carousel", angle: "nonsense" }] }, "app");
+  assert.equal(r.ads_active, 4);
+  assert.equal(r.ads_new_30d, 3);
+  assert.match(r.ads_formats, /תמונה 2/);
+  assert.match(r.ads_angles, /לפני\/אחרי 1/);
+  assert.doesNotMatch(r.ads_angles, /nonsense/);
+  assert.match(r.alerts[0], /עלה מ-1 ל-4/);
+  const c = await tool("get_record", { type: "competitor", id: shop.id });
+  assert.equal(c.traffic_visits, 12000);
+  assert.match(c.traffic_source, /Similarweb/);
+  assert.equal(c.ads_history.length, 2);
+  assert.match(c.sales_signals, /מודעה רצה כבר 41 ימים/);
+  const feed = (await get({ op: "notifs" })).json;
+  assert.ok(feed.items.some((x) => x.kind === "competitor" && /מודעות/.test(x.title)));
+});
+
+test("competition score: proven demand with few sellers is high, no proof or a crowd is low, and it moves the product score", async () => {
+  const base = { id: "PD-X", price: 169 };
+  const C = (o) => ({ market: "il", status: "direct", ...o });
+  assert.equal(CMP.marketOf(base, []).score, 2, "nobody sells it and nothing proves demand");
+  assert.equal(CMP.marketOf({ ...base, c_spend: 5 }, []).score, 4, "proven abroad, open here");
+  assert.equal(CMP.marketOf(base, [C({ ads_longest_days: 45 })]).score, 5, "one proven seller");
+  assert.equal(CMP.marketOf(base, [C({}), C({}), C({ est_orders_month: 300 })]).score, 4);
+  const crowd = Array.from({ length: 8 }, () => C({ ads_active: 4 }));
+  const red = CMP.marketOf(base, crowd);
+  assert.equal(red.score, 1, "8 direct sellers with 32 ads");
+  assert.ok(red.why.some((x) => /מודעות פעילות/.test(x)));
+  assert.equal(CMP.marketOf({ ...base, c_gap: 5 }, crowd).score, 2, "differentiation lifts a crowded market a little");
+  const war = CMP.marketOf(base, [C({ price_min: 59 }), C({ price_min: 79 }), C({ price_min: 199 })]);
+  assert.equal(war.score, 2);
+  assert.ok(war.why.some((x) => /מלחמת מחירים/.test(x)));
+  // on the real product: computed after the checks above, part of the weighted score, not settable by hand
+  const p = await tool("get_record", { type: "product", id: pd.id });
+  assert.ok(p.c_competition >= 1 && p.c_competition <= 5);
+  assert.match(p.competition_note, /\/5/);
+  const m = await tool("competition_score", { product: pd.id });
+  assert.equal(m.score, p.c_competition);
+  const scored = await tool("score_product", { id: pd.id, scores: { c_pain: 5 } });
+  assert.ok(scored.weights.c_competition > 0);
+  const after = await tool("get_record", { type: "product", id: pd.id });
+  assert.equal(after.c_competition, p.c_competition);
+  const cmp = await tool("compare_competitors", { product: pd.id });
+  assert.equal(cmp.market.score, p.c_competition);
+});
+
+test("weights saved before the competition criterion get it, and the weekly intel action lists every competitor", async () => {
+  const S = rq("../api/_lib/store.js");
+  const M = rq("../api/_lib/model.js");
+  const before = await S.hget("cfg", "weights");
+  await S.hset("cfg", "weights", { version: 3, history: [], values: { c_pain: 0.2, c_spend: 0.2, c_demand_il: 0.15, c_margin: 0.15, c_brand: 0.1, c_gap: 0.1, c_regulatory: 0.05, c_shipping: 0.05 } });
+  const w = await M.weights();
+  assert.equal(w.values.c_competition, 0.1);
+  assert.ok(Math.abs(Object.values(w.values).reduce((a, b) => a + b, 0) - 1) < 0.01);
+  if (before) await S.hset("cfg", "weights", before); else await S.hdel("cfg", "weights");
+  const a = await CMP.intelTask(true);
+  assert.equal(a.kind, "check");
+  assert.match(a.browser_prompt, /competitor_intel/);
+  assert.match(a.browser_prompt, new RegExp(shop.id));
+  assert.match(a.browser_prompt, /similarweb\.com\/website\/shop\.example/);
+  assert.equal(await CMP.intelTask(false), null, "not again within the week");
+  const T = rq("../api/_lib/tools.js");
+  const names = T.claudeList({ via: "agent" }).map((t) => t.name);
+  for (const n of ["competitor_intel", "competition_score"]) assert.ok(names.includes(n), n);
 });
