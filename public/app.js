@@ -12,6 +12,7 @@ let SCHEMA = null;
 let OV = null; // last overview
 let COUNTS = {};
 let PENDING = 0;
+let ME = null; // the signed-in person: { id, name, email, role, owner, admin }
 let CURRENT = { view: "overview", type: null, id: null }; // what the owner is looking at (for the assistant)
 
 // ---------- words ----------
@@ -96,6 +97,9 @@ const ICONS = {
   phone: "M7 2h10v20H7zM11 18h2",
   chevron: "M15 18l-6-6 6-6",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.1a4 4 0 0 1 0 7.8M18 14.2a7 7 0 0 1 4 6.8",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  share: "M4 12v8h16v-8M12 3v13M7 8l5-5 5 5",
 };
 const icon = (name, cls) => s("svg", { class: `ico ${cls || ""}`, viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: ICONS[name] || ICONS.info }));
 
@@ -138,7 +142,8 @@ function dueInfo(d) {
 }
 const byWho = (by) => {
   if (!by) return "";
-  if (by === "owner") return "אתה";
+  if (ME && by === ME.id) return "את/ה";
+  if (SCHEMA && SCHEMA.people && SCHEMA.people[by]) return SCHEMA.people[by];
   if (by === "claude") return "Claude";
   if (by === "import") return "ייבוא";
   if (by === "app") return "האפליקציה";
@@ -274,17 +279,51 @@ function ask({ title, lead, placeholder, required, ok, danger, value }) {
 const confirmDialog = (title, lead, ok, danger) => ask({ title, lead, placeholder: false, ok, danger }).then((v) => v !== null);
 
 // ---------- sign in ----------
+// Email and password; the owner can also leave the email empty and use the passcode.
 function showLogin(msg) {
+  if (location.hash.startsWith("#invite/")) return showInvite(location.hash.slice(8));
   $root.replaceChildren(h("div", { class: "login" }, h("form", {
     class: "card",
     onsubmit: async (e) => {
       e.preventDefault();
       const f = e.target;
-      try { await api("/api/session", { method: "POST", body: JSON.stringify({ passcode: f.passcode.value }) }); boot(); } catch (err) { showLogin(err.message === "signed_out" ? "" : "הקוד לא נכון. נסה שוב."); }
+      const err = f.querySelector(".err");
+      f.querySelector("button").disabled = true;
+      try { await api("/api/session", { method: "POST", body: JSON.stringify({ email: f.email.value.trim(), password: f.password.value }) }); boot(); } catch (x) { err.textContent = x.status === 429 ? x.message : f.email.value.trim() ? "האימייל או הסיסמה שגויים." : "הקוד לא נכון. נסו שוב."; f.querySelector("button").disabled = false; }
     },
-  }, h("div", { class: "brandmark" }, "HQ"), h("h1", {}, "Store HQ"), h("p", { class: "muted" }, "כניסה עם קוד הגישה שלך"),
-  h("input", { type: "password", name: "passcode", placeholder: "קוד גישה", autocomplete: "current-password", required: true, autofocus: true }),
-  msg ? h("p", { class: "err" }, msg) : null, h("button", { class: "btn primary block", type: "submit" }, "כניסה"))));
+  }, h("div", { class: "brandmark" }, "HQ"), h("h1", {}, "Store HQ"), h("p", { class: "muted" }, "כניסה לצוות"),
+  h("input", { type: "email", name: "email", placeholder: "אימייל", autocomplete: "username", dir: "ltr", autofocus: true }),
+  h("input", { type: "password", name: "password", placeholder: "סיסמה", autocomplete: "current-password", required: true }),
+  h("p", { class: "xs muted" }, "הבעלים יכולים להשאיר את האימייל ריק ולהיכנס עם קוד הגישה."),
+  h("p", { class: "err" }, msg || ""), h("button", { class: "btn primary block", type: "submit" }, "כניסה"))));
+}
+// An invite link (#invite/<token>): the person picks their email and password and is in.
+async function showInvite(token) {
+  const box = h("div", { class: "login" });
+  $root.replaceChildren(box);
+  let info;
+  try { info = await api(`/api/session?invite=${encodeURIComponent(token)}`); } catch (e) {
+    box.replaceChildren(h("div", { class: "card empty" }, icon("alert"), h("b", {}, "הקישור לא עובד"), h("p", { class: "small" }, e.message), h("a", { class: "btn", href: "#", onclick: () => { history.replaceState(null, "", "/"); showLogin(); } }, "למסך הכניסה")));
+    return;
+  }
+  box.replaceChildren(h("form", {
+    class: "card",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const f = e.target, err = f.querySelector(".err");
+      if (f.password.value !== f.password2.value) { err.textContent = "הסיסמאות לא זהות."; return; }
+      f.querySelector("button").disabled = true;
+      try {
+        await api("/api/session", { method: "POST", body: JSON.stringify({ op: "accept", token, email: f.email.value.trim(), password: f.password.value }) });
+        history.replaceState(null, "", "/#overview"); boot();
+      } catch (x) { err.textContent = x.message; f.querySelector("button").disabled = false; }
+    },
+  }, h("div", { class: "brandmark" }, "HQ"), h("h1", {}, `שלום ${info.name}`),
+  h("p", { class: "muted" }, info.reset ? "בחרו סיסמה חדשה לכניסה ל-Store HQ." : "הוזמנת ל-Store HQ. בחרו את האימייל והסיסמה שבהם תיכנסו."),
+  h("input", { type: "email", name: "email", placeholder: "אימייל", autocomplete: "username", dir: "ltr", required: true, value: info.email || "" }),
+  h("input", { type: "password", name: "password", placeholder: "סיסמה (8 תווים לפחות)", autocomplete: "new-password", minlength: "8", required: true }),
+  h("input", { type: "password", name: "password2", placeholder: "שוב את הסיסמה", autocomplete: "new-password", minlength: "8", required: true }),
+  h("p", { class: "err" }), h("button", { class: "btn primary block", type: "submit" }, info.reset ? "שמירה וכניסה" : "הצטרפות")));
 }
 
 // ---------- navigation ----------
@@ -293,11 +332,13 @@ const NAV = [
   { group: "מחקר ומוצר", items: [["problem", "בעיות וכאבים", "target"], ["product", "מוצרים", "box"], ["supplier", "ספקים", "factory"], ["hook", "ספריית הוקים", "hook"]] },
   { group: "שיווק", items: [["creative", "קריאייטיב", "image"], ["experiment", "ניסויים", "flask"], ["campaign", "קמפיינים", "mega"]] },
   { group: "תפעול וכסף", items: [["order", "הזמנות", "truck"], ["finance", "כספים", "wallet"]] },
-  { group: "המערכת", items: [["learning", "לקחים", "bulb"], ["agents", "סוכנים", "bot"], ["settings", "הגדרות", "gear"]] },
+  { group: "המערכת", items: [["learning", "לקחים", "bulb"], ["agents", "סוכנים", "bot"], ["users", "משתמשים", "users"], ["settings", "הגדרות", "gear"]] },
 ];
 const VIEW_TITLE = Object.fromEntries(NAV.flatMap((g) => g.items.map(([v, t]) => [v, t])));
 const ICON_OF = Object.fromEntries(NAV.flatMap((g) => g.items.map(([v, , i]) => [v, i])));
 ICON_OF.run = "bot"; ICON_OF.agent = "bot";
+
+const navOk = ([v]) => v !== "users" || (ME && ME.admin);
 
 function searchBox() {
   const res = h("div", { class: "search-results card hide" });
@@ -329,9 +370,9 @@ function shell(view) {
     h("div", { class: "brand" }, h("span", { class: "brandmark" }, "HQ"), "Store HQ"),
     searchBox(),
     NAV.map((g) => [g.group ? h("div", { class: "grp" }, g.group) : h("div", { class: "grp", "aria-hidden": "true" }, ""),
-      g.items.map(([v, t, i]) => h("a", { href: `#${v}`, class: on(v) ? "on" : "", "aria-current": on(v) ? "page" : null }, icon(i), h("span", {}, t),
+      g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: on(v) ? "on" : "", "aria-current": on(v) ? "page" : null }, icon(i), h("span", {}, t),
         v === "approval" && PENDING ? h("span", { class: "badge", "aria-label": `${PENDING} ממתינים` }, PENDING) : count(v) ? h("span", { class: "n" }, count(v)) : null))]),
-    h("div", { class: "foot" }, h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("/api/session", { method: "DELETE" }); showLogin(); } }, icon("logout"), h("span", {}, "יציאה"))));
+    h("div", { class: "foot" }, h("a", { href: "#settings", class: "me" }, icon("user"), h("span", {}, ME.name), h("span", { class: "n" }, ME.owner ? "בעלים" : SCHEMA.roles[ME.role] || "")), h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("/api/session", { method: "DELETE" }); showLogin(); } }, icon("logout"), h("span", {}, "יציאה"))));
   const title = VIEW_TITLE[view] || (SCHEMA.types[view] ? SCHEMA.types[view].label : "Store HQ");
   const top = h("header", { class: "topbar" }, h("span", { class: "brandmark", "aria-hidden": "true" }, "HQ"), h("h1", {}, title),
     h("button", { class: "btn ghost icon", "aria-label": "חיפוש", onclick: openSearchSheet }, icon("search")),
@@ -349,7 +390,7 @@ function shell(view) {
 }
 function openMenuSheet() {
   const body = h("div", { class: "menu-sheet" }, NAV.slice(1).map((g) => [h("div", { class: "grp" }, g.group),
-    h("div", { class: "grid" }, g.items.map(([v, t, i]) => h("a", { href: `#${v}`, class: "menu-item", onclick: () => m.close(true) }, icon(i), t, COUNTS[v] ? h("span", { class: "n" }, COUNTS[v]) : null)))]),
+    h("div", { class: "grid" }, g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: "menu-item", onclick: () => m.close(true) }, icon(i), t, COUNTS[v] ? h("span", { class: "n" }, COUNTS[v]) : null)))]),
   h("div", { class: "grp" }, ""), h("a", { href: "#", class: "btn block", onclick: async (e) => { e.preventDefault(); await api("/api/session", { method: "DELETE" }); m.close(true); showLogin(); } }, icon("logout"), "יציאה"));
   const m = sheet({ title: "כל המסכים", body });
 }
@@ -384,10 +425,11 @@ function approvalCard(a) {
     h("h3", { dir: "auto" }, h("a", { href: `#approval/${a.id}` }, a.title)),
     a.recommendation ? h("div", { class: "rec" }, md(String(a.recommendation).slice(0, 360) + (String(a.recommendation).length > 360 ? "…" : ""))) : null,
     h("div", { class: "xs faint" }, `${byWho(a.by || a.created_by)} · ${ago(a.created)} · `, h("span", { class: "ltr" }, a.id)),
-    ["pending", undefined].includes(a.status) ? decisionButtons(a.id) : null);
+    ["pending", undefined].includes(a.status) && ME.admin ? decisionButtons(a.id) : null);
 }
 
 // ---------- home ----------
+const firstName = (n) => String(n || "").split(" ")[0];
 function greeting() {
   const hr = Number(new Date().toLocaleString("en-GB", { hour: "2-digit", hour12: false, timeZone: "Asia/Jerusalem" }));
   return hr < 5 ? "לילה טוב" : hr < 12 ? "בוקר טוב" : hr < 17 ? "צהריים טובים" : hr < 21 ? "ערב טוב" : "לילה טוב";
@@ -459,7 +501,7 @@ async function viewOverview() {
     h("div", { class: "card-body" }, o.recent_learnings.length ? h("ul", { class: "timeline" }, o.recent_learnings.slice(0, 3).map((l) => h("li", {}, h("span", { class: "avatar" }, icon("bulb")), h("a", { href: `#learning/${l.id}` }, h("div", { class: "what", dir: "auto" }, l.insight), h("div", { class: "xs faint" }, label(l.topic)))))) : h("p", { class: "muted small" }, "עוד אין לקחים.")));
 
   return [
-    h("div", { class: "page-head hello" }, h("div", {}, h("h1", {}, `${greeting()}, יואד`), h("div", { class: "sub" }, today, PENDING ? ` · ${PENDING === 1 ? "החלטה אחת מחכה לך" : `${PENDING} החלטות מחכות לך`}` : " · אין החלטות פתוחות"))),
+    h("div", { class: "page-head hello" }, h("div", {}, h("h1", {}, `${greeting()}, ${firstName(ME.name)}`), h("div", { class: "sub" }, today, PENDING ? ` · ${PENDING === 1 ? "החלטה אחת מחכה לך" : `${PENDING} החלטות מחכות לך`}` : " · אין החלטות פתוחות"))),
     h("div", { class: "home-grid" },
       h("div", { class: "stack-lg" }, approvals, briefEl || null, activity, kpis),
       h("div", { class: "stack-lg" }, suggestions, products, tasks, learnings)),
@@ -629,7 +671,7 @@ function openRecord(type, rec, opts = {}) {
 }
 function readFoot(type, r, sh) {
   const out = [];
-  if (type === "approval" && ["pending", "changes"].includes(r.status)) out.push(decisionButtons(r.id, () => { sh.changed = true; sh.close(true); route(); }));
+  if (type === "approval" && ["pending", "changes"].includes(r.status) && ME.admin) out.push(decisionButtons(r.id, () => { sh.changed = true; sh.close(true); route(); }));
   if (type === "agent") out.push(h("button", { class: "btn primary", onclick: (e) => runAgent(r, e.currentTarget) }, icon("play", "sm"), "להריץ עכשיו"));
   if (type === "task" && r.status !== "done") out.push(h("button", { class: "btn good", onclick: async () => { await tool("save_record", { type: "task", id: r.id, fields: { status: "done" } }); toast("סומנה כבוצעה"); sh.changed = true; sh.close(true); } }, icon("check", "sm"), "סימון כבוצעה"));
   return out;
@@ -1219,7 +1261,7 @@ async function viewAgents() {
     h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "סוכנים ואוטומציות"), h("div", { class: "sub" }, `${agents.filter((a) => a.enabled !== "no").length} פעילים. לפני כל ריצה הם קוראים את הלקחים, ומעבירים אליך רק כסף, פרסום, משפט ומותג.`)),
       h("button", { class: "btn", onclick: () => openRecord("agent", null) }, icon("plus", "sm"), "סוכן מותאם")),
     integ.anthropic ? null : h("div", { class: "banner" }, icon("alert"), h("p", {}, "הסוכנים כבויים עד שמוסיפים ANTHROPIC_API_KEY בהגדרות Vercel.")),
-    missing.length ? h("div", { class: "card pad stack" }, h("b", {}, `${missing.length} סוכנים מוכנים שעוד לא הותקנו`), h("div", { class: "row-flex" },
+    missing.length && ME.admin ? h("div", { class: "card pad stack" }, h("b", {}, `${missing.length} סוכנים מוכנים שעוד לא הותקנו`), h("div", { class: "row-flex" },
       missing.map((t) => h("button", { class: "btn sm", onclick: async () => { await tool("install_agent", { template: t.key }); toast(`${t.name} הותקן`); route(); } }, icon("plus", "sm"), t.name)),
       missing.length > 1 ? h("button", { class: "btn sm primary", onclick: async () => { if (!(await confirmDialog("להתקין את כולם?", "כל סוכן ירוץ לפי התזמון שלו על חשבון ה-API שלך.", "להתקין"))) return; await tool("install_all_agents", {}); route(); } }, "להתקין את כולם") : null)) : null,
     h("div", { class: "agents" }, agents.map(card)),
@@ -1279,6 +1321,90 @@ function phoneBox() {
         h("p", { class: "small muted" }, "ב-Chrome: תפריט ⋮ ← \"התקנת אפליקציה\"."));
   return h("div", { class: "card" }, h("div", { class: "card-head" }, icon("phone"), h("h3", {}, "האפליקציה בטלפון")), h("div", { class: "card-body stack" }, install, h("b", { class: "small" }, "התראות"), status, buttons));
 }
+// ---------- the team (admins) ----------
+const ROLE_NOTE = { admin: "כל ההרשאות, כמו הבעלים: אישורים, מחיקה, סוכנים, חיבורי Claude וניהול משתמשים.", member: "עובד/ת בכל המסכים, עם העוזר ועם Claude. לא מחליט/ה על אישורים, לא מוחק/ת, לא מתקין/ה סוכנים ולא מנהל/ת משתמשים." };
+function roleSeg(cur, disabled) {
+  const seg = h("div", { class: "seg", role: "radiogroup", "aria-label": "תפקיד" }, Object.entries(SCHEMA.roles).map(([k, t]) => h("label", {}, h("input", { type: "radio", name: "role", value: k, checked: cur === k, disabled }), h("span", {}, t))));
+  const note = h("p", { class: "xs muted" }, ROLE_NOTE[cur] || "");
+  seg.addEventListener("change", () => { note.textContent = ROLE_NOTE[seg.querySelector("input:checked").value] || ""; });
+  return { el: h("div", { class: "field" }, h("div", { class: "lbl" }, "תפקיד"), seg, note), value: () => (seg.querySelector("input:checked") || {}).value };
+}
+let FIELD_N = 0;
+const textField = (label, attrs, hint) => { const id = `tf-${++FIELD_N}`; const input = h("input", { type: "text", dir: "auto", id, ...attrs }); return { input, el: h("div", { class: "field" }, h("label", { for: id }, label), input, hint ? h("div", { class: "hint" }, hint) : null) }; };
+// The link the admin sends: copy, or the phone's share sheet.
+function linkSheet(user, link, fresh) {
+  const shareText = `${user.name}, זה הקישור שלך להיכנס ל-Store HQ (בתוקף 7 ימים): ${link}`;
+  sheet({ cls: "dialog", kicker: fresh ? "משתמש חדש" : "קישור כניסה", title: user.name,
+    body: h("div", { class: "stack" },
+      h("p", { class: "lead" }, fresh ? `שלחו ל${user.name} את הקישור. שם בוחרים אימייל וסיסמה ונכנסים. הקישור עובד פעם אחת, 7 ימים.` : "קישור חדש לבחירת סיסמה. הקישור הקודם כבר לא עובד. הקישור עובד פעם אחת, 7 ימים."),
+      h("div", { class: "copyline" }, h("code", {}, link), h("button", { class: "btn sm", onclick: () => navigator.clipboard.writeText(link).then(() => toast("הקישור הועתק")) }, icon("copy", "sm"), "העתקה")),
+      navigator.share ? h("button", { class: "btn primary block", onclick: () => navigator.share({ title: "Store HQ", text: shareText }).catch(() => {}) }, icon("share", "sm"), "שליחה…") : null),
+  });
+}
+function userSheet(u) {
+  const name = textField("שם", { value: u ? u.name : "", required: true, autocomplete: "off" });
+  const email = textField("אימייל", { type: "email", dir: "ltr", value: u ? u.email || "" : "", autocomplete: "off" }, u && !u.owner ? "האימייל שאיתו נכנסים. אפשר להשאיר ריק: יבחרו אותו בקישור ההזמנה." : u && u.owner ? "לא חובה. עם אימייל אפשר גם להגדיר סיסמה אישית בהגדרות." : "לא חובה: יבחרו אותו בקישור ההזמנה.");
+  const role = roleSeg(u ? u.role : "admin", u && u.owner);
+  const err = h("p", { class: "err" });
+  const save = async (btn) => {
+    err.textContent = "";
+    if (!name.input.value.trim()) { err.textContent = "צריך שם."; return; }
+    btn.disabled = true;
+    try {
+      if (u) {
+        await post({ op: "user_update", id: u.id, name: name.input.value, email: email.input.value, role: u.owner ? undefined : role.value() });
+        m.close(true); toast("נשמר"); await refreshMe(); route();
+      } else {
+        const r = await post({ op: "user_create", name: name.input.value, email: email.input.value, role: role.value() });
+        m.close(true); route(); linkSheet(r.user, r.link, true);
+      }
+    } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  };
+  const m = sheet({ cls: "dialog", kicker: u ? (u.owner ? "בעלים" : SCHEMA.roles[u.role]) : "משתמש חדש", title: u ? u.name : "הוספת משתמש",
+    body: h("form", { class: "form", onsubmit: (e) => e.preventDefault() }, name.el, email.el, role.el, err),
+    foot: [h("button", { class: "btn ghost", onclick: () => m.close(true) }, "ביטול"), h("button", { class: "btn primary", onclick: (e) => save(e.currentTarget) }, u ? "שמירה" : "הוספה וקישור הזמנה")] });
+  setTimeout(() => name.input.focus(), 260);
+}
+async function refreshMe() { SCHEMA = await get("schema"); ME = SCHEMA.me; }
+async function viewUsers() {
+  if (!ME.admin) return h("div", { class: "card empty" }, icon("info"), h("b", {}, "רק מנהלים רואים את המסך הזה"));
+  const { users } = await get("users");
+  const status = (u) => (u.owner ? pill("approved", "בעלים") : u.has_password ? pill("approved", "פעיל") : u.invite_open ? pill("pending", "הוזמן, עוד לא נכנס") : pill("pending", "עוד לא הוזמן"));
+  const row = (u) => h("div", { class: "card user-row" },
+    h("div", { class: "avatar" }, firstName(u.name).slice(0, 1)),
+    h("div", { class: "grow" },
+      h("div", { class: "row-flex" }, h("b", { dir: "auto" }, u.name), u.id === ME.id ? h("span", { class: "tag" }, "את/ה") : null, status(u)),
+      h("div", { class: "xs muted" }, u.owner ? "בעלים · מנהל" : SCHEMA.roles[u.role], u.email ? [" · ", h("span", { class: "ltr" }, u.email)] : null, u.last_seen ? ` · נראה ${ago(u.last_seen)}` : u.owner ? "" : " · עוד לא נכנס")),
+    h("div", { class: "row-flex" },
+      h("button", { class: "btn sm", onclick: () => userSheet(u) }, icon("edit", "sm"), "עריכה"),
+      u.owner ? null : h("button", { class: "btn sm", title: "קישור חדש לבחירת סיסמה", onclick: async () => { if (u.has_password && !(await confirmDialog("קישור כניסה חדש?", `${u.name} יבחר/תבחר סיסמה חדשה דרכו. עד אז הסיסמה הנוכחית עדיין עובדת.`, "יצירת קישור"))) return; try { const r = await post({ op: "user_reinvite", id: u.id }); route(); linkSheet(r.user, r.link, false); } catch (x) { toast(x.message, { bad: true }); } } }, icon("link", "sm"), u.has_password ? "איפוס סיסמה" : "קישור הזמנה"),
+      u.owner || u.id === ME.id ? null : h("button", { class: "btn sm ghost danger", "aria-label": `הסרת ${u.name}`, onclick: async () => { if (!(await confirmDialog(`להסיר את ${u.name}?`, "הכניסה שלו/ה וחיבורי Claude שלו/ה נסגרים מיד. מה שעשה/תה במערכת נשאר.", "הסרה", true))) return; try { await post({ op: "user_remove", id: u.id }); toast(`${u.name} הוסר/ה`); route(); } catch (x) { toast(x.message, { bad: true }); } } }, icon("trash", "sm"))));
+  return [
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "משתמשים"), h("div", { class: "sub" }, `${users.length} אנשים · ${users.filter((u) => u.owner || u.role === "admin").length} מנהלים`)),
+      h("button", { class: "btn primary", onclick: () => userSheet(null) }, icon("plus", "sm"), "הוספת משתמש")),
+    h("div", { class: "stack" }, users.map(row)),
+    h("div", { class: "card pad stack" }, h("b", {}, "איך מצטרפים"), h("ol", { class: "small" },
+      h("li", {}, "מוסיפים משתמש ובוחרים תפקיד."),
+      h("li", {}, "שולחים לו/ה את הקישור שנוצר (וואטסאפ, מייל)."),
+      h("li", {}, "בקישור בוחרים אימייל וסיסמה, ומשם נכנסים כרגיל. שכחו סיסמה? \"איפוס סיסמה\" יוצר קישור חדש.")),
+      h("p", { class: "xs muted" }, Object.entries(SCHEMA.roles).map(([k, t]) => `${t}: ${ROLE_NOTE[k]}`).join(" "))),
+  ];
+}
+// Your own name and password (settings).
+function meBox() {
+  const name = textField("השם שלך", { value: ME.name, autocomplete: "name" });
+  const canPass = !ME.owner || !!ME.email;
+  const cur = textField("הסיסמה הנוכחית", { type: "password", autocomplete: "current-password", dir: "ltr" });
+  const pw = textField("סיסמה חדשה", { type: "password", autocomplete: "new-password", minlength: "8", dir: "ltr" }, "8 תווים לפחות.");
+  const err = h("p", { class: "err" });
+  return h("div", { class: "card" }, h("div", { class: "card-head" }, icon("user"), h("h3", {}, "החשבון שלי"), h("span", { class: "tag" }, ME.owner ? "בעלים" : SCHEMA.roles[ME.role])), h("div", { class: "card-body stack" },
+    ME.email ? h("p", { class: "small muted" }, "נכנסים עם ", h("span", { class: "ltr" }, ME.email), ME.owner ? " או עם קוד הגישה" : "") : ME.owner ? h("p", { class: "small muted" }, "נכנסים עם קוד הגישה.") : null,
+    name.el,
+    h("div", { class: "row-flex" }, h("button", { class: "btn sm", onclick: async () => { err.textContent = ""; try { await post({ op: "me_update", name: name.input.value }); await refreshMe(); toast("השם נשמר"); route(); } catch (x) { err.textContent = x.message; } } }, "שמירת השם")),
+    canPass ? h("details", {}, h("summary", {}, ME.owner ? "סיסמה אישית (בנוסף לקוד הגישה)" : "החלפת סיסמה"), h("div", { class: "stack" }, cur.el, pw.el,
+      h("button", { class: "btn sm", onclick: async () => { err.textContent = ""; try { await post({ op: "me_update", current: cur.input.value, password: pw.input.value }); cur.input.value = ""; pw.input.value = ""; toast("הסיסמה הוחלפה"); } catch (x) { err.textContent = x.message; } } }, "החלפת סיסמה"))) : null,
+    err));
+}
 async function viewSettings() {
   const i = SCHEMA.integrations;
   const st = (on, name, how) => h("li", {}, icon(on ? "checkc" : "info", on ? "ok" : "off"), h("div", {}, h("b", {}, name), on ? null : h("div", { class: "small muted" }, how)));
@@ -1288,12 +1414,13 @@ async function viewSettings() {
   return [
     h("div", { class: "page-head" }, h("h1", {}, "חיבורים והגדרות")),
     h("div", { class: "stack-lg" },
+      meBox(),
       phoneBox(),
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("spark"), h("h3", {}, "חיבור ל-Claude")), h("div", { class: "card-body stack" },
         h("p", { class: "small" }, "ב-Claude: הגדרות ← Connectors ← Add custom connector, עם הכתובת:"),
         h("div", { class: "copyline" }, h("code", {}, SCHEMA.mcp_url), h("button", { class: "btn sm", onclick: () => navigator.clipboard.writeText(SCHEMA.mcp_url).then(() => toast("הכתובת הועתקה")) }, "העתקה")),
-        h("p", { class: "xs muted" }, "Claude יבקש להתחבר: מכניסים את קוד הגישה ומאשרים. אותו חיבור עובד ב-claude.ai, באפליקציות וב-Claude Code."),
-        Object.keys(SCHEMA.grants).length ? h("ul", { class: "svc" }, Object.entries(SCHEMA.grants).map(([g, x]) => h("li", {}, icon("link"), h("div", { class: "grow small" }, `חובר ${stamp(new Date(x.created).toISOString())}, רוענן ${ago(new Date(x.refreshed).toISOString())}`), h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDialog("לנתק את החיבור?", "Claude לא יוכל לגשת עד שתחבר מחדש.", "לנתק", true))) return; await post({ op: "disconnect", grant: g }); boot("settings"); } }, "ניתוק")))) : h("p", { class: "small muted" }, "אין חיבורים פעילים."))),
+        h("p", { class: "xs muted" }, "Claude יבקש להתחבר: נכנסים עם האימייל והסיסמה שלך (הבעלים: קוד הגישה) ומאשרים. כל אחד מחבר את ה-Claude שלו. אותו חיבור עובד ב-claude.ai, באפליקציות וב-Claude Code."),
+        !ME.admin ? null : Object.keys(SCHEMA.grants).length ? h("ul", { class: "svc" }, Object.entries(SCHEMA.grants).map(([g, x]) => h("li", {}, icon("link"), h("div", { class: "grow small" }, `${SCHEMA.people[x.u || "owner"] || ""} · חובר ${stamp(new Date(x.created).toISOString())}, רוענן ${ago(new Date(x.refreshed).toISOString())}`), h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDialog("לנתק את החיבור?", "Claude לא יוכל לגשת עד שתחבר מחדש.", "לנתק", true))) return; await post({ op: "disconnect", grant: g }); boot("settings"); } }, "ניתוק")))) : h("p", { class: "small muted" }, "אין חיבורים פעילים."))),
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("link"), h("h3", {}, "שירותים")), h("div", { class: "card-body" }, h("ul", { class: "svc" },
         st(i.store, "מסד נתונים", "מחברים Upstash מ-Vercel Marketplace. בלי זה הנתונים לא נשמרים."),
         st(i.anthropic, "Claude API לסוכנים ולעוזר", "ANTHROPIC_API_KEY"),
@@ -1323,6 +1450,7 @@ async function route() {
     else if (view === "ask") content = viewAsk();
     else if (view === "agents") content = await viewAgents();
     else if (view === "settings") content = await viewSettings();
+    else if (view === "users") content = await viewUsers();
     else if (view === "agent" || view === "run") { content = await viewAgents(); if (id) setTimeout(() => openRecordById(view, id)); }
     else if (SCHEMA.types[view]) content = await viewList(view, id);
     else content = await viewOverview();
@@ -1342,7 +1470,9 @@ document.addEventListener("keydown", (e) => {
 });
 async function boot(to) {
   try {
+    if (location.hash.startsWith("#invite/")) return showInvite(location.hash.slice(8));
     SCHEMA = await get("schema");
+    ME = SCHEMA.me;
     OV = await get("overview");
     COUNTS = OV.counts;
     PENDING = (OV.approvals_pending || []).length;

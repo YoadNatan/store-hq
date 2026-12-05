@@ -21,7 +21,7 @@ npm test
 | Variable | What | Needed |
 |---|---|---|
 | `APP_SECRET` | 32+ random chars; signs sessions and Claude tokens | yes |
-| `OWNER_PASSCODE` | the passcode to sign in (and to approve Claude's connection) | yes |
+| `OWNER_PASSCODE` | the owner's passcode to sign in (and to approve Claude's connection); everyone else signs in with their own email and password, set through an invite link from the Users screen | yes |
 | `CRON_SECRET` | random; Vercel sends it to `/api/tick` | for scheduled agents |
 | `ANTHROPIC_API_KEY` | Claude API key for agents and "Ask Claude" | for agents |
 | `APIFY_TOKEN` | Apify API token | for research agents |
@@ -31,7 +31,7 @@ npm test
 | `CRON_MODE` | `frequent` when cron runs more than daily (Pro plan) | optional |
 | `MCP_TOKEN` | 32+ chars; a fixed bearer token for Claude Code or scripts | optional |
 
-4. Connect Claude: Settings → Connectors → Add custom connector → `https://<your-domain>/api/mcp`. Sign in with the passcode and allow.
+4. Connect Claude: Settings → Connectors → Add custom connector → `https://<your-domain>/api/mcp`. Sign in (email and password, or the owner's passcode) and allow. Each person connects their own Claude.
 
 ## Scheduling
 
