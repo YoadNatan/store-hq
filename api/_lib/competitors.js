@@ -690,4 +690,4 @@ async function compare(productId) {
   return { product: { id: p.id, name: p.name }, ours, competitors: theirs, insights, market: m };
 }
 
-module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, intelStart, intelCollect, ownAds, trafficOf, market, marketOf, reviewsIn, pageReviews, estimateSales };
+module.exports = { apify, _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, intelStart, intelCollect, ownAds, trafficOf, market, marketOf, reviewsIn, pageReviews, estimateSales };
