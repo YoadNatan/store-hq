@@ -45,10 +45,15 @@ const TYPES = {
       c_demand_il: { type: "number", label: "ציון: ביקוש בישראל", min: 1, max: 5, criterion: true },
       c_margin: { type: "number", label: "ציון: מרווח", min: 1, max: 5, criterion: true, veto: true },
       c_brand: { type: "number", label: "ציון: פוטנציאל מותג", min: 1, max: 5, criterion: true },
-      c_gap: { type: "number", label: "ציון: פער תחרותי בישראל", min: 1, max: 5, criterion: true },
+      c_gap: { type: "number", label: "ציון: בידול מול המתחרים בישראל", min: 1, max: 5, criterion: true },
+      // Set by the app from the competitor records (competitors.js market()): proven demand without a crowd scores high,
+      // no proof at all or a red ocean scores low. Recomputed after every competitor check.
+      c_competition: { type: "number", label: "ציון: תחרות (ביקוש מוכח מול רוויה)", min: 1, max: 5, criterion: true, computed: true },
       c_regulatory: { type: "number", label: "ציון: פשטות רגולטורית", min: 1, max: 5, criterion: true, veto: true },
       c_shipping: { type: "number", label: "ציון: סיכון משלוח/החזרות", min: 1, max: 5, criterion: true },
       score: { type: "number", label: "ציון משוקלל", computed: true },
+      competition_note: { type: "longtext", label: "מצב התחרות (מחושב מהמתחרים)", computed: true },
+      market_orders_est: { type: "number", label: "הערכת הזמנות בחודש אצל המתחרים הישירים", computed: true },
       veto: { type: "text", label: "וטו", computed: true },
       evidence: { type: "longtext", label: "ראיות לכל קריטריון" },
       main_risk: { type: "text", label: "סיכון עיקרי" },
@@ -223,7 +228,13 @@ const TYPES = {
       review_themes: { type: "longtext", label: "נושאים בביקורות (מסוכם, בלי ציטוטים)" },
       ads_active: { type: "number", label: "מודעות פעילות" },
       ads_since: { type: "date", label: "המודעה הוותיקה רצה מאז" },
+      ads_formats: { type: "text", label: "פורמטים של המודעות (וידאו/תמונה/קרוסלה)" },
+      ads_angles: { type: "text", label: "סוגי הוקים במודעות (מבנה בלבד)" },
+      traffic_visits: { type: "number", label: "ביקורים בחודש (הערכה ממקור ציבורי)" },
+      traffic_source: { type: "text", label: "מקור הערכת הביקורים ותאריך" },
+      followers: { type: "number", label: "עוקבים ברשתות (סה״כ)" },
       ad_library_url: { type: "url", label: "ספריית המודעות" },
+      fb_page: { type: "text", label: "דף הפייסבוק (קישור לדף בספריית המודעות, מתמלא לבד)" },
       traffic: { type: "text", label: "סימני תנועה" },
       strengths: { type: "longtext", label: "חוזקות" },
       gaps: { type: "longtext", label: "פערים: איפה אנחנו טובים יותר" },
@@ -240,8 +251,17 @@ const TYPES = {
       check_status: { type: "text", label: "תוצאת הבדיקה", computed: true },
       changes: { type: "longtext", label: "מה השתנה בבדיקה האחרונה", computed: true },
       history: { type: "json", label: "היסטוריית בדיקות", computed: true },
+      ads_longest_days: { type: "number", label: "ימים שהמודעה הוותיקה רצה", computed: true },
+      ads_new_30d: { type: "number", label: "מודעות חדשות ב-30 יום", computed: true },
+      ads_checked: { type: "text", label: "מודעות נבדקו", computed: true },
+      ads_history: { type: "json", label: "היסטוריית מודעות", computed: true },
+      intel_status: { type: "text", label: "איסוף אוטומטי (מודעות ותנועה)", computed: true },
+      traffic_rank: { type: "text", label: "דירוג תנועה (Cloudflare Radar)", computed: true },
+      est_orders_month: { type: "number", label: "הערכת הזמנות בחודש", computed: true },
+      est_revenue_month: { type: "number", label: "הערכת מכירות בחודש (₪)", computed: true },
+      sales_signals: { type: "longtext", label: "איך הוערכו המכירות", computed: true },
     },
-    list: ["name", "status", "market", "threat", "price_min", "price_max", "last_checked"],
+    list: ["name", "status", "market", "threat", "price_min", "price_max", "ads_active", "est_orders_month", "last_checked"],
   },
   action: {
     label: "מוכן לביצוע", one: "פעולה מוכנה", prefix: "AC",
@@ -397,7 +417,8 @@ const TYPES = {
 };
 
 // The product-scorer skill's weights, the model's starting point.
-const DEFAULT_WEIGHTS = { c_pain: 0.2, c_spend: 0.2, c_demand_il: 0.15, c_margin: 0.15, c_brand: 0.1, c_gap: 0.1, c_regulatory: 0.05, c_shipping: 0.05 };
+// c_competition (added later) took weight from proven spend and differentiation, which it partly measured before.
+const DEFAULT_WEIGHTS = { c_pain: 0.2, c_spend: 0.15, c_demand_il: 0.15, c_margin: 0.15, c_brand: 0.1, c_gap: 0.05, c_competition: 0.1, c_regulatory: 0.05, c_shipping: 0.05 };
 const CRITERIA = Object.keys(DEFAULT_WEIGHTS);
 
 const now = () => new Date().toISOString();
@@ -407,7 +428,16 @@ const typeOf = (t) => { const T = TYPES[t]; if (!T) throw bad(`Unknown type "${t
 
 async function weights() {
   const w = await S.hget("cfg", "weights");
-  return w && w.values ? w : { values: { ...DEFAULT_WEIGHTS }, version: 1, history: [] };
+  if (!w || !w.values) return { values: { ...DEFAULT_WEIGHTS }, version: 1, history: [] };
+  // Weights saved before a criterion existed: the new one gets its default share, the rest shrink in proportion.
+  const missing = CRITERIA.filter((c) => w.values[c] == null);
+  if (missing.length) {
+    const add = missing.reduce((a, c) => a + DEFAULT_WEIGHTS[c], 0);
+    const values = {};
+    for (const c of CRITERIA) values[c] = w.values[c] == null ? DEFAULT_WEIGHTS[c] : round(w.values[c] * (1 - add), 3);
+    return { ...w, values };
+  }
+  return w;
 }
 
 // Fields computed from others, per type.

@@ -9,6 +9,15 @@
 //               whose result comes back through the same tool (items).
 //   checkDue()  the clock runs it: every competitor whose check is due (check_days, default weekly), a few per tick.
 //   compare()   one product against its competitors, side by side, with the gaps worth acting on.
+//   intel()     what a person (or Claude in their browser) saw in public places the server may not read: the Meta Ad
+//               Library (number of active ads, start dates, formats, hook types: structure only, never wording) and
+//               public traffic estimates. intelTask() prepares that weekly look as one action for every competitor.
+//   Sales are estimated, never claimed: review growth on the relevant products ÷ the share of orders that leave a
+//               review (Judge.me benchmark, median 3.7%, range 2–7%), or lifetime reviews over the months the products
+//               have been on sale; long-running ads are a separate sign of profit. Traffic rank comes from Cloudflare
+//               Radar when CLOUDFLARE_API_TOKEN is set.
+//   market()    the product's competition score (c_competition): proven demand with few sellers scores high, no proof
+//               or a crowded, price-fighting market scores low. Recomputed after every check.
 // Discovery (finding new competitors in Israel and abroad) is the "חוקר מתחרים" agent (agents.js).
 "use strict";
 const S = require("./store.js");
@@ -81,6 +90,43 @@ async function getJSON(url) {
   } catch (e) {
     return { status: 0, json: null, error: e.name === "AbortError" ? "timeout" : String(e.message || e).slice(0, 200) };
   } finally { clearTimeout(timer); }
+}
+
+async function getText(url) {
+  if (fetcher) { const r = await fetcher(url); return { status: r.status, text: typeof r.text === "string" ? r.text : null }; }
+  await require("./actions.js").publicUrl(url);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const r = await fetch(url, { redirect: "follow", signal: ctl.signal, headers: { "User-Agent": "Mozilla/5.0 (compatible; StoreHQ/1.0)", Accept: "text/html" } });
+    return { status: r.status, text: r.ok ? (await r.text()).slice(0, 1500000) : null };
+  } catch { return { status: 0, text: null }; } finally { clearTimeout(timer); }
+}
+// The review count a product page publishes for its own product: schema.org aggregateRating (most review apps) or the
+// count attributes of Judge.me, Loox and Stamped. Only the number; never the reviews.
+function reviewsIn(html) {
+  if (!html) return null;
+  const nums = [];
+  for (const re of [/"(?:reviewCount|ratingCount)"\s*:\s*"?(\d{1,7})/gi, /data-number-of-reviews=["'](\d{1,7})/gi, /data-raters=["'](\d{1,7})/gi, /data-reviews-count=["'](\d{1,7})/gi]) {
+    let m; while ((m = re.exec(html))) nums.push(Number(m[1]));
+  }
+  return nums.length ? Math.max(...nums) : null;
+}
+const REVIEW_RATE = { low: 0.07, mid: 0.037, high: 0.02 };
+const REVIEW_PAGES = 12;
+
+// Cloudflare Radar's public domain ranking (free API token, Radar read). A rank for the top domains, a bucket for the
+// rest, nothing for small sites. Without the token: null.
+async function radarRank(domain) {
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (!token || !domain) return null;
+  const url = `https://api.cloudflare.com/client/v4/radar/ranking/domain/${encodeURIComponent(domain)}`;
+  try {
+    const r = fetcher ? await fetcher(url, { radar: true }) : await (async () => { const x = await fetch(url, { headers: { Authorization: `Bearer ${token}` } }); return { status: x.status, json: await x.json().catch(() => null) }; })();
+    const d = r.json && r.json.result && (r.json.result.details_0 || r.json.result.details);
+    if (!d) return r.status === 404 || (r.json && r.json.success === false) ? "מחוץ לדירוג (אתר קטן)" : null;
+    return d.rank ? `מקום ${Number(d.rank).toLocaleString("en-US")} בעולם` : d.bucket ? `בטופ ${Number(d.bucket).toLocaleString("en-US")} בעולם` : "מחוץ לדירוג (אתר קטן)";
+  } catch { return null; }
 }
 
 // The public catalogue of a store: Shopify first, then WooCommerce. { platform, items, total } or { blocked, status }.
@@ -171,15 +217,24 @@ async function check(id, o = {}, by) {
     const why = cat.blocked ? `חסום (${(cat.tried || []).map((t) => t.status).join("/")})` : "לא נמצא קטלוג Shopify או WooCommerce ציבורי";
     const action = cat.blocked ? await browserTask({ ...c, ...extra }, why) : null;
     await M.setSystem("competitor", id, { ...extra, last_checked: at, check_status: action ? `${why}: הוכנה בדיקה בדפדפן ${action.id}` : why }, by || "app");
+    // The Ad Library and Similarweb don't depend on the site letting us in.
+    if (autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...extra }, by).catch(() => null);
     return { id, name: c.name, ok: false, blocked: !!cat.blocked, why, action: action ? action.id : null };
   }
 
   const re = matcher(c.match);
   const isFocus = (i) => !re || re.test(`${i.title} ${i.type || ""}`);
   const focus = cat.items.filter(isFocus);
+  const prev = await S.getJSON(`cmpsnap:${id}`);
+  // Review counts from the relevant product pages (Shopify doesn't list them; WooCommerce does). Products we counted
+  // before come first, so the growth is measured on the same pages.
+  if (cat.platform === "shopify" && cat.via !== "browser") {
+    const had = new Set(((prev && prev.items) || []).filter((i) => i.reviews != null).map((i) => i.key));
+    const pages = focus.filter((i) => i.url).sort((a, b) => (had.has(b.key) ? 1 : 0) - (had.has(a.key) ? 1 : 0)).slice(0, REVIEW_PAGES);
+    await Promise.all(pages.map(async (i) => { const r = await getText(i.url); const n = reviewsIn(r.text); if (n != null) i.reviews = n; }));
+  }
   const prices = focus.map((i) => i.price).filter((n) => n != null && n > 0);
   const reviews = cat.items.reduce((a, i) => a + (i.reviews || 0), 0);
-  const prev = await S.getJSON(`cmpsnap:${id}`);
 
   // What changed since the last snapshot. When either side is partial (only focus items), compare focus items only.
   const changes = { new_focus: [], new_other: 0, removed_focus: [], removed_other: 0, price_moves: [], back_in_stock: 0, out_of_stock: 0 };
@@ -216,9 +271,18 @@ async function check(id, o = {}, by) {
     price_min: entry.min, price_median: entry.median, price_max: entry.max,
     last_checked: at, check_status: `${cat.via === "browser" ? "נבדק בדפדפן" : "נבדק אוטומטית"} (${cat.platform})`, changes: lines.length > 1 ? lines.map((l) => `- ${l}`).join("\n") : lines.join(""), history,
   };
-  if (reviews && c.reviews_count == null) fields.reviews_count = reviews;
+  if (reviews) fields.reviews_count = reviews;
+  const sales = estimateSales(c, focus, prev, at);
+  fields.est_orders_month = sales.orders;
+  fields.est_revenue_month = sales.orders != null && (entry.median ?? entry.min) != null ? Math.round(sales.orders * (entry.median ?? entry.min)) : null;
+  fields.sales_signals = sales.lines.map((l) => `- ${l}`).join("\n");
+  const rank = await radarRank(domainOf(c.url));
+  if (rank) fields.traffic_rank = rank;
   await M.setSystem("competitor", id, fields, by || "app");
-  await S.setJSON(`cmpsnap:${id}`, { at, partial: !!cat.partial, items: cat.items.map(({ key, title, price, compare, type, url, created, in_stock }) => ({ key, title, price, compare, type, url, created, in_stock })) });
+  await S.setJSON(`cmpsnap:${id}`, { at, partial: !!cat.partial, items: cat.items.map(({ key, title, price, compare, type, url, created, in_stock, reviews: rv }) => ({ key, title, price, compare, type, url, created, in_stock, reviews: rv ?? null })) });
+  await refreshMarkets(c, by);
+  // Ads and traffic: started now, read by a later tick.
+  if (autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...fields }, by).catch(() => null);
   // A browser check that came back closes its prepared action.
   if (cat.via === "browser") {
     const a = (await M.list("action")).find((x) => x.title === `בדיקת מתחרה בדפדפן: ${c.name}` && x.status !== "done");
@@ -230,9 +294,323 @@ async function check(id, o = {}, by) {
   return { id, name: c.name, ok: true, platform: cat.platform, total: cat.total, focus_count: focus.length, price_min: entry.min, price_median: entry.median, price_max: entry.max, first: !prev, changes: lines, new_focus: changes.new_focus.slice(0, 20).map((i) => ({ title: i.title, price: i.price, url: i.url })), price_moves: changes.price_moves.slice(0, 20) };
 }
 
+const n0 = (x) => Math.round(x).toLocaleString("en-US");
+// Orders a month, estimated from reviews (see the top of the file). Returns { orders, lines }: every line says how.
+function estimateSales(c, focus, prev, at) {
+  const lines = [];
+  let orders = null;
+  const counted = focus.filter((i) => i.reviews != null);
+  const total = counted.reduce((a, i) => a + i.reviews, 0);
+  const span = (perMonth) => `טווח ${n0(perMonth / REVIEW_RATE.low)}–${n0(perMonth / REVIEW_RATE.high)}, לפי 2%–7% מהקונים שכותבים ביקורת`;
+  if (prev && prev.at && Array.isArray(prev.items) && counted.length) {
+    const was = new Map(prev.items.map((i) => [i.key, i]));
+    const days = (Date.parse(at) - Date.parse(prev.at)) / 864e5;
+    let delta = 0, n = 0;
+    for (const i of counted) {
+      const p = was.get(i.key);
+      if (p && p.reviews != null) { delta += Math.max(0, i.reviews - p.reviews); n++; } else if (!p) { delta += i.reviews; n++; }
+    }
+    if (n && days >= 3) {
+      const perMonth = (delta * 30) / days;
+      orders = perMonth / REVIEW_RATE.mid;
+      lines.push(`צמיחת ביקורות: ${delta} חדשות ב-${Math.round(days)} ימים על ${n} מוצרים רלוונטיים, כלומר כ-${n0(orders)} הזמנות בחודש (${span(perMonth)}).`);
+    }
+  }
+  if (orders == null && total) {
+    const since = counted.map((i) => i.created).filter(Boolean).sort()[0];
+    const months = since ? Math.max(1, (Date.parse(at) - Date.parse(since)) / (30 * 864e5)) : null;
+    if (months) {
+      const perMonth = total / months;
+      orders = perMonth / REVIEW_RATE.mid;
+      lines.push(`${total} ביקורות על המוצרים הרלוונטיים מאז ${since.split("-").reverse().join(".")} (${months.toFixed(1)} חודשים), כלומר בממוצע כ-${n0(orders)} הזמנות בחודש (${span(perMonth)}). ממוצע על כל התקופה; הבדיקה הבאה תמדוד את הקצב של עכשיו.`);
+    } else lines.push(`${total} ביקורות על המוצרים הרלוונטיים. אין תאריך עלייה למוצרים, אז אין הערכה לחודש עד הבדיקה הבאה.`);
+  }
+  if (!counted.length) lines.push("לא נמצאה ספירת ביקורות בדפי המוצרים הרלוונטיים (או שאין ביקורות). ההערכה תסתמך על המודעות.");
+  if (c.ads_longest_days >= 30) lines.push(`מודעה רצה כבר ${c.ads_longest_days} ימים. מפרסמים לא משאירים מודעה מפסידה כל כך הרבה זמן, כך שזה סימן שהיא מוכרת.`);
+  else if (c.ads_active) lines.push(`${c.ads_active} מודעות פעילות, הוותיקה ${c.ads_longest_days ?? "?"} ימים. מוקדם לדעת אם הן רווחיות (סימן אחרי 30 יום).`);
+  if (orders != null) lines.push("הערכה בלבד, לא מספר אמיתי של המתחרה.");
+  return { orders: orders == null ? null : Math.round(orders), lines };
+}
+
+// ---------- ads and traffic seen in public places ----------
+const FORMATS = { video: "וידאו", image: "תמונה", carousel: "קרוסלה", other: "אחר" };
+const ANGLES = () => M.TYPES.hook.fields.hook_type.options.map((o) => (typeof o === "string" ? o : o.value));
+const ANGLE_HE = { question: "שאלה", bold_claim: "הבטחה נועזת", pattern_interrupt: "שבירת דפוס", before_after: "לפני/אחרי", pov: "נקודת מבט", problem_agitation: "הכאב", social_proof: "הוכחה חברתית", curiosity_gap: "סקרנות", demo: "הדגמה" };
+const daysSince = (d, at) => Math.max(0, Math.floor((Date.parse(at) - Date.parse(d)) / 864e5));
+
+// What was seen for one competitor. o: { ads: [{ started: YYYY-MM-DD, format, angle }], ads_active, traffic_visits,
+// traffic_source, followers, note }. Only counts, dates, format and the abstract hook type are kept.
+async function intel(id, o = {}, by) {
+  const c = await M.get("competitor", id);
+  if (!c) throw bad(`No competitor ${id}.`, 404);
+  const at = now();
+  const angles = ANGLES();
+  const ads = (Array.isArray(o.ads) ? o.ads : []).slice(0, 300).map((a) => ({
+    started: /^\d{4}-\d{2}-\d{2}$/.test(String(a && a.started)) ? a.started : null,
+    format: FORMATS[a && a.format] ? a.format : "other",
+    angle: angles.includes(a && a.angle) ? a.angle : null,
+  }));
+  const fields = { ads_checked: at };
+  const lines = [];
+  if (ads.length || o.ads_active != null) {
+    const active = o.ads_active != null ? Math.max(0, Math.round(Number(o.ads_active)) || 0) : ads.length;
+    const dates = ads.map((a) => a.started).filter(Boolean).sort();
+    fields.ads_active = active;
+    fields.ads_since = dates[0] || (active ? c.ads_since || null : null);
+    fields.ads_longest_days = fields.ads_since ? daysSince(fields.ads_since, at) : null;
+    fields.ads_new_30d = dates.filter((d) => daysSince(d, at) <= 30).length;
+    const count = (key, names) => { const m = {}; for (const a of ads) if (a[key]) m[a[key]] = (m[a[key]] || 0) + 1; return Object.entries(m).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${(names || ANGLE_HE)[k] || k} ${n}`).join(", "); };
+    if (ads.length) { fields.ads_formats = count("format", FORMATS); fields.ads_angles = count("angle") || c.ads_angles || null; }
+    const last = Array.isArray(c.ads_history) && c.ads_history[0];
+    fields.ads_history = [{ at, active, longest: fields.ads_longest_days, new30: fields.ads_new_30d }, ...(Array.isArray(c.ads_history) ? c.ads_history : [])].slice(0, KEEP_HISTORY);
+    if (last && active - (last.active || 0) >= 3) lines.push(`מספר המודעות עלה מ-${last.active} ל-${active}: כנראה מגדילים תקציב או בודקים קריאייטיב חדש.`);
+    if (last && last.active && !active) lines.push("כל המודעות ירדו: עצרו לפרסם.");
+    if (fields.ads_longest_days >= 30 && !(last && last.longest >= 30)) lines.push(`מודעה עברה 30 יום (${fields.ads_longest_days}): סימן שהיא רווחית.`);
+  }
+  if (o.traffic_visits != null && Number.isFinite(Number(o.traffic_visits))) {
+    fields.traffic_visits = Math.round(Number(o.traffic_visits));
+    fields.traffic_source = String(o.traffic_source || "הערכה ציבורית").slice(0, 120) + ` · ${at.slice(0, 10)}`;
+  }
+  if (o.followers != null && Number.isFinite(Number(o.followers))) fields.followers = Math.round(Number(o.followers));
+  const r = await M.setSystem("competitor", id, fields, by || "app");
+  // Sales signals depend on the ads too.
+  if (fields.ads_longest_days != null && r.sales_signals) {
+    const kept = String(r.sales_signals).split("\n").filter((l) => !/מודעה רצה|מודעות פעילות/.test(l));
+    const s = estimateSales(r, [], null, at).lines.filter((l) => /מודעה רצה|מודעות פעילות/.test(l)).map((l) => `- ${l}`);
+    await M.setSystem("competitor", id, { sales_signals: [...kept, ...s].join("\n") }, by || "app");
+  }
+  if (lines.length) await require("./notify.js").emit("competitor", { title: `${c.name}: מודעות`, body: lines.join(" · "), url: `/#competitor/${id}`, tag: `cmp-ads-${id}`, ref: id, by: by || "app" });
+  await refreshMarkets(r, by);
+  await closeIntelTask(by);
+  return { id, name: c.name, ...fields, ads_history: undefined, alerts: lines };
+}
+
+// ---------- automatic collection from the server (Apify, when APIFY_TOKEN is set) ----------
+// The owner chose (5.12.2026) to collect the Ad Library and traffic estimates automatically, logged out, through Apify:
+// apify/facebook-ads-scraper (public Ad Library) and tri_angle/fast-similarweb-scraper (public Similarweb estimates).
+// A run is started on one tick and read on a later one (runs take minutes; a tick has seconds). From the ads only the
+// start date, the format and the hook type are kept: the text is read in memory by Claude (Haiku) to name the hook type
+// and is never stored.
+const ADS_ACTOR = "apify~facebook-ads-scraper";
+const TRAFFIC_ACTOR = "tri_angle~fast-similarweb-scraper";
+const ADS_LIMIT = 30; // ≈ $0.17 a competitor a week on Apify's free tier; the count beyond it comes from totalCount
+async function apify(path, body) {
+  const tok = process.env.APIFY_TOKEN;
+  const url = `https://api.apify.com/v2/${path}`;
+  if (fetcher) return fetcher(url, { apify: true, body });
+  const r = await fetch(url, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, json: await r.json().catch(() => null) };
+}
+const autoOn = () => !!process.env.APIFY_TOKEN;
+const ilTime = (iso) => new Date(iso || Date.now()).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+function adsUrl(c) {
+  const page = String(c.fb_page || "");
+  if (/^https:\/\/(www\.)?facebook\.com\//.test(page)) return page;
+  if (/^\d{5,}$/.test(page)) return `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=IL&media_type=all&search_type=page&view_all_page_id=${page}`;
+  return c.ad_library_url || ADLIB(domainOf(c.url) || c.name);
+}
+async function intelStart(c, by) {
+  if (!autoOn()) return null;
+  const job = { at: now(), runs: {} };
+  const a = await apify(`acts/${ADS_ACTOR}/runs`, { startUrls: [{ url: adsUrl(c) }], resultsLimit: ADS_LIMIT, activeStatus: "active" });
+  if (a.json && a.json.data && a.json.data.id) job.runs.ads = a.json.data.id;
+  const d = domainOf(c.url);
+  if (d) { const t = await apify(`acts/${TRAFFIC_ACTOR}/runs`, { websites: [d] }); if (t.json && t.json.data && t.json.data.id) job.runs.traffic = t.json.data.id; }
+  if (!Object.keys(job.runs).length) { await M.setSystem("competitor", c.id, { intel_status: `האיסוף לא התחיל (Apify ${a.status})` }, by || "app"); return null; }
+  await S.setJSON(`cmpjob:${c.id}`, job);
+  await M.setSystem("competitor", c.id, { intel_status: `איסוף רץ מ-${ilTime(job.at)}` }, by || "app");
+  return job;
+}
+const words = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+function adLinks(ad) {
+  const sn = ad.snapshot || {};
+  return [sn.link_url, sn.linkUrl, sn.caption, ...(Array.isArray(sn.cards) ? sn.cards.flatMap((x) => [x.link_url, x.linkUrl, x.caption]) : [])].filter(Boolean).map(String);
+}
+// The competitor's own ads among a keyword search's results: by its domain in the ad's link or its name as the page.
+function ownAds(c, items) {
+  const d = domainOf(c.url);
+  const nameW = words(c.name);
+  return items.filter((ad) => {
+    if (!ad || ad.error) return false;
+    if (/view_all_page_id|facebook\.com\/(?!ads)/.test(adsUrl(c))) return true;
+    if (d && adLinks(ad).some((l) => l.toLowerCase().includes(d))) return true;
+    const pw = words(ad.pageName);
+    return nameW.length && nameW.every((w) => pw.includes(w));
+  });
+}
+const FORMAT_OF = { VIDEO: "video", IMAGE: "image", CAROUSEL: "carousel", DCO: "carousel", DPA: "carousel" };
+function adText(ad) {
+  const sn = ad.snapshot || {};
+  const b = sn.body && (sn.body.text || (sn.body.markup && sn.body.markup.__html));
+  return [sn.title, b, ...(Array.isArray(sn.cards) ? sn.cards.map((x) => x.body || x.title) : [])].filter(Boolean).join(" · ").replace(/<[^>]+>/g, " ").slice(0, 600);
+}
+// The hook type of each ad (one of ANGLES), named by Claude from the ad's text in memory. null where unclear or no key.
+async function anglesOf(texts) {
+  if (!texts.length || !process.env.ANTHROPIC_API_KEY) return texts.map(() => null);
+  try {
+    const c = require("./agents.js").anthropic();
+    const res = await c.messages.create({
+      model: "claude-haiku-5-5", max_tokens: 1500,
+      system: `Classify each ad's opening hook into exactly one type: ${ANGLES().join(", ")}. Reply only with the types, in order. Do not quote or repeat the ads.`,
+      messages: [{ role: "user", content: texts.map((t, i) => `<ad n="${i + 1}">${t}</ad>`).join("\n") }],
+      output_config: { format: { type: "json_schema", schema: { type: "object", properties: { types: { type: "array", items: { type: "string", enum: ANGLES() } } }, required: ["types"], additionalProperties: false } } },
+    });
+    const t = JSON.parse(res.content.filter((b) => b.type === "text").map((b) => b.text).join(""));
+    return texts.map((_, i) => (t.types && t.types[i]) || null);
+  } catch { return texts.map(() => null); }
+}
+function trafficOf(items) {
+  const it = (items || []).find((x) => x && !x.error) || null;
+  if (!it) return null;
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null);
+  let visits = n(it.totalVisits) ?? n(it.visits) ?? n(it.monthlyVisits) ?? n(it.engagements && (it.engagements.visits || it.engagements.Visits)) ?? n(it.engagments && it.engagments.visits);
+  const est = it.estimatedMonthlyVisits || it.EstimatedMonthlyVisits;
+  if (visits == null && est && typeof est === "object") { const keys = Object.keys(est).sort(); visits = n(est[keys[keys.length - 1]]); }
+  const rank = it.globalRank && typeof it.globalRank === "object" ? n(it.globalRank.rank ?? it.globalRank.Rank) : n(it.globalRank);
+  const crank = it.countryRank && typeof it.countryRank === "object" ? n(it.countryRank.rank ?? it.countryRank.Rank) : n(it.countryRank);
+  return { visits, rank, crank };
+}
+async function runItems(runId) {
+  const r = await apify(`actor-runs/${runId}`);
+  const st = r.json && r.json.data && r.json.data.status;
+  if (!st || st === "READY" || st === "RUNNING") return { pending: true };
+  if (st !== "SUCCEEDED") return { failed: st };
+  const ds = r.json.data.defaultDatasetId;
+  const items = await apify(`datasets/${ds}/items?clean=true&limit=${ADS_LIMIT + 20}`);
+  return { items: Array.isArray(items.json) ? items.json : [] };
+}
+// Read finished runs into the records. Called by the clock before new checks.
+async function intelCollect(by) {
+  const out = [];
+  for (const c of (await M.list("competitor")).filter((x) => x.status !== "ignored")) {
+    const job = await S.getJSON(`cmpjob:${c.id}`);
+    if (!job) continue;
+    const done = {};
+    let pending = false;
+    for (const [k, id] of Object.entries(job.runs || {})) { done[k] = await runItems(id).catch((e) => ({ failed: e.message })); if (done[k].pending) pending = true; }
+    const old = Date.now() - Date.parse(job.at) > 45 * 60e3;
+    if (pending && !old) continue;
+    const o = { source: "auto" };
+    const notes = [];
+    if (done.ads && done.ads.items) {
+      const mine = ownAds(c, done.ads.items);
+      const texts = mine.map(adText);
+      const angles = await anglesOf(texts);
+      o.ads = mine.map((ad, i) => ({
+        started: String(ad.startDateFormatted || (ad.startDate ? new Date(ad.startDate * 1000).toISOString() : "")).slice(0, 10) || null,
+        format: FORMAT_OF[String((ad.snapshot && ad.snapshot.displayFormat) || "").toUpperCase()] || "other",
+        angle: angles[i],
+      }));
+      const total = Math.max(0, ...mine.map((ad) => Number(ad.totalCount) || 0));
+      o.ads_active = /view_all_page_id/.test(adsUrl(c)) && total > mine.length ? total : mine.length;
+      const pages = [...new Set(mine.map((ad) => ad.pageID || ad.pageId).filter(Boolean))];
+      if (!c.fb_page && pages.length === 1) await M.setSystem("competitor", c.id, { fb_page: pages[0] }, by || "app");
+      notes.push(`${mine.length} מודעות שלו מתוך ${done.ads.items.filter((x) => !x.error).length} שנמצאו`);
+    } else if (done.ads) notes.push(`מודעות: ${done.ads.failed || "לא הסתיים"}`);
+    const tr = done.traffic && done.traffic.items ? trafficOf(done.traffic.items) : null;
+    if (tr && tr.visits != null) { o.traffic_visits = tr.visits; o.traffic_source = `Similarweb (אוטומטי)${tr.crank ? `, מקום ${tr.crank.toLocaleString("en-US")} בישראל` : ""}`; }
+    else if (done.traffic) notes.push(done.traffic.items ? "Similarweb: אין נתוני תנועה (אתר קטן)" : `תנועה: ${done.traffic.failed || "לא הסתיים"}`);
+    await S.del(`cmpjob:${c.id}`);
+    const r = await intel(c.id, o, by || "app").catch((e) => ({ error: e.message }));
+    await M.setSystem("competitor", c.id, { intel_status: `נאסף אוטומטית ${ilTime()}${notes.length ? `: ${notes.join(" · ")}` : ""}` }, by || "app");
+    out.push({ id: c.id, ads: o.ads_active ?? null, visits: o.traffic_visits ?? null, error: r.error || null });
+  }
+  return out;
+}
+
+// One weekly look for every competitor at once: the Ad Library and a public traffic estimate, in the owner's browser.
+const INTEL_TITLE = "מודיעין מתחרים שבועי: מודעות ותנועה";
+const SIMILARWEB = (d) => `https://www.similarweb.com/website/${d}/`;
+async function intelTask(force) {
+  const rows = (await M.list("competitor")).filter((c) => c.status !== "ignored" && (c.url || c.ad_library_url));
+  if (!rows.length) return null;
+  const cfg = (await S.hget("cfg", "intel")) || {};
+  if (!force && cfg.last && Date.now() - Date.parse(cfg.last) < 7 * 864e5 - 3600e3) return null;
+  const existing = (await M.list("action")).find((a) => a.title === INTEL_TITLE);
+  const list = rows.map((c) => {
+    const d = domainOf(c.url);
+    return `- ${c.id} ${c.name}: ספריית המודעות ${c.ad_library_url || ADLIB(d || c.name)}${d ? ` · תנועה ${SIMILARWEB(d)}` : ""}`;
+  }).join("\n");
+  const fields = {
+    title: INTEL_TITLE, kind: "check", area: "research", status: "ready", minutes: 5, channel: "none",
+    why: "פעם בשבוע: כמה מודעות כל מתחרה מריץ, מתי התחילו, באיזה פורמט ובאיזה סוג הוק (מבנה בלבד), וכמה ביקורים יש לאתר לפי הערכה ציבורית. מזה Store HQ מעריך מכירות ומחשב את ציון התחרות של המוצר. רק צפייה בדפים ציבוריים: בלי ניסוחים, בלי תמונות ובלי לשמור קריאייטיב.",
+    steps: "1. לפתוח שיחה עם Claude (עם Claude in Chrome ועם המחבר Store HQ).\n2. להדביק את ההנחיה למטה.\n3. Claude עובר על הדפים ושולח ל-Store HQ רק ספירות, תאריכים וסוגים. אין מה לאשר ואין מה לשלוח החוצה.",
+    links: rows.slice(0, 12).map((c) => `מודעות ${c.name} | ${c.ad_library_url || ADLIB(domainOf(c.url) || c.name)}`).join("\n"),
+    browser_prompt: `עבור על המתחרים הבאים. לכל אחד:\n1. פתח את ספריית המודעות של Meta (עדיף כשלא מחוברים לפייסבוק). אם החיפוש מחזיר מפרסמים אחרים, בחר רק את הדף של המתחרה עצמו (לפי שם הדף או הדומיין). לכל מודעה פעילה רשום רק: תאריך ההתחלה (YYYY-MM-DD), הפורמט (video, image, carousel, other) וסוג ההוק מתוך: ${ANGLES().join(", ")}.\n2. אם יש קישור תנועה, פתח אותו ורשום את הערכת הביקורים לחודש אם היא מוצגת (מספר בלבד).\n3. קרא לכלי competitor_intel של Store HQ עם id, ads (מערך של {started, format, angle}), ads_active, ואם יש: traffic_visits ו-traffic_source ("Similarweb, <חודש>").\nאל תעתיק טקסט של מודעות, תמונות, שמות של אנשים או תגובות, אל תלחץ על מודעות ואל תמלא שום טופס. אם דף חוסם או מבקש להתחבר, דלג וכתוב את זה בסיכום.\n\n${list}`,
+  };
+  const a = existing ? await M.save("action", fields, existing.id, "app") : await M.save("action", fields, null, "app");
+  await S.hset("cfg", "intel", { last: now(), action: a.id });
+  return a;
+}
+async function closeIntelTask(by) {
+  const a = (await M.list("action")).find((x) => x.title === INTEL_TITLE && x.status !== "done" && x.status !== "skipped");
+  if (!a) return;
+  const rows = (await M.list("competitor")).filter((c) => c.status !== "ignored" && (c.url || c.ad_library_url));
+  const fresh = rows.filter((c) => c.ads_checked && Date.now() - Date.parse(c.ads_checked) < 3 * 864e5);
+  if (fresh.length >= rows.length) await M.save("action", { status: "done", result: `${now().slice(0, 10)}: נבדקו ${fresh.length} מתחרים.` }, a.id, by || "app").catch(() => null);
+}
+
+// ---------- the competition score ----------
+const proven = (c) => (c.ads_longest_days || 0) >= 30 || (c.est_orders_month || 0) >= 30 || (c.reviews_count || 0) >= 50;
+const SCORE_LABEL = { 5: "ביקוש מוכח ומעט מוכרים", 4: "מקום טוב להיכנס", 3: "תחרות בינונית", 2: "שוק צפוף", 1: "אוקיינוס אדום" };
+function competitorsOf(p, all) {
+  return all.filter((c) => c.status !== "ignored" && (c.product === p.id || (p.problem && c.problem === p.problem)));
+}
+// The product's place between "nobody sells it" (unproven) and "everybody sells it" (red ocean).
+function marketOf(p, comps) {
+  const il = comps.filter((c) => c.market !== "global" && (c.status === "direct" || c.status === "indirect"));
+  const direct = il.filter((c) => c.status === "direct");
+  const indirect = il.filter((c) => c.status === "indirect");
+  const provenIL = il.filter(proven);
+  const provenAbroad = comps.filter((c) => c.market === "global" && proven(c)).length > 0 || (p.c_spend || 0) >= 4;
+  const crowd = direct.length + indirect.length / 2;
+  const why = [];
+  let score;
+  if (!il.length) {
+    score = provenAbroad ? 4 : 2;
+    why.push(provenAbroad ? "אין מוכר ישיר בישראל, והביקוש מוכח בחו״ל: חלון פתוח, אבל צריך לבנות את הביקוש בעברית." : "אין מוכרים ואין הוכחה שקונים את זה: סיכון שאין ביקוש.");
+  } else {
+    if (crowd <= 1.5) score = provenIL.length ? 5 : provenAbroad ? 4 : 3;
+    else if (crowd <= 3.5) score = provenIL.length ? 4 : 3;
+    else if (crowd <= 6) score = 3;
+    else if (crowd <= 10) score = 2;
+    else score = 1;
+    why.push(`בישראל: ${direct.length} ישירים, ${indirect.length} עקיפים${provenIL.length ? `; עם סימני מכירה: ${provenIL.map((c) => c.name).join(", ")}` : "; לאף אחד עוד אין סימן מכירה מובהק (מודעה 30+ יום, 30+ הזמנות בחודש או 50+ ביקורות)"}.`);
+    if (!provenIL.length && provenAbroad) why.push("הביקוש מוכח בחו״ל.");
+  }
+  const adsPressure = direct.reduce((a, c) => a + (c.ads_active || 0), 0);
+  if (adsPressure >= 25) { score -= 1; why.push(`${adsPressure} מודעות פעילות אצל הישירים: עלות קהל גבוהה.`); }
+  const ours = p.price;
+  const cheap = ours ? direct.filter((c) => c.price_min != null && c.price_min < ours * 0.6) : [];
+  if (cheap.length >= 2) { score -= 1; why.push(`${cheap.length} ישירים מוכרים ב-40%+ פחות מאיתנו: מלחמת מחירים.`); }
+  if ((p.c_gap || 0) >= 4 && score <= 3) { score += 1; why.push("בידול חזק (c_gap 4+) מפצה על חלק מהצפיפות."); }
+  score = Math.max(1, Math.min(5, score));
+  const known = direct.filter((c) => c.est_orders_month != null);
+  const orders = known.length ? known.reduce((a, c) => a + c.est_orders_month, 0) : null;
+  if (orders != null) why.push(`הישירים מוכרים יחד כ-${n0(orders)} הזמנות בחודש (הערכה, ${known.length} מתוך ${direct.length}).`);
+  return { score, label: SCORE_LABEL[score], direct: direct.length, indirect: indirect.length, proven: provenIL.map((c) => c.id), proven_abroad: provenAbroad, ads_pressure: adsPressure, market_orders: orders, why };
+}
+async function market(productId, by) {
+  const p = await M.get("product", productId);
+  if (!p) throw bad(`No product ${productId}.`, 404);
+  const m = marketOf(p, competitorsOf(p, await M.list("competitor")));
+  const note = `${m.score}/5 · ${m.label}\n${m.why.map((l) => `- ${l}`).join("\n")}`;
+  if (p.c_competition !== m.score || p.competition_note !== note || (p.market_orders_est ?? null) !== m.market_orders) {
+    await M.setSystem("product", p.id, { c_competition: m.score, competition_note: note, market_orders_est: m.market_orders }, by || "app");
+    // The weighted score moves with it.
+    if (p.c_competition !== m.score) await M.save("product", {}, p.id, by || "app");
+  }
+  return { product: p.id, ...m };
+}
+async function refreshMarkets(c, by) {
+  const products = (await M.list("product")).filter((p) => p.id === c.product || (c.problem && p.problem === c.problem));
+  for (const p of products) await market(p.id, by).catch(() => null);
+}
+
 // The clock: competitors whose check is due, oldest first, while there's time (a few seconds each).
 async function checkDue(budgetMs, by) {
   const t0 = Date.now();
+  if (autoOn()) await intelCollect(by).catch(() => null);
   const rows = (await M.list("competitor")).filter((c) => c.url && c.status !== "ignored")
     .filter((c) => !c.last_checked || Date.now() - Date.parse(c.last_checked) >= (Number(c.check_days) || 7) * 864e5 - 3600e3)
     .sort((a, b) => String(a.last_checked || "").localeCompare(String(b.last_checked || "")));
@@ -242,6 +620,7 @@ async function checkDue(budgetMs, by) {
     const r = await check(c.id, {}, by || "app").catch((e) => ({ id: c.id, ok: false, error: e.message }));
     out.push({ id: c.id, ok: r.ok, changed: r.ok ? (r.new_focus || []).length + (r.price_moves || []).length : 0, blocked: !!r.blocked });
   }
+  if (!autoOn()) await intelTask(false).catch(() => null);
   return out;
 }
 
@@ -264,6 +643,8 @@ async function compare(productId) {
     focus_count: c.focus_count ?? null, free_shipping_over: c.free_shipping_over ?? null, shipping: c.shipping || null, size_exchange: c.size_exchange || "unknown", size_guide: c.size_guide || "unknown",
     bundle: c.bundle || "unknown", training: c.training || "unknown", reviews_count: c.reviews_count ?? null, rating: c.rating ?? null, ads_active: c.ads_active ?? null, ads_since: c.ads_since || null,
     last_checked: c.last_checked || null, changes: c.changes || null, gaps: c.gaps || null,
+    ads_longest_days: c.ads_longest_days ?? null, ads_new_30d: c.ads_new_30d ?? null, est_orders_month: c.est_orders_month ?? null, est_revenue_month: c.est_revenue_month ?? null,
+    traffic_visits: c.traffic_visits ?? null, traffic_rank: c.traffic_rank || null,
   }));
   const il = theirs.filter((c) => c.market !== "global" && c.price_min != null);
   const insights = [];
@@ -279,7 +660,10 @@ async function compare(productId) {
   if (advertising.length) insights.push(`מפרסמים עכשיו: ${advertising.join(", ")}.`);
   const stale = theirs.filter((c) => !c.last_checked).length;
   if (stale) insights.push(`${stale} מתחרים עוד לא נבדקו.`);
-  return { product: { id: p.id, name: p.name }, ours, competitors: theirs, insights };
+  const m = marketOf(p, rows);
+  const selling = theirs.filter((c) => c.est_orders_month != null).sort((a, b) => b.est_orders_month - a.est_orders_month);
+  if (selling.length) insights.push(`הכי הרבה מכירות (הערכה): ${selling.slice(0, 3).map((c) => `${c.name} כ-${n0(c.est_orders_month)} בחודש`).join(", ")}.`);
+  return { product: { id: p.id, name: p.name }, ours, competitors: theirs, insights, market: m };
 }
 
-module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB };
+module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, intelStart, intelCollect, ownAds, trafficOf, market, marketOf, reviewsIn, estimateSales };
