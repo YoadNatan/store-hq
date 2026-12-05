@@ -196,6 +196,53 @@ const TYPES = {
     },
     list: ["name", "kind", "status", "unit_cost", "shipping_il", "shipping_days"],
   },
+  competitor: {
+    label: "מתחרים", one: "מתחרה", prefix: "CM",
+    note: "חנות או מותג שמוכרים לאותו קהל או לאותה בעיה, בישראל או בעולם. רק עובדות (מחירים, הצעות, מדיניות, ספירות) ותובנות מסוכמות בניסוח שלנו: בלי ניסוחי שיווק, ביקורות, תמונות או קריאייטיב של המתחרה. הקטלוג והמחירים נבדקים אוטומטית (competitor_check); אתר שחוסם קריאה מקבל בדיקה מוכנה ל-Claude בדפדפן.",
+    fields: {
+      name: { type: "text", label: "שם", required: true },
+      url: { type: "url", label: "אתר" },
+      market: { type: "select", label: "שוק", options: opt("il", "global"), default: "il" },
+      kind: { type: "select", label: "סוג", options: opt("store", "brand", "marketplace_seller", "content", "app", "other"), default: "store" },
+      status: { type: "select", label: "מעקב", options: opt("direct", "indirect", "watching", "ignored"), default: "watching" },
+      threat: { type: "number", label: "רמת איום 1–5", min: 1, max: 5 },
+      product: { type: "ref", ref: "product", label: "מוצר שלנו שמתחרה בו" },
+      problem: { type: "ref", ref: "problem", label: "בעיה" },
+      match: { type: "text", label: "מילים לזיהוי המוצרים הרלוונטיים (מופרדות ב-|, למשל רתמ|harness)" },
+      positioning: { type: "longtext", label: "מיצוב והבטחה (בניסוח שלנו)" },
+      offers: { type: "longtext", label: "הצעות (משלוח חינם, מתנות, סטים, הנחות כמות)" },
+      free_shipping_over: { type: "number", label: "משלוח חינם מעל (₪)" },
+      shipping: { type: "text", label: "זמני ומחירי משלוח" },
+      returns: { type: "text", label: "החזרות והחלפות" },
+      size_exchange: { type: "select", label: "החלפת מידה", options: opt("free", "paid", "none", "unknown"), default: "unknown" },
+      size_guide: { type: "select", label: "מדריך מידות", options: opt("interactive", "cm_table", "basic", "none", "unknown"), default: "unknown" },
+      bundle: { type: "select", label: "סט / ערכה", options: opt("yes", "no", "unknown"), default: "unknown" },
+      training: { type: "select", label: "אימון או הדרכה עם המוצר", options: opt("yes", "no", "unknown"), default: "unknown" },
+      reviews_count: { type: "number", label: "ביקורות (סה״כ)" },
+      rating: { type: "number", label: "דירוג ממוצע", min: 0, max: 5 },
+      review_themes: { type: "longtext", label: "נושאים בביקורות (מסוכם, בלי ציטוטים)" },
+      ads_active: { type: "number", label: "מודעות פעילות" },
+      ads_since: { type: "date", label: "המודעה הוותיקה רצה מאז" },
+      ad_library_url: { type: "url", label: "ספריית המודעות" },
+      traffic: { type: "text", label: "סימני תנועה" },
+      strengths: { type: "longtext", label: "חוזקות" },
+      gaps: { type: "longtext", label: "פערים: איפה אנחנו טובים יותר" },
+      evidence: { type: "longtext", label: "מקורות (קישורים ותאריכים)" },
+      check_days: { type: "number", label: "בדיקה כל (ימים)", min: 1, max: 60, default: 7 },
+      notes: { type: "longtext", label: "הערות" },
+      platform: { type: "text", label: "פלטפורמה", computed: true },
+      products_count: { type: "number", label: "מוצרים באתר", computed: true },
+      focus_count: { type: "number", label: "מוצרים רלוונטיים", computed: true },
+      price_min: { type: "number", label: "מחיר רלוונטי מינ׳ (₪)", computed: true },
+      price_median: { type: "number", label: "מחיר רלוונטי חציון (₪)", computed: true },
+      price_max: { type: "number", label: "מחיר רלוונטי מקס׳ (₪)", computed: true },
+      last_checked: { type: "text", label: "נבדק", computed: true },
+      check_status: { type: "text", label: "תוצאת הבדיקה", computed: true },
+      changes: { type: "longtext", label: "מה השתנה בבדיקה האחרונה", computed: true },
+      history: { type: "json", label: "היסטוריית בדיקות", computed: true },
+    },
+    list: ["name", "status", "market", "threat", "price_min", "price_max", "last_checked"],
+  },
   action: {
     label: "מוכן לביצוע", one: "פעולה מוכנה", prefix: "AC",
     note: "צעד שרק אדם יכול לעשות, מוכן כך שנשאר רק לאשר וללחוץ: קישורים ישירים (links: שורה 'תווית | https://…'), ערכים להעתקה (prefill: שורה 'תווית: ערך'), צעדים, טיוטת הודעה (to/subject/message) והנחיה ל-Claude בדפדפן (browser_prompt). בלי סיסמאות, ת״ז, פרטי אשראי או פרטי לקוחות. פנייה החוצה (kind outreach/form) מחכה לאישור (approval, status needs_approval) ונשלחת רק בלחיצה של אדם.",
@@ -273,6 +320,7 @@ const TYPES = {
       area: { type: "select", label: "תחום", options: opt("research", "product", "creative", "store", "orders", "campaigns", "ops") },
       status: { type: "select", label: "סטטוס", options: opt("todo", "doing", "waiting", "done"), default: "todo" },
       due: { type: "date", label: "יעד" },
+      phase: { type: "select", label: "שלב בתוכנית", options: opt("p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9") },
       notes: { type: "longtext", label: "הערות" },
     },
     list: ["title", "area", "status", "due"],
@@ -550,7 +598,7 @@ async function related(type, id) {
     if (rows.length) out[t] = rows.slice(0, 50).map((r) => {
       const T = TYPES[t];
       const o = { id: r.id, title: titleOf(t, r), updated: r.updated, linked: refFields.some((k) => r[k] === id) };
-      for (const k of ["status", "stage", "outcome", "kind", "due", "unit_cost", "shipping_il", "shipping_days", "moq", "rating", "contact", "contact_channel", "platform", "url", "started", "agent", "topic", "confidence", "score"]) if (T.fields[k] && r[k] != null) o[k] = r[k];
+      for (const k of ["status", "stage", "outcome", "kind", "due", "unit_cost", "shipping_il", "shipping_days", "moq", "rating", "contact", "contact_channel", "platform", "url", "started", "agent", "topic", "confidence", "score", "threat", "market", "price_min", "price_max", "last_checked"]) if (T.fields[k] && r[k] != null) o[k] = r[k];
       if (t === "run") o.summary = String(r.summary || "").slice(0, 300);
       return o;
     });

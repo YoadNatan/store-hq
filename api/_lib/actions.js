@@ -250,13 +250,18 @@ async function followUps(by) {
 // Reads a public web page as text, for agents and the assistant (pages that the web tools can't reach by themselves,
 // such as links stored in records). Only public http(s) addresses.
 const PRIVATE = /^(localhost|0\.|10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|\[?::1\]?$|\[?f[cd]|\[?fe80)/i;
-async function fetchPage(url, maxChars) {
+// A URL the server may fetch: http(s) on a public address only (no localhost, private ranges or internal names).
+async function publicUrl(url) {
   let u;
   try { u = new URL(String(url)); } catch { throw bad("url: a full http(s) address."); }
   if (!/^https?:$/.test(u.protocol) || PRIVATE.test(u.hostname) || /\.(local|internal)$/i.test(u.hostname)) throw bad("Only public http(s) pages.");
   const dns = require("dns").promises;
   const addrs = await dns.lookup(u.hostname, { all: true }).catch(() => []);
   if (!addrs.length || addrs.some((x) => PRIVATE.test(x.address))) throw bad("Only public http(s) pages.");
+  return u;
+}
+async function fetchPage(url, maxChars) {
+  const u = await publicUrl(url);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20000);
   try {
@@ -273,4 +278,4 @@ async function fetchPage(url, maxChars) {
   } finally { clearTimeout(timer); }
 }
 
-module.exports = { STANDING_QUESTIONS, prepareOutreach, onDecision, gate, markAction, recordReply, followUps, fetchPage, channelFor, draftMessage };
+module.exports = { STANDING_QUESTIONS, prepareOutreach, onDecision, gate, markAction, recordReply, followUps, fetchPage, publicUrl, channelFor, draftMessage };

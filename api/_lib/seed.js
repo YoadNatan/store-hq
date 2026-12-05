@@ -13,7 +13,7 @@ const P_LITTER = "ניקיון ארגז חול וריח";
 const P_SHED = "נשירת שיער בבית";
 const P_FLEAS = "פרעושים וקרציות";
 
-const VERSION = 3;
+const VERSION = 4;
 const ITEMS = [
   {
     type: "problem", fields: {
@@ -229,6 +229,46 @@ const V3 = [
   } },
 ];
 
+
+// v4 (5 December 2026): competitor research. The two sites the owner sent (ragli.co.il, dogo.co.il and its "Dogiz" brand
+// page) and the direct competitor found on the way (Petrix), checked in the browser. Facts and our own summary only.
+// Report: https://claude.ai/artifact/EAK9FQTxrTnWc2cyZRdvXW . The import also installs the competitor scout agent.
+const CMP_DOC = "https://claude.ai/artifact/EAK9FQTxrTnWc2cyZRdvXW";
+const KIT = "ערכת הליכה רגועה: רתמה עם שתי נקודות חיבור + מדריך מידות";
+const V4 = [
+  { type: "competitor", refs: { product: KIT, problem: P_LEASH }, fields: {
+    name: "Petrix", url: "https://petrix.co.il/", market: "il", kind: "store", status: "direct", threat: 4, match: "רתמ|harness",
+    positioning: "חנות Shopify ישראלית של אביזרי טיול מעוצבים בצבעים תואמים: סטים של רצועה, רתמה ותיק שקיות, קערות קרמיקה עם שם ותגי שם. המיצוב הוא עיצוב והתאמה, לא פתרון למשיכה.",
+    offers: "משלוח חינם מעל 229 ₪; מתנה (תג שם) מעל 229 ₪; החלפת מידה על חשבונם; מחירי מבצע מול מחיר לפני הנחה; סטים.",
+    free_shipping_over: 229, size_exchange: "free", size_guide: "cm_table", bundle: "yes", training: "no",
+    ads_active: 2, ads_since: "2026-12-03", traffic: "215 מוצרים, רובם נוספו מיולי 2026 (התרחבות מהירה). מודעות Meta בישראל מ-3.12.2026.",
+    strengths: "סט מלא במחיר אחד; משלוח חינם והחלפת מידה; טבלת מידות עם צוואר, חזה ומשקל בכל וריאנט; מגוון צבעים.",
+    gaps: "אין אימון או הדרכה; אין מוצא מידה אינטראקטיבי; 4 מידות בלבד; ההבטחה היא עיצוב ולא הליכה רגועה. המחיר שלנו (169 ₪) נמוך מהסט שלהם (249–289 ₪).",
+    evidence: `https://petrix.co.il/products.json (5.12.2026): 215 מוצרים, 29 עם רתמה, 36 סטים; סט רצועה+רתמה+תיק 249 ₪ (לפני הנחה 320).\nספריית המודעות של Meta, ישראל, "רתמה נגד משיכות": 2 מודעות פעילות מ-3.12.2026, סט מ-289 ₪ עם משלוח חינם.\n${CMP_DOC}`,
+  } },
+  { type: "competitor", refs: { product: KIT, problem: P_LEASH }, fields: {
+    name: "DOGO (כולל המותג דוגיז)", url: "https://dogo.co.il/", market: "il", kind: "store", status: "indirect", threat: 3, match: "רתמ|harness",
+    positioning: "חנות חיות פיזית ואונליין גדולה עם מותגים בינלאומיים מוכרים. \"דוגיז\" הוא עמוד מותג באתר (חטיפים, צעצועים, תיקי נשיאה), לא רתמות. ברתמות: מבחר רחב במחיר מלא, ובדף רתמה הם עצמם אומרים שרתמה היא כלי ולא פתרון למשיכה.",
+    offers: "משלוח באותו יום עסקים במרכז, עד 5 ימי עסקים לשאר הארץ; הנחת כמות על חטיפים (6+ ו-10+); Apple Pay ו-Bit; אפשר להגיע לחנות.",
+    shipping: "אותו יום במרכז (נתניה–רחובות), עד 5 ימי עסקים בשאר הארץ", returns: "ביטול לפי חוק (5% או 100 ₪, הנמוך); החלפה בשליח 29 ₪",
+    size_exchange: "paid", size_guide: "basic", bundle: "no", training: "no", reviews_count: 0, ads_active: 0,
+    traffic: "1,526 מוצרים; 0 ביקורות על 60 רתמות ורצועות; לא נמצאו מודעות פעילות לפי הדומיין.",
+    strengths: "משלוח מהיר מאוד, חנות פיזית, מותגים מוכרים, 40 רתמות ב-59–609 ₪.",
+    gaps: "אין ערכה, אין אימון, אין ביקורות, אין מוצא מידה. אנחנו זולים מרוב רתמות הנגד-משיכה שלהם (99–289 ₪) ומוסיפים תוכנית אימון.",
+    evidence: `dogo.co.il WooCommerce Store API (5.12.2026): 1,526 מוצרים; 40 רתמות 59–609 ₪, חציון כ-219; עמוד דוגיז 138 מוצרים.\nhttps://dogo.co.il/faq ; https://dogo.co.il/terms\n${CMP_DOC}`,
+    notes: "האתר חוסם קריאה מהשרת (Cloudflare). הבדיקה השבועית תעבור דרך בדיקה מוכנה בדפדפן.",
+  } },
+  { type: "competitor", refs: { problem: P_LEASH }, fields: {
+    name: "רגלי", url: "https://ragli.co.il/", market: "il", kind: "content", status: "watching", threat: 1, match: "רתמ|רצוע|קולר",
+    positioning: "פורטל תוכן לבעלי כלבים (מסלולי טיול, גינות כלבים, אימוץ, מאמרים) עם חנות קטנה של תכשיטים בהתאמה אישית, קולרים וצעצועי אימון. אחוז מכל רכישה נתרם לעמותות.",
+    offers: "משלוח חינם מעל 250 ₪; תרומה לעמותות מכל רכישה.", free_shipping_over: 250, bundle: "no", training: "no", size_guide: "none", reviews_count: 11, ads_active: 0,
+    traffic: "721 פוסטים, אבל החמישה האחרונים (2025–2026) הם ספאם קזינו; 10 מתוך 29 מוצרים במלאי. אתר מוזנח.",
+    strengths: "תוכן מקומי רחב (גינות, מסלולים) עם ותק ב-SEO.",
+    gaps: "לא מוכר רתמות; חנות דועכת. הזדמנות: תוכן מקורי שלנו על הליכה רגועה בגינות ובמסלולים.",
+    evidence: `ragli.co.il/wp-json/wc/store/v1/products ו-/wp-json/wp/v2/posts (5.12.2026).\n${CMP_DOC}`, check_days: 30,
+  } },
+];
+
 // Imports the opening data when this deployment hasn't yet (or has an older version). Called wherever the app is
 // first reached: the page (api/app.js), Claude's connector (api/mcp.js) and the clock (api/tick.js). Costs one store
 // read once done.
@@ -242,8 +282,10 @@ async function ensureSeed() {
   try {
     // Only the batches this deployment doesn't have yet, so older items don't overwrite later changes.
     const have = done ? Number(done.version) || 0 : 0;
-    const items = [...(have < 2 ? ITEMS : []), ...(have < 3 ? V3 : [])];
+    const items = [...(have < 2 ? ITEMS : []), ...(have < 3 ? V3 : []), ...(have < 4 ? V4 : [])];
     const r = await M.importRecords(items, "import");
+    // v4 brings the competitor scout agent (once; install() skips an agent that's already there).
+    if (have < 4) await require("./agents.js").install("competitor_scout", "import").catch((e) => r.errors.push({ type: "agent", error: e.message }));
     await S.hset("cfg", "seeded", { version: VERSION, at: new Date().toISOString(), created: r.created, updated: r.updated, errors: r.errors.length });
     if (r.errors.length) console.error("seed errors:", JSON.stringify(r.errors).slice(0, 500));
     return r;
@@ -252,4 +294,4 @@ async function ensureSeed() {
   }
 }
 
-module.exports = { VERSION, ITEMS, V3, ensureSeed };
+module.exports = { VERSION, ITEMS, V3, V4, ensureSeed };

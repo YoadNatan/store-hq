@@ -22,6 +22,7 @@ const KINDS = {
   agent_failed: { label: "סוכן נכשל", note: "ריצה מתוזמנת שנכשלה או נעצרה", inapp: true, push: true },
   agent_result: { label: "תוצאות סוכנים", note: "סוכן סיים ריצה, עם השורה החשובה מהסיכום", inapp: true, push: false },
   assistant: { label: "העוזר סיים", note: "תשובה ארוכה שהסתיימה כשהאפליקציה הייתה סגורה", inapp: true, push: true },
+  competitor: { label: "מתחרים", note: "מוצר חדש או שינוי מחיר אצל מתחרה במעקב", inapp: true, push: false },
   task: { label: "משימות", note: "סיכום בוקר של משימות להיום ובאיחור, ומשימה שמישהו אחר פתח", inapp: true, push: false },
 };
 const KEEP = 150;

@@ -191,6 +191,24 @@ const TOOLS = [
     run: async (c, a) => SH.setupStore(a.brand, { rtl_patch: a.rtl_patch }, c.by),
   },
   {
+    name: "competitor_check", title: "Check a competitor now", scope: "write",
+    description: "Read a competitor's public catalogue (Shopify or WooCommerce) and record what changed since the last check: products in total and the ones that compete with ours (the record's match words), their price range, new products, removed ones and price moves. Saves the result on the competitor record (changes, history) and tells the team about new products and price moves. A site that refuses the server gets a prepared browser check (an action with a browser_prompt); its result comes back here as items (with platform and total). The clock checks every competitor weekly by itself (check_days). Keep only facts; never store their wording, reviews or pictures.",
+    input_schema: obj({ id: { type: "string", description: "Competitor id (CM-…)." }, platform: { type: "string" }, total: { type: "integer", description: "Products on the site, when items holds only the relevant ones." }, items: { type: "array", maxItems: 3000, description: "Only from a browser check: the catalogue items (title, price, compare, type, url, in_stock…).", items: { type: "object", additionalProperties: true } } }, ["id"]),
+    run: async (c, a) => require("./competitors.js").check(a.id, { items: a.items, platform: a.platform, total: a.total }, c.by),
+  },
+  {
+    name: "compare_competitors", title: "Compare a product with its competitors", scope: "read",
+    description: "One of our products side by side with the competitors linked to it (or to its problem): price range, free shipping, size exchange, size guide, sets, training, reviews, ads, last change, plus what stands out (where we are cheaper or not, who offers what we promise).",
+    input_schema: obj({ product: { type: "string", description: "Product id (PD-…)." } }, ["product"]),
+    run: async (_c, a) => require("./competitors.js").compare(a.product),
+  },
+  {
+    name: "get_phases", title: "The plan, phase by phase", scope: "read",
+    description: "The business plan's phases (p0 infrastructure … p9 300K NIS a month): dates, goal, milestone, what runs by itself (agents) and what waits for the owner, status (done, now, at_risk, late, next), task counts, open tasks and prepared actions waiting. A task belongs to a phase by its phase field (p0–p9); set it when you open a task.",
+    input_schema: obj({}),
+    run: async () => require("./phases.js").list(),
+  },
+  {
     name: "run_agent", title: "Run an agent", scope: "write", agents: false,
     description: "Start one of the app's agents now (by id or name), optionally with a note for this run. Returns the run when it finishes (up to a few minutes). continue_run: the id of a run that stopped early (status partial); the new run picks up from its summary of what is left.",
     input_schema: obj({ agent: { type: "string" }, note: { type: "string" }, continue_run: { type: "string", description: "RN-… of a partial run to continue" } }, ["agent"]),

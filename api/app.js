@@ -87,7 +87,7 @@ module.exports = async (req, res) => {
           await CH.ensureRecovered();
           const types = Object.fromEntries(Object.entries(M.TYPES).map(([k, t]) => [k, { label: t.label, one: t.one, list: t.list, note: t.note || "", readOnly: !!t.readOnly, fields: t.fields }]));
           const me = U.pub(who.user);
-          return H.send(res, 200, { me: { id: me.id, name: me.name, email: me.email, role: me.role, owner: !!me.owner, admin: who.admin }, people: await U.names(), roles: U.ROLES, admin_tools: U.ADMIN_TOOLS, types, integrations: I.status(), mcp_url: `${H.siteOf(req)}/api/mcp`, grants: who.admin ? await O.grants() : {}, templates: AG.TEMPLATES.map(({ key, name, schedule }) => ({ key, name, schedule })), weights: await M.weights() });
+          return H.send(res, 200, { me: { id: me.id, name: me.name, email: me.email, role: me.role, owner: !!me.owner, admin: who.admin }, people: await U.names(), roles: U.ROLES, admin_tools: U.ADMIN_TOOLS, types, integrations: I.status(), mcp_url: `${H.siteOf(req)}/api/mcp`, grants: who.admin ? await O.grants() : {}, templates: AG.TEMPLATES.map(({ key, name, schedule }) => ({ key, name, schedule })), weights: await M.weights(), phases: require("./_lib/phases.js").PHASES.map(({ key, n, name, start, end }) => ({ key, n, name, start, end })) });
         }
         case "overview": return H.send(res, 200, await M.overview());
         case "list": {
@@ -99,6 +99,8 @@ module.exports = async (req, res) => {
           return r ? H.send(res, 200, r) : H.send(res, 404, { error: "not_found" });
         }
         case "related": return H.send(res, 200, await M.related(String(q.type), String(q.id)));
+        case "phases": return H.send(res, 200, await require("./_lib/phases.js").list());
+        case "compare": return H.send(res, 200, await require("./_lib/competitors.js").compare(String(q.product)));
         case "search": return H.send(res, 200, { results: await M.search(q.q) });
         case "chats": return H.send(res, 200, await CH.list(who));
         case "chat": return H.send(res, 200, await CH.get(String(q.id), who));
