@@ -25,8 +25,10 @@ npm test
 | `CRON_SECRET` | random; Vercel sends it to `/api/tick` | for scheduled agents |
 | `ANTHROPIC_API_KEY` | Claude API key for agents and "Ask Claude" | for agents |
 | `APIFY_TOKEN` | Apify API token | for research agents |
-| `SHOPIFY_STORE`, `SHOPIFY_ADMIN_TOKEN` | `xxx.myshopify.com` and an Admin API token (orders read) | when the store exists |
-| `SHOPIFY_WEBHOOK_SECRET` | the app's secret, to verify webhooks sent to `/api/shopify` | optional |
+| `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | the Store HQ app from the Shopify Dev Dashboard (see "Shopify" below) | when a store exists |
+| `SITE_URL` | the app's public address for webhooks, e.g. `https://store-hq-blue.vercel.app` (falls back to Vercel's production URL) | optional |
+| `SHOPIFY_STORE`, `SHOPIFY_ADMIN_TOKEN` | only for a store that still has a legacy admin custom-app token | legacy |
+| `SHOPIFY_WEBHOOK_SECRET` | a legacy app's secret, to verify webhooks (the Dev Dashboard app's client secret is used anyway) | legacy |
 | `AGENT_MODEL`, `AGENT_EFFORT` | default `claude-opus-5-5`, `medium` | optional |
 | `CRON_MODE` | `frequent` when cron runs more than daily (Pro plan) | optional |
 | `MCP_TOKEN` | 32+ chars; a fixed bearer token for Claude Code or scripts | optional |
@@ -37,11 +39,31 @@ npm test
 
 `vercel.json` runs `/api/tick` once a day at 05:00 UTC (07:00/08:00 Israel), which is what the Hobby plan allows. `.github/workflows/tick.yml` adds a free hourly clock: GitHub Actions calls `/api/tick?mode=frequent` at minute 7 of every hour, so each agent waits for its own hour. It needs the repository secret `CRON_SECRET` (same value as in Vercel). While hourly ticks keep coming (within 3 hours), the daily Vercel tick waits for each agent's hour too; if they stop, it runs every agent due that day. On Pro you can instead set the Vercel cron to `0 * * * *` with `CRON_MODE=frequent`.
 
+## Shopify
+
+One brand = one Shopify store (a `brand` record, `BR-…`, with its `shop` domain). Since 1.1.2026 stores can't make new
+admin custom apps with a fixed token, so Store HQ uses one app from the Shopify Dev Dashboard:
+
+1. dev.shopify.com → Apps → Create app. App URL: this site. Redirect URL: `https://<site>/shopify/callback`.
+   Access scopes: the list in `api/_lib/shopify.js` `SCOPES` (also shown by the `shopify_status` tool). Protected
+   customer data: orders (Store HQ keeps only the city). Release, then install it on the store.
+2. Vercel env: `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, redeploy.
+3. In the brand's page: "חיבור לשופיפיי". A store in the app's organization connects with the client credentials grant
+   (24h tokens, fetched again by themselves); any other store goes through the authorization code grant with an
+   expiring offline token that is refreshed. Tokens are kept under `shopify:tok:<shop>`, never in records.
+
+Then: `shopify_setup_store` (checks ILS, time zone, Hebrew, the theme's direction; hidden pages from the brand; order
+webhooks; policies only after the owner approves the exact text), `shopify_push_product` (a product record → a draft
+with Hebrew copy, size guide, variants, cost, our own images; refuses suppliers with a minimum order and marketplace
+pictures), `shopify_publish_product` (only after an approved publish request). Orders get `fulfil_via`: which
+supplier gets each line.
+
 ## Layout
 
 - `api/_lib/model.js` the record types (single source of truth), the scoring model and its recalibration, unit economics
 - `api/_lib/tools.js` the tools shared by MCP, agents and the in-app chat
 - `api/_lib/agents.js` agent templates, the Claude tool loop, schedules, Ask Claude
 - `api/_lib/oauth.js`, `api/mcp.js` Claude's connector
-- `api/_lib/integrations.js` Apify, Shopify
+- `api/_lib/integrations.js` Apify, Shopify orders
+- `api/_lib/shopify.js` Shopify stores: connecting, products as drafts, store setup, approvals for publish and policies
 - `public/` the page (Hebrew, RTL)

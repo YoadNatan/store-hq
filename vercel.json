@@ -56,6 +56,10 @@
     {
       "source": "/api/oauth-token",
       "destination": "/api/oauth?op=token"
+    },
+    {
+      "source": "/shopify/callback",
+      "destination": "/api/shopify?op=callback"
     }
   ],
   "headers": [

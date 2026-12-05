@@ -4,7 +4,7 @@
 //   on the next open.
 // - /api/* is never cached: business data always comes fresh from the server.
 "use strict";
-const VERSION = "shq-v3";
+const VERSION = "shq-v4";
 const SHELL = ["/", "/app.js", "/app.css", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png", "/icons/favicon-32.png"];
 
 self.addEventListener("install", (e) => {
