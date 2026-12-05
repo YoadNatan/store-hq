@@ -103,9 +103,10 @@ const TEMPLATES = [
     instructions: `מצא והשווה ספקים למוצרים בשלבים research, sourcing ו-testing.
 1. לכל מוצר מצא 3–8 ספקים (AliExpress, CJdropshipping, סוכני 1688). לכל ספק: מחיר יחידה, עלות וזמן משלוח לישראל, דירוג ומספר הזמנות, מידות זמינות, אפשרות לאריזה או כרטיס ממותגים, זמן תגובה אם ידוע. קישור לכל נתון.
 2. חשב unit_economics עם העלות הריאלית (מוצר + משלוח) במחיר המכירה של המוצר.
-3. עדכן את המוצר (cost, shipping_cost, shipping_days, supplier_url) רק מנתונים שמצאת, וכתוב בהערות מה נמדד ומה הוערך.
-4. אם כדאי להזמין דוגמאות, פתח בקשת אישור (kind=money) עם הספקים, הכמויות, המידות והעלות הכוללת בש״ח.
-5. שמור לקח אם למדת משהו עמיד (למשל זמני משלוח אמיתיים לישראל).`,
+3. שמור כל ספק כרשומת supplier (product=מזהה המוצר, kind, platform, url, unit_cost, shipping_il, shipping_days, moq, rating, branding, contact ו-contact_channel עסקיים בלבד, evidence עם קישורים). עדכן ספק קיים לפי שם, בלי כפילויות. חפש גם מעבר ל-AliExpress: מפעלים (Alibaba, Made-in-China, Global Sources), סוכני רכש ו-1688, ספקים סיטונאיים בישראל.
+4. עדכן את המוצר (cost, shipping_cost, shipping_days, supplier_url) לפי הספק המוביל, רק מנתונים שמצאת, וכתוב בהערות מה נמדד ומה הוערך.
+5. אם כדאי להזמין דוגמאות, פתח בקשת אישור (kind=money) עם הספקים, הכמויות, המידות והעלות הכוללת בש״ח.
+6. שמור לקח אם למדת משהו עמיד (למשל זמני משלוח אמיתיים לישראל).`,
   },
   {
     key: "creative_producer", name: "מפיק קריאייטיב", schedule: "weekly", weekday: 3, hour: 9, web: "no",
@@ -316,11 +317,26 @@ async function tick(budgetMs, o = {}) {
 
 // ---------- Ask Claude (in the app) ----------
 // The conversation lives in the store (chat:<id>, a day) so every response goes back unchanged.
-async function chat(id, text) {
+// context: what the owner is looking at in the app ({ view, type, id }), so "this product" means something. The record
+// itself and what links to it go into the turn, fresh each time.
+async function screenContext(context) {
+  const c = context && typeof context === "object" ? context : {};
+  if (!c.type || !c.id || !M.TYPES[c.type]) return c.view ? `[המסך שיואד רואה: ${String(c.view).slice(0, 40)}]` : "";
+  const rec = await M.get(c.type, c.id).catch(() => null);
+  if (!rec) return "";
+  const rel = await M.related(c.type, c.id).catch(() => ({}));
+  const brief = Object.fromEntries(Object.entries(rel).map(([t, rows]) => [t, (rows || []).slice(0, 15).map((r) => `${r.id} ${short(r.title, 80)}`)]));
+  return `[המסך שיואד רואה עכשיו: ${c.type} ${c.id}. "זה"/"המוצר הזה" = הרשומה הזו.]\n${short(JSON.stringify(rec), 6000)}\n[קשור אליה: ${short(JSON.stringify(brief), 2500)}]`;
+}
+async function chat(id, text, context) {
   const cid = /^[\w-]{8,64}$/.test(String(id || "")) ? id : require("crypto").randomBytes(9).toString("base64url");
   const messages = (await S.getJSON(`chat:${cid}`)) || [];
-  messages.push({ role: "user", content: String(text || "").slice(0, 20000) });
-  const system = await systemPrompt("You are the owner's assistant inside Store HQ. Answer briefly in Hebrew. Change records only when the owner asks you to.");
+  const ctx = await screenContext(context);
+  messages.push({ role: "user", content: `${ctx ? `${ctx}\n\n` : ""}${String(text || "").slice(0, 20000)}` });
+  const system = await systemPrompt(`You are Yoad's personal assistant inside Store HQ, always at hand on every screen. Answer briefly in Hebrew.
+- Act for him: when he asks, do it with the tools (save or update records, score, run an agent with a note, open an approval request) and say what you changed with record ids. Don't change records he didn't ask about.
+- Be proactive: end every answer with up to 3 next steps you suggest, each on its own line starting with "→ ", short and concrete (e.g. "→ להריץ את צייד הספקים על PD-001"). He can tap one to ask you to do it.
+- Money, publishing, legal and brand decisions stay his: propose them as approval requests.`);
   const r = await loop({ messages, system, ctx: { via: "app", by: "claude" }, web: true, budgetMs: 200000 });
   await S.setJSON(`chat:${cid}`, messages, 86400);
   return { id: cid, text: r.text, steps: r.steps, stop: r.stop };

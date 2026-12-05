@@ -154,6 +154,29 @@ const TYPES = {
     },
     list: ["number", "created", "total", "status", "tracking"],
   },
+  supplier: {
+    label: "ספקים", one: "ספק", prefix: "SP",
+    note: "פרטי קשר עסקיים של ספקים בלבד (מייל/וואטסאפ/אתר של העסק). כל מחיר ומשלוח עם קישור למקור; מה שהוערך מסומן כהערכה.",
+    fields: {
+      name: { type: "text", label: "שם הספק", required: true },
+      product: { type: "ref", ref: "product", label: "מוצר" },
+      kind: { type: "select", label: "סוג", options: opt("factory", "sourcing_agent", "wholesale_1688", "dropship_platform", "marketplace", "local_wholesaler", "other") },
+      platform: { type: "text", label: "פלטפורמה / מקום" },
+      url: { type: "url", label: "קישור" },
+      status: { type: "select", label: "סטטוס", options: opt("candidate", "contacted", "quoted", "sample", "chosen", "rejected"), default: "candidate" },
+      unit_cost: { type: "number", label: "מחיר יחידה (₪)" },
+      shipping_il: { type: "number", label: "משלוח לישראל ליחידה (₪)" },
+      shipping_days: { type: "number", label: "ימי משלוח לישראל" },
+      moq: { type: "number", label: "כמות מינימום" },
+      rating: { type: "number", label: "דירוג", min: 0, max: 5 },
+      branding: { type: "select", label: "אריזה/מיתוג שלנו", options: opt("yes", "maybe", "no") },
+      contact: { type: "text", label: "איש קשר עסקי" },
+      contact_channel: { type: "text", label: "ערוץ קשר (מייל/וואטסאפ/WeChat של העסק)" },
+      evidence: { type: "longtext", label: "מקורות ונתונים" },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["name", "kind", "status", "unit_cost", "shipping_il", "shipping_days"],
+  },
   learning: {
     label: "לקחים", one: "לקח", prefix: "LN",
     fields: {
@@ -405,6 +428,35 @@ async function decide(id, decision, note, by) {
   return r;
 }
 
+// Everything connected to one record: records that link to it (ref fields) and records that mention its id in their
+// text, plus agent runs that mention it. Used by the record page's "connections" and by the assistant's context.
+async function related(type, id) {
+  typeOf(type);
+  const rec = await get(type, id);
+  if (!rec) throw Object.assign(bad(`No ${type} ${id}.`), { status: 404 });
+  const re = new RegExp(`\\b${String(id).replace(/[^\w-]/g, "")}\\b`);
+  const out = {};
+  // what this record links to
+  const links = [];
+  for (const [k, f] of Object.entries(TYPES[type].fields)) {
+    if (f.type === "ref" && rec[k]) { const t = await get(f.ref, rec[k]); if (t) links.push({ type: f.ref, id: t.id, title: titleOf(f.ref, t), field: k }); }
+  }
+  out.links = links;
+  for (const t of Object.keys(TYPES)) {
+    if (t === "agent") continue;
+    const refFields = Object.entries(TYPES[t].fields).filter(([, f]) => f.type === "ref" && f.ref === type).map(([k]) => k);
+    const rows = (await list(t)).filter((r) => r.id !== id && (refFields.some((k) => r[k] === id) || re.test(Object.entries(r).filter(([k]) => k !== "steps" && k !== "id").map(([, v]) => (typeof v === "string" ? v : "")).join(" "))));
+    if (rows.length) out[t] = rows.slice(0, 50).map((r) => {
+      const T = TYPES[t];
+      const o = { id: r.id, title: titleOf(t, r), updated: r.updated, linked: refFields.some((k) => r[k] === id) };
+      for (const k of ["status", "stage", "outcome", "kind", "due", "unit_cost", "shipping_il", "shipping_days", "moq", "rating", "contact", "contact_channel", "platform", "url", "started", "agent", "topic", "confidence", "score"]) if (T.fields[k] && r[k] != null) o[k] = r[k];
+      if (t === "run") o.summary = String(r.summary || "").slice(0, 300);
+      return o;
+    });
+  }
+  return out;
+}
+
 function titleOf(type, r) {
   const T = TYPES[type];
   const k = T.list[0];
@@ -499,12 +551,25 @@ async function overview() {
   const stuck = orders.filter((o) => ["new", "ordered_from_supplier"].includes(o.status) && o.created && Date.parse(o.created) < Date.now() - 5 * 864e5).length;
   const tasks = (await list("task")).filter((t) => t.status !== "done");
   const approvals = (await list("approval")).filter((a) => a.status === "pending");
+  // The day's picture for the home screen: what the agents did in the last 24 hours, and the business manager's brief.
+  const agents = await list("agent");
+  const agentName = (id) => (agents.find((a) => a.id === id) || {}).name || id;
+  const runs = (await list("run")).sort((a, b) => String(b.started || "").localeCompare(String(a.started || "")));
+  const dayAgo = Date.now() - 864e5;
+  const manager = agents.find((a) => a.name === "מנהל העסק");
+  const brief = manager ? runs.find((r) => r.agent === manager.id && r.status === "done" && r.summary) : null;
   return {
     today: now().slice(0, 10), counts, products_by_stage: byStage, top_products: top,
     tests: { running: ex.filter((e) => e.outcome === "running").length, spend: round(spend), revenue: round(revenue), roas: spend ? round(revenue / spend) : null },
     orders_30d: { count: recent.length, revenue: round(recent.reduce((a, o) => a + (o.total || 0), 0)), stuck_over_5_days: stuck, issues: orders.filter((o) => o.status === "issue").length },
-    approvals_pending: approvals.map((a) => ({ id: a.id, title: a.title, kind: a.kind, cost: a.cost ?? null, by: a.created_by })),
-    open_tasks: tasks.slice(0, 10).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due })),
+    approvals_pending: approvals.map((a) => ({ id: a.id, title: a.title, kind: a.kind, cost: a.cost ?? null, by: a.created_by, recommendation: String(a.recommendation || "").slice(0, 600), created: a.created })),
+    approvals_changes: (await list("approval")).filter((a) => a.status === "changes").length,
+    daily_brief: brief ? { run: brief.id, agent: brief.agent, at: brief.finished || brief.started, text: String(brief.summary).slice(0, 4000) } : null,
+    recent_runs: runs.filter((r) => Date.parse(r.started || 0) >= dayAgo).slice(0, 12).map((r) => ({ id: r.id, agent: r.agent, agent_name: agentName(r.agent), status: r.status, started: r.started, summary: String(r.summary || "").slice(0, 400) })),
+    agents_active: agents.filter((a) => a.enabled !== "no").length,
+    agent_names: Object.fromEntries(agents.map((a) => [a.id, a.name])),
+    open_tasks_count: tasks.length,
+    open_tasks: tasks.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")).slice(0, 10).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due, area: t.area })),
     recent_learnings: (await list("learning", null, 5)).map((l) => ({ id: l.id, insight: l.insight, topic: l.topic })),
     weights: (await weights()).values,
     recent_changes: await S.range("log", 15),
@@ -541,4 +606,4 @@ async function importRecords(items, by) {
   return out;
 }
 
-module.exports = { TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords, decide };
+module.exports = { related, TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords, decide };
