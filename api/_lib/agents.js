@@ -218,35 +218,66 @@ async function systemPrompt(extra) {
 
 // Runs the loop on `messages` (mutated: every response is appended unchanged). Returns { text, steps, usage, stop }.
 // model/effort: per call (the chat lets the owner pick), else AGENT_MODEL/AGENT_EFFORT.
+// Cost guards: the conversation tail is cached (top-level cache_control), old tool results are cleared by the API
+// once the prompt grows past 60K tokens (context editing), tool results are capped, and the loop stops at maxSteps
+// or when the billed input passes maxInput ("token_budget"). wrapUp: when the loop stops early, one more short call
+// with tools off asks for a summary of what was done and what is left, so a stopped run still says something.
 const NO_FALLBACK = new Set(["claude-haiku-5-5"]);
+const CTX_BETA = "context-management-2025-06-27";
+const CONTEXT_EDITS = { edits: [{ type: "clear_tool_uses_20250919", trigger: { type: "input_tokens", value: 60000 }, keep: { type: "tool_uses", value: 4 }, clear_at_least: { type: "input_tokens", value: 15000 } }] };
+const RESULT_CHARS = 20000;
 const stripThinking = (messages, upto) => { for (let i = 0; i < upto; i++) { const m = messages[i]; if (m.role === "assistant" && Array.isArray(m.content)) m.content = m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking"); } };
-async function loop({ messages, system, ctx, web, budgetMs, model, effort }) {
+// What a run's input costs in "full price" tokens: cache reads bill at about a tenth (Opus 5.5 even less).
+const billedInput = (u) => (u.input || 0) + (u.cache_write || 0) + Math.round((u.cache_read || 0) / 10);
+const WRAP_UP = "עצרת לפני שסיימת (נגמר הזמן או התקציב של הריצה הזו). אל תפעיל כלים. כתוב עכשיו סיכום קצר בעברית בשלושה חלקים: \"מה נעשה\" (עם מזהי הרשומות שנשמרו), \"מה נשאר\" (רשימה מדויקת של הצעדים הבאים), ו\"איך להמשיך\" (מאיפה הריצה הבאה צריכה להתחיל, בלי לחזור על מה שכבר נשמר).";
+async function loop({ messages, system, ctx, web, budgetMs, model, effort, maxSteps, maxInput, wrapUp }) {
   const c = anthropic();
   const tools = [...T.claudeList(ctx)];
   if (web) tools.push({ type: "web_search_20260318", name: "web_search", max_uses: 8 }, { type: "web_fetch_20260318", name: "web_fetch", max_uses: 10, max_content_tokens: 30000 });
   const t0 = Date.now();
   const steps = [];
-  const usage = { input: 0, output: 0, cache_read: 0 };
+  const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, calls: 0 };
   let container, text = "", stop = "";
   const m = model || MODEL();
   const firstNew = messages.length - 1;
-  let stripped = false;
-  for (let i = 0; i < 30; i++) {
-    if (Date.now() - t0 > (budgetMs || 240000)) { stop = "time_budget"; break; }
+  let stripped = false, ctxEdits = H.env("AGENT_CONTEXT_EDITING") !== "off";
+  const budget = budgetMs || 240000;
+  const work = wrapUp ? budget - 40000 : budget;
+  const cap = maxInput || Number(H.env("AGENT_MAX_INPUT")) || 0;
+  const call = async (extra) => {
+    const betas = [...(NO_FALLBACK.has(m) ? [] : ["server-side-fallback-2026-07-01"]), ...(ctxEdits ? [CTX_BETA] : [])];
     const req = {
       model: m, max_tokens: 16000, system, tools, messages,
       thinking: { type: "adaptive" }, output_config: { effort: effort || EFFORT() },
-      ...(NO_FALLBACK.has(m) ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }),
+      cache_control: { type: "ephemeral" },
+      ...(betas.length ? { betas } : {}),
+      ...(NO_FALLBACK.has(m) ? {} : { fallbacks: "default" }),
+      ...(ctxEdits ? { context_management: CONTEXT_EDITS } : {}),
       ...(container ? { container } : {}),
+      ...(extra || {}),
     };
-    let res;
-    try { res = await c.beta.messages.create(req); } catch (e) {
+    try { return await c.beta.messages.create(req); } catch (e) {
+      const msg = String(e?.message);
+      if (e?.status !== 400) throw e;
+      // Context editing refused for this model or request: go on without it.
+      if (ctxEdits && /context_management|context-management|clear_tool_uses/i.test(msg)) { ctxEdits = false; return call(extra); }
       // Earlier turns' reasoning can be refused after the context changed (another model, a new system prompt): drop
       // it from the finished turns once and go on. The turn in progress keeps its own.
-      if (stripped || e?.status !== 400 || !/thinking|signature/i.test(String(e?.message))) throw e;
-      stripped = true; stripThinking(messages, firstNew); i--; continue;
+      if (!stripped && /thinking|signature/i.test(msg)) { stripped = true; stripThinking(messages, firstNew); return call(extra); }
+      throw e;
     }
-    usage.input += res.usage?.input_tokens || 0; usage.output += res.usage?.output_tokens || 0; usage.cache_read += res.usage?.cache_read_input_tokens || 0;
+  };
+  const count = (res) => {
+    const u = res.usage || {};
+    usage.input += u.input_tokens || 0; usage.output += u.output_tokens || 0; usage.cache_read += u.cache_read_input_tokens || 0; usage.cache_write += u.cache_creation_input_tokens || 0; usage.calls++;
+    for (const e of res.context_management?.applied_edits || []) steps.push({ note: `ניקוי הקשר: ${e.cleared_tool_uses || 0} תוצאות כלים ישנות (${e.cleared_input_tokens || 0} טוקנים)` });
+  };
+  for (let i = 0; ; i++) {
+    if (i >= (maxSteps || 30)) { stop = "max_steps"; break; }
+    if (Date.now() - t0 > work) { stop = "time_budget"; break; }
+    if (cap && billedInput(usage) > cap) { stop = "token_budget"; break; }
+    const res = await call();
+    count(res);
     if (res.container?.id) container = res.container.id;
     stop = res.stop_reason;
     if (stop === "refusal") { text = "הבקשה נדחתה על ידי מסנני הבטיחות."; break; }
@@ -263,30 +294,58 @@ async function loop({ messages, system, ctx, web, budgetMs, model, effort }) {
     const results = await Promise.all(calls.map(async (b) => {
       const r = await T.call(ctx, b.name, b.input);
       steps.push({ tool: b.name, input: short(b.input, 300), ok: r.ok, result: short(r.ok ? r.result : r.error, 300) });
-      return { type: "tool_result", tool_use_id: b.id, content: short(r.ok ? r.result : r.error, 80000), ...(r.ok ? {} : { is_error: true }) };
+      return { type: "tool_result", tool_use_id: b.id, content: short(r.ok ? r.result : r.error, RESULT_CHARS), ...(r.ok ? {} : { is_error: true }) };
     }));
     messages.push({ role: "user", content: results });
   }
-  return { text, steps, usage, stop };
+  const early = ["time_budget", "token_budget", "max_steps", "max_tokens"].includes(stop);
+  if (early && wrapUp) {
+    try {
+      const last = messages[messages.length - 1];
+      if (last.role === "user" && Array.isArray(last.content)) last.content.push({ type: "text", text: WRAP_UP });
+      else messages.push({ role: "user", content: WRAP_UP });
+      const res = await call({ tool_choice: { type: "none" }, max_tokens: 3000, output_config: { effort: "low" } });
+      count(res);
+      messages.push({ role: "assistant", content: res.content });
+      const said = res.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
+      if (said) text = said;
+    } catch (e) { steps.push({ note: `סיכום ביניים נכשל: ${short(String(e?.message || e), 200)}` }); }
+  }
+  return { text, steps, usage, stop, early };
 }
 
 // ---------- agent runs ----------
+// Hebrew explanation of why a run stopped before it finished (shown on the run page and to the assistant).
+const STOP_TEXT = {
+  time_budget: "נגמר הזמן של הריצה (עד 4 דקות לריצה, מגבלה של Vercel).",
+  token_budget: "הריצה הגיעה לתקרת הטוקנים שלה, כדי לא לבזבז כסף.",
+  max_steps: "הריצה הגיעה למספר הצעדים המרבי שלה.",
+  max_tokens: "התשובה נחתכה באורך המרבי.",
+  killed: "השרת עצר את הריצה באמצע (חרגה מ-5 דקות), לפני שנשמר סיכום.",
+};
+const MAX_CONTINUES = 3;
+// A run that stopped early (status "partial") keeps what it saved and a summary of what is left; continuing starts a
+// new run whose prompt carries that summary, so long work goes on across ticks without resending the old context.
 async function runAgent(agent, opts) {
   const o = opts || {};
   const lockKey = `lock:agent:${agent.id}`;
   if (!(await S.claim(lockKey, { at: Date.now() }, 600))) return { skipped: true, reason: "הסוכן כבר רץ." };
+  const prev = o.continueFrom ? await M.get("run", o.continueFrom).catch(() => null) : null;
+  if (o.continueFrom && (!prev || prev.agent !== agent.id)) { await S.del(lockKey); throw Object.assign(new Error(`Run ${o.continueFrom} is not a run of ${agent.id}.`), { status: 400 }); }
   const started = new Date().toISOString();
   let run = await M.save("run", {}, null, "app").catch(() => null);
   // run records are read-only for tools, so the app writes them directly
   const write = async (fields) => { run = { ...run, ...fields, updated: new Date().toISOString() }; await S.hset("rec:run", run.id, run); };
-  await write({ agent: agent.id, trigger: o.trigger || "owner", status: "running", started });
+  await write({ agent: agent.id, trigger: o.trigger || "owner", status: "running", started, ...(prev ? { continued_from: prev.id, continues: (Number(prev.continues) || 0) + 1 } : {}) });
+  if (prev) await S.hset("rec:run", prev.id, { ...prev, continued_by: run.id, updated: new Date().toISOString() });
   try {
     const ctx = { via: "agent", by: `agent:${agent.id}` };
-    const system = await systemPrompt(`You are the agent "${agent.name}". End with a short Hebrew summary of what you did and found (it is saved as the run's summary).`);
-    const messages = [{ role: "user", content: `${agent.instructions}${o.note ? `\n\nהערה לריצה הזו: ${o.note}` : ""}` }];
-    const r = await loop({ messages, system, ctx, web: agent.web !== "no" });
-    const status = r.stop === "end_turn" ? "done" : r.stop === "refusal" ? "refused" : `stopped (${r.stop})`;
-    await write({ status, finished: new Date().toISOString(), summary: r.text.slice(0, 20000), steps: r.steps.slice(0, 200), usage: r.usage });
+    const system = await systemPrompt(`You are the agent "${agent.name}". Work in small steps and save results as you go (save_record / import_records), so nothing is lost if the run stops. Keep tool calls lean: list or search with limits, don't re-read what you already have. End with a short Hebrew summary of what you did and found (it is saved as the run's summary).`);
+    const resume = prev ? `\n\nזו המשך של ריצה ${prev.id} שנעצרה באמצע (${STOP_TEXT[prev.stop] || prev.stop || ""}). הסיכום שלה:\n${String(prev.summary || "אין סיכום.").slice(0, 6000)}\n\nהמשך מהנקודה שבה עצרה. אל תחזור על מה שכבר נשמר; בדוק ברשומות אם צריך.` : "";
+    const messages = [{ role: "user", content: `${agent.instructions}${o.note ? `\n\nהערה לריצה הזו: ${o.note}` : ""}${resume}` }];
+    const r = await loop({ messages, system, ctx, web: agent.web !== "no", budgetMs: o.budgetMs || 240000, maxSteps: 25, maxInput: Number(H.env("AGENT_MAX_INPUT")) || 400000, wrapUp: true });
+    const status = r.stop === "end_turn" ? "done" : r.stop === "refusal" ? "refused" : r.early ? "partial" : `stopped (${r.stop})`;
+    await write({ status, stop: r.stop, finished: new Date().toISOString(), summary: r.text.slice(0, 20000), steps: r.steps.slice(0, 200), usage: r.usage });
   } catch (e) {
     await write({ status: "failed", finished: new Date().toISOString(), summary: String(e && e.message ? e.message : e).slice(0, 2000) });
   } finally {
@@ -299,7 +358,39 @@ async function runAgent(agent, opts) {
   return run;
 }
 
+// Runs that stopped early and can go on by themselves: newest first, not continued yet, under the continue cap,
+// from the last 2 days. Old runs written before "partial" existed ("stopped (time_budget)") count too.
+const isPartial = (r) => r.status === "partial" || /^stopped \((time_budget|token_budget|max_steps|max_tokens)\)$/.test(String(r.status || ""));
+// A run still "running" after 10 minutes was cut off by the server (Vercel stops a function at 5): mark it partial
+// so it shows the truth and can be continued. What it saved before that is kept in the records.
+async function closeStale(now) {
+  const cut = (now || Date.now()) - 10 * 60000;
+  const out = [];
+  for (const r of await M.list("run")) {
+    if (r.status !== "running" || Date.parse(r.started || 0) > cut) continue;
+    await S.hset("rec:run", r.id, { ...r, status: "partial", stop: "killed", finished: r.updated || r.started, summary: r.summary || "אין סיכום: הריצה נקטעה לפני שסיימה. מה שנשמר עד אז נמצא ברשומות.", updated: new Date().toISOString() });
+    out.push(r.id);
+  }
+  return out;
+}
+async function continuable(now) {
+  const since = (now || Date.now()) - 2 * 86400000;
+  const runs = await M.list("run");
+  return runs.filter((r) => isPartial(r) && !r.continued_by && (Number(r.continues) || 0) < MAX_CONTINUES && Date.parse(r.finished || r.started || 0) > since)
+    .sort((x, y) => String(y.started || "").localeCompare(String(x.started || "")));
+}
+async function continueRun(runId, opts) {
+  const prev = await M.get("run", runId);
+  if (!prev) throw Object.assign(new Error(`No run ${runId}.`), { status: 404 });
+  if (!isPartial(prev)) throw Object.assign(new Error(`Run ${runId} finished (${prev.status}); only a run that stopped early can be continued.`), { status: 400 });
+  if (prev.continued_by) throw Object.assign(new Error(`Run ${runId} was already continued in ${prev.continued_by}.`), { status: 400 });
+  const agent = await M.get("agent", prev.agent);
+  if (!agent) throw Object.assign(new Error(`The agent ${prev.agent} no longer exists.`), { status: 404 });
+  return runAgent(agent, { ...(opts || {}), continueFrom: runId });
+}
+
 async function runByRef(ref, opts) {
+  if (opts && opts.continueFrom) return continueRun(opts.continueFrom, opts);
   const agents = await M.list("agent");
   const a = agents.find((x) => x.id === ref) || agents.find((x) => x.name === ref) || agents.find((x) => x.name.includes(String(ref)));
   if (!a) throw Object.assign(new Error(`No agent "${ref}". Agents: ${agents.map((x) => `${x.id} ${x.name}`).join(", ") || "none yet (install_agent)"}.`), { status: 404 });
@@ -330,18 +421,32 @@ async function due(now, frequent) {
     return true;
   });
 }
+// A run needs this much of the tick's time left to be worth starting (40s of it go to the closing summary).
+const MIN_RUN_MS = 90000;
 async function tick(budgetMs, o = {}) {
   const t0 = Date.now();
+  const stale = await closeStale().catch(() => []);
   const frequent = await frequentNow(!!o.frequent);
   const list = await due(undefined, frequent);
-  const out = { mode: frequent ? "frequent" : "daily", due: list.length, ran: [], left: 0 };
+  const out = { mode: frequent ? "frequent" : "daily", due: list.length, ran: [], left: 0, ...(stale.length ? { stale } : {}) };
   const clock = (await S.hget("cfg", "clock")) || {};
   for (const a of list) {
-    if (Date.now() - t0 > (budgetMs || 30000)) { out.left++; continue; }
+    const left = (budgetMs || 30000) - (Date.now() - t0);
+    if (left < MIN_RUN_MS) { out.left++; continue; }
     clock[a.id] = slot(a, israel());
     await S.hset("cfg", "clock", clock);
-    const r = await runAgent(a, { trigger: "schedule" });
+    const r = await runAgent(a, { trigger: "schedule", budgetMs: Math.min(240000, left) });
     out.ran.push({ agent: a.id, status: r.status || r.reason });
+  }
+  // Leftover time goes to runs that stopped early (one per agent, newest first).
+  const seen = new Set();
+  for (const p of await continuable()) {
+    if (seen.has(p.agent)) continue;
+    seen.add(p.agent);
+    const left = (budgetMs || 30000) - (Date.now() - t0);
+    if (left < MIN_RUN_MS) { out.left++; continue; }
+    const r = await continueRun(p.id, { trigger: "continue", budgetMs: Math.min(240000, left) }).catch((e) => ({ status: `failed: ${e.message}` }));
+    out.ran.push({ agent: p.agent, continued: p.id, status: r.status || r.reason });
   }
   return out;
 }
@@ -360,4 +465,6 @@ async function screenContext(context, name) {
   const brief = Object.fromEntries(Object.entries(rel).map(([t, rows]) => [t, (rows || []).slice(0, 15).map((r) => `${r.id} ${short(r.title, 80)}`)]));
   return `[המסך ש${n} רואה עכשיו: ${c.type} ${c.id}. "זה"/"המוצר הזה" = הרשומה הזו.]\n${short(JSON.stringify(rec), 6000)}\n[קשור אליה: ${short(JSON.stringify(brief), 2500)}]`;
 }
-module.exports = { TEMPLATES, RULES, install, installAll, runAgent, runByRef, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };
+// Tests swap in a fake client.
+const _setClient = (c) => { client = c; };
+module.exports = { _setClient, TEMPLATES, RULES, STOP_TEXT, install, installAll, runAgent, runByRef, continueRun, continuable, closeStale, isPartial, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };

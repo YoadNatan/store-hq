@@ -192,9 +192,9 @@ const TOOLS = [
   },
   {
     name: "run_agent", title: "Run an agent", scope: "write", agents: false,
-    description: "Start one of the app's agents now (by id or name), optionally with a note for this run. Returns the run when it finishes (up to a few minutes).",
-    input_schema: obj({ agent: { type: "string" }, note: { type: "string" } }, ["agent"]),
-    run: async (c, a) => require("./agents.js").runByRef(a.agent, { trigger: c.via === "mcp" ? "claude" : "owner", note: a.note }),
+    description: "Start one of the app's agents now (by id or name), optionally with a note for this run. Returns the run when it finishes (up to a few minutes). continue_run: the id of a run that stopped early (status partial); the new run picks up from its summary of what is left.",
+    input_schema: obj({ agent: { type: "string" }, note: { type: "string" }, continue_run: { type: "string", description: "RN-… of a partial run to continue" } }, ["agent"]),
+    run: async (c, a) => require("./agents.js").runByRef(a.agent, { trigger: c.via === "mcp" ? "claude" : "owner", note: a.note, continueFrom: a.continue_run }),
   },
   {
     name: "list_agent_runs", title: "Agent runs", scope: "read",

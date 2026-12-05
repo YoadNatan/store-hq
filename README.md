@@ -32,6 +32,8 @@ npm test
 | `AGENT_MODEL`, `AGENT_EFFORT` | default `claude-opus-5-5`, `medium` | optional |
 | `CRON_MODE` | `frequent` when cron runs more than daily (Pro plan) | optional |
 | `USD_ILS` | dollar rate used when a supplier's reply quotes USD (default 3.7, marked as an assumption) | optional |
+| `AGENT_MAX_INPUT` | billed input tokens one agent run may use before it stops and writes its summary (default 400000; cache reads count a tenth) | optional |
+| `AGENT_CONTEXT_EDITING` | `off` turns off clearing old tool results from long agent conversations | optional |
 | `MCP_TOKEN` | 32+ chars; a fixed bearer token for Claude Code or scripts | optional |
 
 4. Connect Claude: Settings → Connectors → Add custom connector → `https://<your-domain>/api/mcp`. Sign in (email and password, or the owner's passcode) and allow. Each person connects their own Claude.
