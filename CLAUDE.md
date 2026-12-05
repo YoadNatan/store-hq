@@ -8,3 +8,4 @@
 - Tests: `npm test` (dev server + in-memory store). Run them before pushing.
 - Secrets live only in Vercel env vars. Never commit `.env*` or `.vercel/`. Ask the owner before changing Vercel settings or secrets, and before deploying to production.
 - Store HQ is the project's system of record. `api/_lib/seed.js` holds the opening data from before the app existed; it imports once (cfg `seeded`). Bump its VERSION after adding items so existing deployments pick them up (the import updates by title, no duplicates).
+- Shopify (`api/_lib/shopify.js`): one brand record = one store. Products go to Shopify only as drafts; making one active (`shopify_publish_product`) and writing policies need an approved approval. Never push supplier/marketplace pictures; never link a supplier with a minimum order above 1. Tests fake Shopify in `test/shopify.test.mjs`.

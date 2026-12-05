@@ -54,6 +54,22 @@ const TYPES = {
       main_risk: { type: "text", label: "סיכון עיקרי" },
       cheapest_test: { type: "text", label: "הבדיקה הזולה ביותר" },
       notes: { type: "longtext", label: "הערות" },
+      // The store page (Shopify). Written in Hebrew, our own words and our own images only.
+      brand: { type: "ref", ref: "brand", label: "מותג (חנות)" },
+      supplier: { type: "ref", ref: "supplier", label: "ספק להזמנות (בלי מינימום)" },
+      store_title: { type: "text", label: "כותרת בחנות" },
+      handle: { type: "text", label: "כתובת בחנות (באנגלית, למשל calm-walk-kit)" },
+      description: { type: "longtext", label: "תיאור לחנות (פסקאות)" },
+      bullets: { type: "longtext", label: "יתרונות (שורה לכל אחד)" },
+      options: { type: "longtext", label: "אפשרויות (שורה לכל אחת: מידה: XS, S, M)" },
+      size_guide: { type: "longtext", label: "מדריך מידות (שורה לכל מידה, עמודות עם |; שורה ראשונה כותרות)" },
+      images: { type: "longtext", label: "תמונות (קישור לשורה; רק תמונות שלנו)" },
+      compare_at_price: { type: "number", label: "מחיר לפני הנחה (₪)" },
+      sku: { type: "text", label: "קידומת מק״ט" },
+      shopify_id: { type: "text", label: "מזהה Shopify", computed: true },
+      shopify_status: { type: "text", label: "סטטוס ב-Shopify", computed: true },
+      shopify_pushed: { type: "text", label: "נשלח לשופיפיי", computed: true },
+      shopify_admin_url: { type: "url", label: "המוצר בניהול Shopify", computed: true },
     },
     list: ["name", "stage", "score", "veto", "price", "cost"],
   },
@@ -151,6 +167,8 @@ const TYPES = {
       carrier: { type: "text", label: "חברת שילוח" },
       city: { type: "text", label: "עיר" },
       issue: { type: "longtext", label: "בעיה / פנייה" },
+      brand: { type: "ref", ref: "brand", label: "מותג (חנות)" },
+      fulfil_via: { type: "longtext", label: "ממי להזמין (מוצר ← ספק)" },
     },
     list: ["number", "created", "total", "status", "tracking"],
   },
@@ -176,6 +194,34 @@ const TYPES = {
       notes: { type: "longtext", label: "הערות" },
     },
     list: ["name", "kind", "status", "unit_cost", "shipping_il", "shipping_days"],
+  },
+  brand: {
+    label: "מותגים וחנויות", one: "מותג", prefix: "BR",
+    note: "מותג אחד = חנות Shopify אחת. פרטי העסק כאן מופיעים בחנות (עמודי קשר ומדיניות), לכן רק פרטים עסקיים. הטוקנים של Shopify נשמרים בנפרד, אף פעם לא ברשומה.",
+    fields: {
+      name: { type: "text", label: "שם המותג", required: true },
+      status: { type: "select", label: "שלב", options: opt("planning", "store_created", "connected", "setup", "live", "paused"), default: "planning" },
+      shop: { type: "text", label: "כתובת Shopify (xxx.myshopify.com)" },
+      problem: { type: "ref", ref: "problem", label: "הבעיה שהמותג פותר" },
+      promise: { type: "longtext", label: "ההבטחה והמיצוב" },
+      voice: { type: "longtext", label: "טון ושפה" },
+      colors: { type: "text", label: "צבעים (hex, מופרדים בפסיק)" },
+      logo_url: { type: "url", label: "לוגו" },
+      support_email: { type: "text", label: "מייל שירות (של העסק)" },
+      support_whatsapp: { type: "text", label: "וואטסאפ שירות (של העסק)" },
+      business_name: { type: "text", label: "שם העסק הרשום" },
+      business_id: { type: "text", label: "מספר עוסק / ח״פ" },
+      business_address: { type: "text", label: "כתובת העסק" },
+      shipping_days: { type: "text", label: "זמן משלוח ללקוח (למשל 10–20 ימי עסקים)" },
+      shipping_price: { type: "number", label: "מחיר משלוח (₪)" },
+      free_shipping_over: { type: "number", label: "משלוח חינם מעל (₪)" },
+      returns_days: { type: "number", label: "ימים לביטול עסקה", default: 14 },
+      size_exchange: { type: "longtext", label: "מדיניות החלפת מידה" },
+      setup_report: { type: "longtext", label: "בדיקת החנות האחרונה", computed: true },
+      checked: { type: "text", label: "נבדק", computed: true },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["name", "status", "shop", "checked"],
   },
   learning: {
     label: "לקחים", one: "לקח", prefix: "LN",
@@ -309,7 +355,7 @@ function clean(type, input, existing) {
   for (const [k, v] of Object.entries(input || {})) {
     const f = T.fields[k];
     if (!f) continue; // unknown fields are ignored
-    if (f.computed) continue;
+    if (f.computed || v === undefined) continue;
     if (v === null || v === "") { delete out[k]; continue; }
     switch (f.type) {
       case "number": {
@@ -391,6 +437,18 @@ async function save(type, input, id, by) {
     r.learning_id = ln.id;
     await S.hset(`rec:${type}`, r.id, r);
   }
+  return r;
+}
+// Fields the app itself sets (computed ones too, e.g. a product's Shopify id after a push). No validation beyond the type.
+async function setSystem(type, id, fields, by) {
+  typeOf(type);
+  const r = await get(type, id);
+  if (!r) throw Object.assign(bad(`No ${type} ${id}.`), { status: 404 });
+  for (const [k, v] of Object.entries(fields)) { if (v == null) delete r[k]; else r[k] = v; }
+  r.updated = now();
+  r.updated_by = by || "app";
+  await S.hset(`rec:${type}`, id, r);
+  await S.push("log", { at: r.updated, by: r.updated_by, type, id, action: "update", title: titleOf(type, r) });
   return r;
 }
 async function remove(type, id, by) {
@@ -608,4 +666,4 @@ async function importRecords(items, by) {
   return out;
 }
 
-module.exports = { related, TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords, decide };
+module.exports = { setSystem, related, TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords, decide };

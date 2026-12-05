@@ -12,7 +12,7 @@ const S = require("./store.js");
 
 const ROLES = { admin: "מנהל", member: "חבר צוות" };
 // What a member may not do (tools by name; the app's own ops check isAdmin).
-const ADMIN_TOOLS = ["decide_approval", "delete_record", "install_agent", "install_all_agents"];
+const ADMIN_TOOLS = ["decide_approval", "delete_record", "install_agent", "install_all_agents", "shopify_connect"];
 const OWNER_NAME = "יועד נתן";
 const INVITE_DAYS = 7;
 const now = () => new Date().toISOString();
