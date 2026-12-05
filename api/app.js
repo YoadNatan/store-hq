@@ -5,7 +5,11 @@
 //   GET  /api/app?op=get&type=product&id=PD-001
 //   GET  /api/app?op=search&q=…
 //   POST /api/app {op:"tool", name, args}       any tool in tools.js, as the owner
-//   POST /api/app {op:"chat", id?, text}        Ask Claude
+//   GET  /api/app?op=chats                      conversations with the assistant (+ models, efforts)
+//   GET  /api/app?op=chat&id=…                  one conversation
+//   POST /api/app {op:"chat", id?, text, context?, model?, effort?}   one turn (no id: a new conversation)
+//   POST /api/app {op:"chat_new", model?, effort?}  an empty conversation (so the screen has its id while it waits)
+//   POST /api/app {op:"chat_update", id, title?, model?, effort?, pinned?} · {op:"chat_delete", id}
 //   POST /api/app {op:"disconnect", grant}      end a Claude connection
 //   POST /api/app {op:"push_key"|"push_subscribe"|"push_unsubscribe"|"push_test"}   phone notifications
 "use strict";
@@ -16,6 +20,7 @@ const T = require("./_lib/tools.js");
 const I = require("./_lib/integrations.js");
 const O = require("./_lib/oauth.js");
 const AG = require("./_lib/agents.js");
+const CH = require("./_lib/chats.js");
 const { ensureSeed } = require("./_lib/seed.js");
 const P = require("./_lib/push.js");
 
@@ -28,6 +33,7 @@ module.exports = async (req, res) => {
       switch (q.op) {
         case "schema": {
           await ensureSeed();
+          await CH.ensureRecovered();
           const types = Object.fromEntries(Object.entries(M.TYPES).map(([k, t]) => [k, { label: t.label, one: t.one, list: t.list, note: t.note || "", readOnly: !!t.readOnly, fields: t.fields }]));
           return H.send(res, 200, { types, integrations: I.status(), mcp_url: `${H.siteOf(req)}/api/mcp`, grants: await O.grants(), templates: AG.TEMPLATES.map(({ key, name, schedule }) => ({ key, name, schedule })), weights: await M.weights() });
         }
@@ -42,6 +48,8 @@ module.exports = async (req, res) => {
         }
         case "related": return H.send(res, 200, await M.related(String(q.type), String(q.id)));
         case "search": return H.send(res, 200, { results: await M.search(q.q) });
+        case "chats": return H.send(res, 200, await CH.list());
+        case "chat": return H.send(res, 200, await CH.get(String(q.id)));
         default: return H.send(res, 400, { error: "bad_op" });
       }
     }
@@ -52,7 +60,10 @@ module.exports = async (req, res) => {
         const r = await T.call({ via: "app", by: "owner" }, String(b.name), b.args || {});
         return H.send(res, r.ok ? 200 : 400, r.ok ? { result: r.result } : { error: r.error });
       }
-      case "chat": return H.send(res, 200, await AG.chat(b.id, b.text, b.context));
+      case "chat": return H.send(res, 200, await CH.send(b));
+      case "chat_new": return H.send(res, 200, await CH.create(b));
+      case "chat_update": return H.send(res, 200, await CH.update(String(b.id), b));
+      case "chat_delete": return H.send(res, 200, await CH.remove(String(b.id)));
       case "disconnect": await O.revoke(String(b.grant)); return H.send(res, 200, { ok: true });
       // Phone notifications (push.js)
       case "push_key": return H.send(res, 200, { publicKey: (await P.keys()).publicKey, devices: await P.devices() });

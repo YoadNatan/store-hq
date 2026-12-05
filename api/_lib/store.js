@@ -93,5 +93,18 @@ module.exports = {
   async range(key, n) { return ((await cmd("LRANGE", key, 0, (n || 50) - 1)) || []).map(parse); },
   // Set once (NX): true when this call set it. For codes and run locks.
   async claim(key, value, ttlSec) { return (await cmd("SET", key, JSON.stringify(value), "NX", "EX", ttlSec)) === "OK"; },
+  // Keys under a prefix (without the shq: part), for one-off recovery jobs. SCAN in production, a walk in memory.
+  async keys(prefix) {
+    const pat = `${P}${prefix}*`;
+    if (!remote()) return [...mem.kv.keys()].filter((k) => k.startsWith(P + prefix) && alive(k)).map((k) => k.slice(P.length));
+    const out = []; let cursor = "0", guard = 0;
+    do {
+      const r = await fetch(url(), { method: "POST", headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" }, body: JSON.stringify(["SCAN", cursor, "MATCH", pat, "COUNT", "500"]) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error || !Array.isArray(j.result)) break;
+      cursor = String(j.result[0]); for (const k of j.result[1] || []) out.push(String(k).slice(P.length));
+    } while (cursor !== "0" && ++guard < 50);
+    return out;
+  },
   _resetMemory() { mem.kv.clear(); mem.exp.clear(); },
 };
