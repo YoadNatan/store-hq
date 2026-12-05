@@ -13,6 +13,7 @@ module.exports = async (req, res) => {
   try {
     const t0 = Date.now();
     await require("./_lib/seed.js").ensureSeed();
+    await require("./_lib/notify.js").digest().catch((e) => console.error("digest:", e && e.message));
     const r = await AG.tick(250000, { frequent: H.query(req).mode === "frequent" });
     return H.send(res, 200, { ok: true, ...r, ms: Date.now() - t0 });
   } catch (e) {

@@ -102,12 +102,28 @@ const ICONS = {
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.1a4 4 0 0 1 0 7.8M18 14.2a7 7 0 0 1 4 6.8",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   share: "M4 12v8h16v-8M12 3v13M7 8l5-5 5 5",
+  bell: "M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0",
+  mic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3",
+  clip: "M21.4 11.1 12.2 20.3a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5",
+  camera: "M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+  stop: "M6 6h12v12H6z",
+  pin: "M12 17v5M9 3h6l-1 6 4 3v2H6v-2l4-3z",
+  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5",
+  wifioff: "M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2.1-1.6M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M12 20h.01",
+  up: "M12 19V5M5 12l7-7 7 7",
+  undo: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
+  thumb: "M7 10v12M15 5.9 14 10h5.8a2 2 0 0 1 2 2.3l-1.4 8a2 2 0 0 1-2 1.7H7V10l4-8a3 3 0 0 1 4 3.9z",
 };
 const icon = (name, cls) => s("svg", { class: `ico ${cls || ""}`, viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: ICONS[name] || ICONS.info }));
 
 // ---------- data ----------
 async function api(path, opts) {
-  const r = await fetch(path, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...opts });
+  let r;
+  try { r = await fetch(path, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...opts }); } catch (e) {
+    throw Object.assign(new Error(navigator.onLine ? "אין תשובה מהשרת. בדוק את החיבור ונסה שוב." : "אין חיבור לאינטרנט."), { offline: true });
+  }
+  // The service worker answers from the device's copy when the network fails (GET only): say so on screen.
+  if (!opts || !opts.method || opts.method === "GET") { const c = r.headers.get("x-shq-cache"); const was = FROM_CACHE; FROM_CACHE = c || null; if (was !== FROM_CACHE) paintOffline(); }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && path.startsWith("/api/app")) { showLogin(); throw new Error("signed_out"); }
   if (!r.ok) throw Object.assign(new Error(j.message || j.error || `HTTP ${r.status}`), { status: r.status });
@@ -174,6 +190,8 @@ function inline(text) {
   if (last < str.length) out.push(str.slice(last));
   return out;
 }
+// Text still being written: an opened ** without its pair would show as stars until the pair arrives.
+function tidyLive(t) { const n = (t.match(/\*\*/g) || []).length; return n % 2 ? t.replace(/\*\*(?![\s\S]*\*\*)/, "") : t; }
 function md(text) {
   const root = h("div", { class: "md" });
   const lines = String(text || "").replace(/\r/g, "").split("\n");
@@ -235,32 +253,81 @@ function toast(msg, opts = {}) {
   setTimeout(() => t.remove(), opts.ms || 4200);
 }
 const SHEETS = [];
-function sheet({ kicker, title, body, foot, cls, onClose, actions }) {
+// Sheets take part in the browser's history: opening one adds an entry (with the record's address when it has one),
+// so the phone's back button, the edge swipe and the desktop back button close it instead of leaving the screen.
+// SKIP_NAV counts the history moves the app makes itself, which the popstate/hashchange handlers ignore.
+let SHEET_SEQ = 0, SKIP_NAV = 0;
+const AFTER_NAV = []; // what to do once the app's own back move has landed
+const narrow = () => window.matchMedia("(max-width: 959px)").matches;
+function sheet({ kicker, title, body, foot, cls, onClose, actions, url, afterClose }) {
   const scrim = h("div", { class: "scrim" });
-  const close = async (force) => {
-    if (!force && onClose && (await onClose()) === false) return;
+  const seq = ++SHEET_SEQ;
+  let closed = false;
+  const prevHref = location.href;
+  history.pushState({ shq: "sheet", n: seq }, "", url || location.href);
+  const close = async (force, fromHistory, then) => {
+    if (closed) return true;
+    if (!force && onClose && (await onClose()) === false) {
+      if (fromHistory) history.pushState({ shq: "sheet", n: seq }, "", url || location.href); // the back move undone
+      return false;
+    }
+    closed = true;
     el.classList.remove("in"); scrim.classList.remove("in");
+    el.style.transform = "";
     setTimeout(() => { el.remove(); scrim.remove(); }, 230);
     const i = SHEETS.indexOf(api_); if (i >= 0) SHEETS.splice(i, 1);
-    document.body.style.overflow = SHEETS.length ? "hidden" : "";
+    document.body.classList.toggle("locked", SHEETS.length > 0);
+    const after = () => { if (afterClose) afterClose(); if (then) then(); };
+    if (!fromHistory && history.state && history.state.shq === "sheet" && history.state.n === seq) { SKIP_NAV++; AFTER_NAV.push(after); history.back(); }
+    else after();
+    return true;
   };
   const bodyEl = h("div", { class: "sheet-body" }, body);
   const footEl = foot ? h("div", { class: "sheet-foot" }, foot) : null;
   const titleEl = h("h2", { dir: "auto" }, title || "");
   const kickerEl = h("div", { class: "kicker" }, kicker || "");
   const actionsEl = h("div", { class: "row-flex" }, actions || []);
-  const el = h("div", { class: `sheet ${cls || ""}`, role: "dialog", "aria-modal": "true", "aria-label": typeof title === "string" ? title : "" },
-    h("div", { class: "grab", "aria-hidden": "true" }),
-    h("div", { class: "sheet-head" }, h("div", { class: "t" }, kickerEl, titleEl), actionsEl, h("button", { class: "btn ghost icon", "aria-label": "סגירה", onclick: () => close() }, icon("x"))),
-    bodyEl, footEl);
+  const head = h("div", { class: "sheet-head" }, h("div", { class: "t" }, kickerEl, titleEl), actionsEl, h("button", { class: "btn ghost icon", "aria-label": "סגירה", onclick: () => close() }, icon("x")));
+  const grab = h("div", { class: "grab", "aria-hidden": "true" });
+  const el = h("div", { class: `sheet ${cls || ""}`, role: "dialog", "aria-modal": "true", "aria-label": typeof title === "string" ? title : "" }, grab, head, bodyEl, footEl);
   scrim.addEventListener("click", () => close());
   document.body.append(scrim, el);
-  document.body.style.overflow = "hidden";
+  document.body.classList.add("locked");
   requestAnimationFrame(() => { scrim.classList.add("in"); el.classList.add("in"); });
-  const api_ = { el, close, body: bodyEl, setBody: (n) => bodyEl.replaceChildren(...[n].flat(Infinity).filter(Boolean)), setFoot: (n) => { if (footEl) footEl.replaceChildren(...[n].flat(Infinity).filter(Boolean)); }, setTitle: (t) => { titleEl.textContent = t; }, setKicker: (k) => kickerEl.replaceChildren(...[k].flat(Infinity).filter(Boolean)), setActions: (a) => actionsEl.replaceChildren(...[a].flat(Infinity).filter(Boolean)) };
+  dragToClose(el, [grab, head], bodyEl, () => close());
+  const api_ = { el, seq, prevHref, close, go: (href) => close(true, false, () => { location.hash = href.replace(/^#/, ""); }), body: bodyEl, setBody: (n) => bodyEl.replaceChildren(...[n].flat(Infinity).filter(Boolean)), setFoot: (n) => { if (footEl) footEl.replaceChildren(...[n].flat(Infinity).filter(Boolean)); }, setTitle: (t) => { titleEl.textContent = t; }, setKicker: (k) => kickerEl.replaceChildren(...[k].flat(Infinity).filter(Boolean)), setActions: (a) => actionsEl.replaceChildren(...[a].flat(Infinity).filter(Boolean)) };
   SHEETS.push(api_);
   return api_;
 }
+// Pull a sheet down by its handle or header (or from the top of its content) to close it, like a native sheet.
+function dragToClose(el, handles, scroller, close) {
+  let y0 = null, dy = 0, t0 = 0, fromBody = false;
+  const start = (e, body) => {
+    if (!narrow()) return;
+    if (e.touches.length !== 1) return;
+    if (body && scroller.scrollTop > 0) return;
+    if (e.target.closest("textarea, input, select, .chips, .tbl, pre")) return;
+    y0 = e.touches[0].clientY; dy = 0; t0 = Date.now(); fromBody = body;
+  };
+  const move = (e) => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (fromBody && (dy < 0 || scroller.scrollTop > 0)) { y0 = null; return; }
+    if (dy > 0) { if (fromBody && dy > 8) e.preventDefault(); el.classList.add("dragging"); el.style.transform = `translateY(${dy}px)`; }
+  };
+  const end = () => {
+    if (y0 == null) return;
+    el.classList.remove("dragging");
+    const fast = dy > 60 && Date.now() - t0 < 250;
+    y0 = null;
+    if (dy > 130 || fast) { haptic(); close(); } else el.style.transform = "";
+  };
+  for (const hd of handles) { hd.addEventListener("touchstart", (e) => start(e, false), { passive: true }); }
+  scroller.addEventListener("touchstart", (e) => start(e, true), { passive: true });
+  el.addEventListener("touchmove", move, { passive: false });
+  el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
+}
+const haptic = (ms) => { try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch {} };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && SHEETS.length) SHEETS[SHEETS.length - 1].close(); });
 function ask({ title, lead, placeholder, required, ok, danger, value }) {
   return new Promise((resolve) => {
@@ -330,7 +397,7 @@ async function showInvite(token) {
 
 // ---------- navigation ----------
 const NAV = [
-  { items: [["overview", "היום", "home"], ["approval", "אישורים", "checkc"], ["task", "משימות", "list"], ["ask", "העוזר", "spark"]] },
+  { items: [["overview", "היום", "home"], ["inbox", "התראות", "bell"], ["approval", "אישורים", "checkc"], ["task", "משימות", "list"], ["ask", "העוזר", "spark"]] },
   { group: "מחקר ומוצר", items: [["problem", "בעיות וכאבים", "target"], ["product", "מוצרים", "box"], ["supplier", "ספקים", "factory"], ["hook", "ספריית הוקים", "hook"]] },
   { group: "חנות", items: [["brand", "מותגים וחנויות", "store"]] },
   { group: "שיווק", items: [["creative", "קריאייטיב", "image"], ["experiment", "ניסויים", "flask"], ["campaign", "קמפיינים", "mega"]] },
@@ -366,41 +433,67 @@ function searchBox() {
   return h("div", { class: "search" }, icon("search", "sm"), input, res);
 }
 
+// Badges that change without a new screen (the pulse): elements with data-badge="unread|approvals".
+let PULSE = { unread: null, approvals: 0, awaiting: [] };
+function paintBadges() {
+  PENDING = PULSE.approvals;
+  for (const el of document.querySelectorAll("[data-badge]")) {
+    const n = el.dataset.badge === "unread" ? PULSE.unread : PULSE.approvals;
+    el.textContent = n > 99 ? "99+" : n ? String(n) : "";
+    el.classList.toggle("hide", !n);
+    el.setAttribute("aria-label", n ? `${n} חדשים` : "");
+  }
+  const total = PULSE.unread || PULSE.approvals;
+  if (navigator.setAppBadge) (total ? navigator.setAppBadge(total) : navigator.clearAppBadge()).catch(() => {});
+}
+const badge = (kind) => h("span", { class: "badge hide", "data-badge": kind });
+
 function shell(view) {
   const on = (v) => view === v || (view === "agent" && v === "agents") || (view === "run" && v === "agents");
-  const count = (v) => (v === "approval" ? null : v === "agents" ? COUNTS.agent : v === "task" ? OV && OV.open_tasks_count : COUNTS[v]);
+  const count = (v) => (v === "approval" || v === "inbox" ? null : v === "agents" ? COUNTS.agent : v === "task" ? OV && OV.open_tasks_count : COUNTS[v]);
   const side = h("nav", { class: "side", "aria-label": "ניווט" },
     h("div", { class: "brand" }, h("span", { class: "brandmark" }, "HQ"), "Store HQ"),
     searchBox(),
     NAV.map((g) => [g.group ? h("div", { class: "grp" }, g.group) : h("div", { class: "grp", "aria-hidden": "true" }, ""),
       g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: on(v) ? "on" : "", "aria-current": on(v) ? "page" : null }, icon(i), h("span", {}, t),
-        v === "approval" && PENDING ? h("span", { class: "badge", "aria-label": `${PENDING} ממתינים` }, PENDING) : count(v) ? h("span", { class: "n" }, count(v)) : null))]),
-    h("div", { class: "foot" }, h("a", { href: "#settings", class: "me" }, icon("user"), h("span", {}, ME.name), h("span", { class: "n" }, ME.owner ? "בעלים" : SCHEMA.roles[ME.role] || "")), h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("/api/session", { method: "DELETE" }); showLogin(); } }, icon("logout"), h("span", {}, "יציאה"))));
+        v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : count(v) ? h("span", { class: "n" }, count(v)) : null))]),
+    h("div", { class: "foot" }, h("a", { href: "#settings", class: "me" }, icon("user"), h("span", {}, ME.name), h("span", { class: "n" }, ME.owner ? "בעלים" : SCHEMA.roles[ME.role] || "")), h("a", { href: "#", onclick: (e) => { e.preventDefault(); signOut(); } }, icon("logout"), h("span", {}, "יציאה"))));
   const title = VIEW_TITLE[view] || (SCHEMA.types[view] ? SCHEMA.types[view].label : "Store HQ");
   const top = h("header", { class: "topbar" }, h("span", { class: "brandmark", "aria-hidden": "true" }, "HQ"), h("h1", {}, title),
     h("button", { class: "btn ghost icon", "aria-label": "חיפוש", onclick: openSearchSheet }, icon("search")),
-    h("button", { class: "btn ghost icon", "aria-label": "רענון", onclick: () => route() }, icon("refresh")));
-  const tab = (v, text, ic, badge) => h("a", { href: `#${v}`, class: `tab${on(v) ? " on" : ""}`, "aria-current": on(v) ? "page" : null }, icon(ic), h("span", {}, text), badge ? h("span", { class: "badge" }, badge) : null);
-  const inMore = !["overview", "approval", "task", "ask"].includes(view);
+    h("a", { class: `btn ghost icon bell${view === "inbox" ? " on" : ""}`, href: "#inbox", "aria-label": "התראות" }, icon("bell"), badge("unread")));
+  const tab = (v, text, ic, b) => h("a", { href: `#${v}`, class: `tab${on(v) ? " on" : ""}`, "aria-current": on(v) ? "page" : null, onclick: () => haptic(5) }, icon(ic), h("span", {}, text), b || null);
+  const inMore = !["overview", "approval", "task", "ask", "inbox"].includes(view);
   const tabs = h("nav", { class: "tabbar", "aria-label": "ניווט ראשי" },
-    tab("overview", "היום", "home"), tab("approval", "אישורים", "checkc", PENDING || null), h("button", { class: `tab${view === "ask" ? " on" : ""}`, onclick: () => openAssistant() }, icon("spark"), h("span", {}, "העוזר")), tab("task", "משימות", "list"),
+    tab("overview", "היום", "home"), tab("approval", "אישורים", "checkc", badge("approvals")),
+    h("button", { class: `tab ask-tab${view === "ask" ? " on" : ""}`, "aria-label": "העוזר", onclick: () => { haptic(5); openAssistant(); } }, h("span", { class: "ask-dot" }, icon("spark")), h("span", {}, "העוזר")),
+    tab("task", "משימות", "list"),
     h("button", { class: `tab${inMore ? " on" : ""}`, onclick: openMenuSheet }, icon("grid"), h("span", {}, "עוד")));
   const main = h("main", { id: "main" }, h("div", { class: "skel" }, h("i"), h("i"), h("i"), h("i")));
-  $root.replaceChildren(h("div", { class: "app" }, side, h("div", {}, top, main), tabs));
+  const offline = h("div", { class: "offline-bar hide", role: "status" }, icon("wifioff", "sm"), h("span", {}, "אין חיבור. מוצג מה שנשמר במכשיר."));
+  $root.replaceChildren(h("div", { class: "app" }, side, h("div", { class: "content" }, top, offline, main), tabs));
   window.onscroll = () => top.classList.toggle("scrolled", window.scrollY > 4);
-  if (navigator.setAppBadge) (PENDING ? navigator.setAppBadge(PENDING) : navigator.clearAppBadge()).catch(() => {});
+  paintBadges(); paintOffline();
   return main;
 }
+async function signOut() {
+  await api("/api/session", { method: "DELETE" }).catch(() => {});
+  if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ op: "signed_out" }); // drop the cached data
+  if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+  while (SHEETS.length) await SHEETS[SHEETS.length - 1].close(true, true);
+  showLogin();
+}
 function openMenuSheet() {
-  const body = h("div", { class: "menu-sheet" }, NAV.slice(1).map((g) => [h("div", { class: "grp" }, g.group),
-    h("div", { class: "grid" }, g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: "menu-item", onclick: () => m.close(true) }, icon(i), t, COUNTS[v] ? h("span", { class: "n" }, COUNTS[v]) : null)))]),
-  h("div", { class: "grp" }, ""), h("a", { href: "#", class: "btn block", onclick: async (e) => { e.preventDefault(); await api("/api/session", { method: "DELETE" }); m.close(true); showLogin(); } }, icon("logout"), "יציאה"));
+  const body = h("div", { class: "menu-sheet" }, h("div", { class: "grid" }, h("a", { href: "#inbox", class: "menu-item", onclick: (e) => { e.preventDefault(); m.go("#inbox"); } }, icon("bell"), "התראות", badge("unread"))), NAV.slice(1).map((g) => [h("div", { class: "grp" }, g.group),
+    h("div", { class: "grid" }, g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: "menu-item", onclick: (e) => { e.preventDefault(); m.go(`#${v}`); } }, icon(i), t, COUNTS[v] ? h("span", { class: "n" }, COUNTS[v]) : null)))]),
+  h("div", { class: "grp" }, ""), h("a", { href: "#", class: "btn block", onclick: (e) => { e.preventDefault(); signOut(); } }, icon("logout"), "יציאה"));
   const m = sheet({ title: "כל המסכים", body });
+  paintBadges();
 }
 function openSearchSheet() {
   const box = searchBox();
   const m = sheet({ title: "חיפוש", body: box, cls: "full" });
-  box.addEventListener("click", (e) => { if (e.target.closest("a")) m.close(true); });
+  box.addEventListener("click", (e) => { const a = e.target.closest("a[href^='#']"); if (a) { e.preventDefault(); m.go(a.getAttribute("href")); } });
   setTimeout(() => box.querySelector("input").focus(), 260);
 }
 
@@ -503,12 +596,30 @@ async function viewOverview() {
   const learnings = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "לקחים אחרונים"), h("a", { class: "small", href: "#learning" }, "לכולם")),
     h("div", { class: "card-body" }, o.recent_learnings.length ? h("ul", { class: "timeline" }, o.recent_learnings.slice(0, 3).map((l) => h("li", {}, h("span", { class: "avatar" }, icon("bulb")), h("a", { href: `#learning/${l.id}` }, h("div", { class: "what", dir: "auto" }, l.insight), h("div", { class: "xs faint" }, label(l.topic)))))) : h("p", { class: "muted small" }, "עוד אין לקחים.")));
 
+  const nudge = await homeNudge();
   return [
+    nudge,
     h("div", { class: "page-head hello" }, h("div", {}, h("h1", {}, `${greeting()}, ${firstName(ME.name)}`), h("div", { class: "sub" }, today, PENDING ? ` · ${PENDING === 1 ? "החלטה אחת מחכה לך" : `${PENDING} החלטות מחכות לך`}` : " · אין החלטות פתוחות"))),
     h("div", { class: "home-grid" },
       h("div", { class: "stack-lg" }, approvals, briefEl || null, activity, kpis),
       h("div", { class: "stack-lg" }, suggestions, products, tasks, learnings)),
   ];
+}
+// One card on the home screen when this phone could get notifications but doesn't yet (dismissable for a week).
+async function homeNudge() {
+  const off = Number(localStorage.getItem("shq:nudgeOff") || 0);
+  if (Date.now() - off < 7 * DAY) return null;
+  const st = await pushState().catch(() => ({ supported: false }));
+  const close = (el) => { localStorage.setItem("shq:nudgeOff", String(Date.now())); el.remove(); };
+  let card = null;
+  if (st.supported && st.permission === "default") {
+    card = h("div", { class: "card nudge" }, h("span", { class: "avatar" }, icon("bell")), h("div", { class: "grow" }, h("b", {}, "לקבל התראות לטלפון?"), h("p", { class: "small muted" }, "על אישורים שמחכים לך, תשובות מספקים, הזמנות ותקלות. בוחרים בדיוק מה מגיע."),
+      h("div", { class: "row-flex mt" }, h("button", { class: "btn primary sm", onclick: async () => { try { if (await enablePush()) { toast("ההתראות הופעלו"); haptic(12); card.remove(); } } catch (x) { toast(x.message, { bad: true }); } } }, "הפעלה"), h("button", { class: "btn ghost sm", onclick: () => close(card) }, "לא עכשיו"))));
+  } else if (!st.supported && isIOS() && !isStandalone()) {
+    card = h("div", { class: "card nudge" }, h("span", { class: "avatar" }, icon("phone")), h("div", { class: "grow" }, h("b", {}, "להתקין את Store HQ באייפון"), h("p", { class: "small muted" }, "שיתוף ", icon("share", "sm"), " ← \"הוספה למסך הבית\". משם האפליקציה נפתחת במסך מלא ומקבלת התראות."),
+      h("div", { class: "row-flex mt" }, h("button", { class: "btn ghost sm", onclick: () => close(card) }, "הבנתי"))));
+  }
+  return card;
 }
 function lastParagraph(text) {
   const t = String(text || "").replace(/\*\*/g, "");
@@ -556,12 +667,14 @@ function recRow(type, r, after) {
   const meta = cfg.meta.filter((k) => r[k] != null && r[k] !== "").map((k) => F[k] && F[k].type === "select" ? h("span", { class: "tag" }, label(r[k])) : k === "veto" ? pill("killed", r[k]) : F[k] && F[k].type === "ref" ? h("span", { class: "tag ltr" }, r[k]) : F[k] && F[k].type === "date" ? h("span", { class: "tag" }, stamp(r[k]).split(",")[0]) : h("span", { class: "tag", dir: "auto" }, String(r[k]).slice(0, 40)));
   const d = type === "task" ? dueInfo(r.due) : null;
   const stats = (cfg.stats || []).filter(([k]) => r[k] != null && r[k] !== "").map(([k, lbl, f]) => h("div", { class: "stat" }, h("div", { class: "v" }, f(r[k])), h("div", { class: "k" }, lbl)));
-  return h("a", { class: `rec-row ${type === "task" && r.status === "done" ? "done" : ""}`, href: `#${type}/${r.id}`, onclick: (e) => { e.preventDefault(); openRecord(type, r); } },
+  const el = h("a", { class: `rec-row ${type === "task" && r.status === "done" ? "done" : ""}`, href: `#${type}/${r.id}`, onclick: (e) => { e.preventDefault(); openRecord(type, r); } },
     cfg.check ? taskCheck(r, after) : null,
     cfg.ring ? scoreRing(r.score, { veto: !!r.veto }) : null,
     h("div", { class: "main" }, h("div", { class: `title ${cfg.clamp ? "clamp" : ""}`, dir: "auto" }, titleOf(type, r)),
       h("div", { class: "meta" }, cfg.status && r[cfg.status] && !(type === "task" && r.status === "todo") ? pill(r[cfg.status]) : null, meta, d ? h("span", { class: `due ${d.cls}` }, d.text) : null, h("span", { class: "id" }, r.id), r.updated ? h("span", { class: "faint" }, `· ${ago(r.updated)}`) : null)),
     stats.length ? h("div", { class: "stats" }, stats) : null);
+  if (type === "task") swipeRow(el, () => { const b = el.querySelector(".check"); if (b) b.click(); }, r.status === "done" ? "לפתוח מחדש" : "בוצע ✓");
+  return el;
 }
 function taskCheck(t, after) {
   const b = taskLine(t, after).firstChild;
@@ -620,8 +733,6 @@ async function openRecordById(type, id) {
 function setHash(h_) { if (location.hash !== h_) history.replaceState(null, "", h_); }
 function openRecord(type, rec, opts = {}) {
   const TT = T(type);
-  const listHash = `#${type === "run" || type === "agent" ? "agents" : type}`;
-  if (rec) setHash(`#${type}/${rec.id}`);
   const prev = { ...CURRENT };
   CURRENT = { view: type, type, id: rec ? rec.id : null };
   let dirty = false;
@@ -630,12 +741,13 @@ function openRecord(type, rec, opts = {}) {
     title: rec ? String(titleOf(type, rec)).slice(0, 160) : `${TT.one} חדש/ה`,
     body: h("div", { class: "skel" }, h("i"), h("i")),
     foot: [],
+    url: rec ? `#${type}/${rec.id}` : undefined,
     onClose: async () => {
       if (dirty && !(await confirmDialog("לסגור בלי לשמור?", "יש שינויים שלא נשמרו.", "לסגור", true))) return false;
-      CURRENT = prev; if (rec) setHash(listHash);
-      if (sh.changed) route();
+      CURRENT = prev;
       return true;
     },
+    afterClose: () => { if (sh.changed) route({ quiet: true }); },
   });
   sh.changed = false;
   const showRead = async (r) => {
@@ -664,7 +776,7 @@ function openRecord(type, rec, opts = {}) {
         const saved = await tool("save_record", { type, id: r ? r.id : undefined, fields: data });
         dirty = false; sh.changed = true;
         toast(r ? "נשמר" : `נוצר ${saved.id}`);
-        if (!r) { CURRENT = { view: type, type, id: saved.id }; setHash(`#${type}/${saved.id}`); sh.setKicker([icon(ICON_OF[type] || "info", "sm"), TT.one, h("span", { class: "ltr" }, saved.id)]); }
+        if (!r) { CURRENT = { view: type, type, id: saved.id }; history.replaceState(history.state, "", `#${type}/${saved.id}`); sh.setKicker([icon(ICON_OF[type] || "info", "sm"), TT.one, h("span", { class: "ltr" }, saved.id)]); }
         showRead(saved);
       } catch (x) { err.textContent = x.message; save.disabled = false; err.scrollIntoView({ block: "nearest" }); }
     } }, "שמירה");
@@ -997,20 +1109,24 @@ function editForm(type, rec) {
 }
 
 // ---------- the assistant ----------
-// Conversations are kept on the server for good: a list with automatic names, new chats, switching, renaming,
-// deleting, and a model + effort per conversation. The open conversation is remembered on this device, so a reload or
-// the next visit picks it up. It is told what you're looking at, can act with the tools, and ends with suggested next
-// steps you can tap.
-const CHATS = { list: null, models: [], efforts: [], defaults: { model: "claude-opus-5-5", effort: "medium" }, cache: {}, inflight: {}, subs: new Set() };
+// Conversations are kept on the server for good: a list with automatic names, pinning, search, new chats, renaming,
+// deleting, and a model + effort per conversation. The open conversation is remembered on this device.
+// A turn streams: the answer appears as it's written, with what the assistant is doing (thinking, searching the web,
+// reading records); a stop button ends it. Changes it wants to make come as cards to approve (per the person's
+// setting), with what changes from what to what. Photos, screenshots and PDFs can be attached (camera too), and on
+// phones that support it you can talk instead of typing. It knows the screen you're on (a record or a list) and the
+// whole business, and ends with next steps you can tap.
+const CHATS = { list: null, models: [], efforts: [], defaults: { model: "claude-opus-5-5", effort: "medium" }, modes: [], prefs: { confirm: "writes" }, cache: {}, inflight: {}, subs: new Set() };
 const CUR_KEY = "shq:chat", PREF_KEY = "shq:chatPrefs";
 const curChat = { get: () => localStorage.getItem(CUR_KEY) || null, set: (id) => (id ? localStorage.setItem(CUR_KEY, id) : localStorage.removeItem(CUR_KEY)) };
 function chatPrefs() { try { return { ...CHATS.defaults, ...JSON.parse(localStorage.getItem(PREF_KEY) || "{}") }; } catch { return { ...CHATS.defaults }; } }
 const modelLabel = (m) => (CHATS.models.find((x) => x.id === m) || { label: m || "" }).label;
 const effortLabel = (e) => (CHATS.efforts.find((x) => x.id === e) || { label: e || "" }).label;
-function chatsChanged() { for (const f of [...CHATS.subs]) { if (!f.alive()) CHATS.subs.delete(f); else f(); } }
+let CHAT_PAINT = 0;
+function chatsChanged() { cancelAnimationFrame(CHAT_PAINT); CHAT_PAINT = requestAnimationFrame(() => { for (const f of [...CHATS.subs]) { if (!f.alive()) CHATS.subs.delete(f); else f(); } }); }
 async function loadChats() {
   const r = await get("chats");
-  Object.assign(CHATS, { list: r.chats, models: r.models, efforts: r.efforts, defaults: r.defaults });
+  Object.assign(CHATS, { list: r.chats, models: r.models, efforts: r.efforts, defaults: r.defaults, modes: r.confirm_modes || [], prefs: r.prefs || CHATS.prefs });
   chatsChanged();
   return r.chats;
 }
@@ -1026,15 +1142,26 @@ async function fetchChat(id) {
   return r;
 }
 function ctxLabel(c) {
-  if (!c || !c.type || !c.id) return null;
-  return `${T(c.type) ? T(c.type).one : c.type} ${c.id}`;
+  if (!c) return null;
+  if (c.type && c.id) return `${T(c.type) ? T(c.type).one : c.type} ${c.id}`;
+  if (c.view && SCHEMA.types[c.view]) return `רשימת ${SCHEMA.types[c.view].label}`;
+  return null;
 }
+// What to offer on an empty conversation: what needs them now, then what fits the screen.
 function contextSuggestions(c) {
-  if (c && c.type === "product") return ["מה הצעד הבא הכי חשוב למוצר הזה?", "תמצא ספקים מעניינים יותר מ-AliExpress, עם אנשי קשר", "תחשב כלכלת יחידה בשלושה תרחישי CPA", "מה הסיכון הכי גדול כאן ואיך בודקים אותו בזול?"];
-  if (c && c.type === "problem") return ["אילו מוצרים יכולים לפתור את הכאב הזה?", "כמה חזקות הראיות כאן? מה חסר?"];
-  if (c && c.type === "task") return ["תפרק את המשימה לצעדים קצרים", "איזה סוכן יכול לקדם את זה?"];
-  if (c && c.type === "approval") return ["מה הסיכון אם אאשר?", "מה החלופה הזולה?"];
-  return ["מה המצב היום ומה הכי חשוב?", "מה מחכה לי?", "תסכם את הלקחים האחרונים", "איזה מוצר הכי קרוב לניסוי ראשון?"];
+  const now = [];
+  if (PULSE.approvals) now.push(PULSE.approvals === 1 ? "מה מחכה לאישור שלי ומה אתה ממליץ?" : `יש ${PULSE.approvals} בקשות שמחכות לי. תעבור עליהן איתי`);
+  if (OV && OV.open_tasks && OV.open_tasks.some((t) => t.due && dueInfo(t.due).cls === "late")) now.push("מה באיחור ומה הכי דחוף היום?");
+  if (PULSE.unread) now.push("מה חדש מאז שהייתי כאן?");
+  let fit;
+  if (c && c.type === "product") fit = ["מה הצעד הבא הכי חשוב למוצר הזה?", "תמצא ספקים בלי מינימום הזמנה, עם אנשי קשר", "תחשב כלכלת יחידה בשלושה תרחישי CPA", "מה הסיכון הכי גדול כאן ואיך בודקים אותו בזול?"];
+  else if (c && c.type === "supplier") fit = ["האם הספק הזה עומד בכלל בלי מינימום?", "תנסח לו פנייה עם כל השאלות שחסרות"];
+  else if (c && c.type === "problem") fit = ["אילו מוצרים יכולים לפתור את הכאב הזה?", "כמה חזקות הראיות כאן? מה חסר?"];
+  else if (c && c.type === "task") fit = ["תפרק את המשימה לצעדים קצרים", "איזה סוכן יכול לקדם את זה?"];
+  else if (c && c.type === "approval") fit = ["מה הסיכון אם אאשר?", "מה החלופה הזולה?"];
+  else if (c && c.view && SCHEMA.types[c.view]) fit = [`תסכם לי את ${SCHEMA.types[c.view].label} ומה דורש תשומת לב`, "מה הכי חשוב כאן השבוע?"];
+  else fit = ["מה המצב היום ומה הכי חשוב?", "תסכם את הלקחים האחרונים", "איזה מוצר הכי קרוב לניסוי ראשון?"];
+  return [...now, ...fit].slice(0, 4);
 }
 function dayGroup(iso) {
   const t = Date.parse(iso) || 0, today = new Date(); today.setHours(0, 0, 0, 0);
@@ -1042,43 +1169,87 @@ function dayGroup(iso) {
   return d < 0 ? "היום" : d === 0 ? "אתמול" : d < 7 ? "השבוע" : d < 31 ? "החודש" : "קודם";
 }
 
-// Model and effort for a conversation (or for the next new one). Resolves { model, effort } or null.
+// Model, effort and when to ask before acting. Resolves { model, effort, confirm } or null.
 function pickModel(cur) {
   return new Promise((resolve) => {
-    let model = cur.model, effort = cur.effort, done = false;
+    let model = cur.model, effort = cur.effort, confirm = CHATS.prefs.confirm, done = false;
     const models = h("div", { class: "pick-list", role: "radiogroup", "aria-label": "מודל" });
     const efforts = h("div", { class: "seg", role: "radiogroup", "aria-label": "מאמץ" });
+    const modes = h("div", { class: "pick-list", role: "radiogroup", "aria-label": "אישור לפני פעולות" });
+    const pickRow = (on, title, note, fn) => h("button", { class: `pick ${on ? "on" : ""}`, role: "radio", "aria-checked": on ? "true" : "false", onclick: () => { fn(); draw(); } }, h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "grow" }, h("b", {}, title), h("span", { class: "small muted" }, note)));
     const draw = () => {
-      models.replaceChildren(...CHATS.models.map((m) => h("button", { class: `pick ${m.id === model ? "on" : ""}`, role: "radio", "aria-checked": m.id === model ? "true" : "false", onclick: () => { model = m.id; draw(); } },
-        h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "grow" }, h("b", {}, m.label), h("span", { class: "small muted" }, m.note)))));
+      models.replaceChildren(...CHATS.models.map((m) => pickRow(m.id === model, m.label, m.note, () => { model = m.id; })));
       efforts.replaceChildren(...CHATS.efforts.map((e) => h("button", { class: `seg-btn ${e.id === effort ? "on" : ""}`, role: "radio", "aria-checked": e.id === effort ? "true" : "false", title: e.note, onclick: () => { effort = e.id; draw(); } }, e.label)));
+      modes.replaceChildren(...CHATS.modes.map((m) => pickRow(m.id === confirm, m.label, m.note, () => { confirm = m.id; })));
       note.textContent = (CHATS.efforts.find((e) => e.id === effort) || {}).note || "";
     };
     const note = h("p", { class: "small muted" });
     const finish = (v) => { done = true; resolve(v); d.close(true); };
-    const d = sheet({ cls: "dialog", title: "מודל ומאמץ",
-      body: [h("p", { class: "lead" }, "חל מההודעה הבאה בשיחה הזו, ונשמר כברירת מחדל לשיחות חדשות."), h("div", { class: "label" }, "מודל"), models, h("div", { class: "label" }, "מאמץ חשיבה"), efforts, note],
-      foot: [h("button", { class: "btn ghost", onclick: () => finish(null) }, "ביטול"), h("button", { class: "btn primary", onclick: () => finish({ model, effort }) }, "שמירה")],
+    const d = sheet({ cls: "dialog", title: "הגדרות העוזר",
+      body: [h("p", { class: "lead" }, "המודל והמאמץ חלים מההודעה הבאה בשיחה הזו ונשמרים לשיחות חדשות."), h("div", { class: "label" }, "מודל"), models, h("div", { class: "label" }, "מאמץ חשיבה"), efforts, note,
+        CHATS.modes.length ? [h("div", { class: "label" }, "אישור לפני שהעוזר משנה משהו"), modes] : null],
+      foot: [h("button", { class: "btn ghost", onclick: () => finish(null) }, "ביטול"), h("button", { class: "btn primary", onclick: () => finish({ model, effort, confirm }) }, "שמירה")],
       onClose: () => { if (!done) resolve(null); return true; } });
     draw();
   });
 }
 
+// ---------- the live turn ----------
+// Reads the NDJSON stream of a turn (chat_stream / chat_confirm) into the chat's items as it arrives. If the stream
+// breaks (phone locked, network), the server keeps going: the screen then checks the saved chat until it's done.
+async function streamTurn(cid, body, wait) {
+  const ctl = new AbortController();
+  CHATS.inflight[cid] = { ctl, wait };
+  chatsChanged();
+  let final = null, failure = null;
+  try {
+    const r = await fetch("/api/app", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
+    if (r.status === 401) { showLogin(); throw new Error("signed_out"); }
+    if (!r.ok || !r.body) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j.message || j.error || `HTTP ${r.status}`), { status: r.status }); }
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+        if (!line) continue;
+        let ev; try { ev = JSON.parse(line); } catch { continue; }
+        if (ev.t === "start") { if (ev.meta) putMeta(ev.meta); if (ev.item) { wait.pending = true; wait.text = wait.text || ""; } }
+        else if (ev.t === "text") { wait.text = (wait.text || "") + ev.d; wait._status = "writing"; }
+        else if (ev.t === "status") wait._status = ev.s;
+        else if (ev.t === "tool") { wait._status = "tool"; wait._tool = ev.label; wait.tools = [...new Set([...(wait.tools || []), ev.label])]; }
+        else if (ev.t === "done") final = ev;
+        else if (ev.t === "error") failure = Object.assign(new Error(ev.message || "error"), { status: ev.status, code: ev.code });
+        chatsChanged();
+      }
+    }
+  } catch (e) { failure = failure || e; }
+  delete CHATS.inflight[cid];
+  return { final, failure, aborted: ctl.signal.aborted };
+}
+
 // One conversation surface: the sheet (from any screen) and the Ask page both use it.
-// opts: ctx (record in view, or null), prompt (send at once in a new chat), fresh (start a new chat), wide (list column)
+// opts: ctx (record or list in view, or null), prompt (send at once in a new chat), fresh (start a new chat),
+// wide (list column), chat (open this conversation)
 function chatPanel(opts = {}) {
-  let id = opts.fresh || opts.prompt ? null : curChat.get();
+  let id = opts.chat || (opts.fresh || opts.prompt ? null : curChat.get());
   let mode = "chat";
   let draft = chatPrefs();
-  let context = opts.ctx !== undefined ? opts.ctx : CURRENT.type && CURRENT.id ? { type: CURRENT.type, id: CURRENT.id } : null;
+  let context = opts.ctx !== undefined ? opts.ctx : CURRENT.type && CURRENT.id ? { type: CURRENT.type, id: CURRENT.id } : CURRENT.view && SCHEMA.types[CURRENT.view] ? { view: CURRENT.view, filter: sessionStorage.getItem(`f:${CURRENT.view}`) || "" } : null;
   let pollTimer = null;
+  let files = []; // attachments for the next message: { fid?, name, type, thumb, busy, error }
   const meta = () => (id ? (CHATS.cache[id] && CHATS.cache[id].meta) || (CHATS.list || []).find((x) => x.id === id) || null : null);
   const items = () => (id && CHATS.cache[id] ? CHATS.cache[id].items : []);
   const setting = () => { const m = meta(); return m ? { model: m.model, effort: m.effort } : draft; };
+  const running = () => !!(id && CHATS.inflight[id]);
 
   const titleEl = h("button", { class: "chat-title", dir: "auto", title: "שינוי שם", onclick: () => rename(meta()) });
-  const modelBtn = h("button", { class: "chip model-chip", title: "מודל ומאמץ", onclick: () => chooseModel() });
-  const listBtn = h("button", { class: "btn ghost sm list-toggle", "aria-pressed": "false", onclick: () => { mode = mode === "list" ? "chat" : "list"; draw(); if (mode === "list") filter.focus(); } }, icon("list", "sm"), h("span", {}, "שיחות"));
+  const modelBtn = h("button", { class: "chip model-chip", title: "הגדרות העוזר", onclick: () => chooseModel() });
+  const listBtn = h("button", { class: "btn ghost sm list-toggle", "aria-pressed": "false", onclick: () => { mode = mode === "list" ? "chat" : "list"; draw(); if (mode === "list" && !narrow()) filter.focus(); } }, icon("list", "sm"), h("span", {}, "שיחות"));
   const newBtn = h("button", { class: "btn ghost sm", onclick: () => newChat() }, icon("plus", "sm"), h("span", {}, "חדשה"));
   const log = h("div", { class: "chat", "aria-live": "polite" });
   const filter = h("input", { type: "search", placeholder: "חיפוש בשיחות…", dir: "auto", "aria-label": "חיפוש בשיחות", oninput: () => drawLists() });
@@ -1087,41 +1258,135 @@ function chatPanel(opts = {}) {
   const side = opts.wide ? h("aside", { class: "chat-side" }, h("button", { class: "btn primary block", onclick: () => newChat() }, icon("plus", "sm"), "שיחה חדשה"), h("div", { class: "chat-list" }, h("div", { class: "chat-list-head" }, filter), listBody)) : null;
   const body = h("div", { class: "chat-body" });
 
-  const ta = h("textarea", { placeholder: "לבקש, לשאול, להורות…", rows: 1, dir: "auto", "aria-label": "הודעה לעוזר",
-    oninput: () => { ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`; },
-    onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } });
-  const btn = h("button", { class: "btn primary icon", "aria-label": "שליחה", onclick: () => send() }, icon("send"));
+  // ----- composer: attach, text, talk, send / stop -----
+  const ta = h("textarea", { placeholder: "לבקש, לשאול, להורות…", rows: 1, dir: "auto", "aria-label": "הודעה לעוזר", enterkeyhint: "send",
+    oninput: () => { grow(); drawSend(); },
+    onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !narrow()) { e.preventDefault(); send(); } },
+    onpaste: (e) => { const fl = [...(e.clipboardData && e.clipboardData.files || [])]; if (fl.length) { e.preventDefault(); addFiles(fl); } } });
+  const grow = () => { ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`; };
+  const picker = h("input", { type: "file", accept: "image/*,application/pdf,text/plain,text/csv", multiple: true, class: "sr", tabindex: "-1", "aria-hidden": "true", onchange: (e) => { addFiles([...e.target.files]); e.target.value = ""; } });
+  const camera = h("input", { type: "file", accept: "image/*", capture: "environment", class: "sr", tabindex: "-1", "aria-hidden": "true", onchange: (e) => { addFiles([...e.target.files]); e.target.value = ""; } });
+  const attachBtn = h("button", { class: "btn ghost icon", "aria-label": "צירוף תמונה או קובץ", title: "צירוף", onclick: () => attachMenu() }, icon("clip"));
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  const micBtn = SR ? h("button", { class: "btn ghost icon mic", "aria-label": "הקלטה בקול", title: "דיבור במקום הקלדה", onclick: () => toggleMic() }, icon("mic")) : null;
+  const sendBtn = h("button", { class: "btn primary icon send", "aria-label": "שליחה", onclick: () => (running() ? stopTurn() : send()) }, icon("up"));
+  const strip = h("div", { class: "attach-strip hide" });
   const ctxChip = h("div", { class: "row-flex small ctx-row" });
-  const composer = h("div", { class: "composer-inline stack" }, ctxChip, h("div", { class: "box row-flex" }, ta, btn));
+  const offlineNote = h("div", { class: "xs muted offline-note hide" }, icon("wifioff", "sm"), " אין חיבור. ההודעה תישלח כשהחיבור יחזור.");
+  const composer = h("div", { class: "composer-inline stack" }, ctxChip, strip, offlineNote, h("div", { class: "box" }, attachBtn, ta, micBtn, sendBtn), picker, camera);
+  const drawSend = () => {
+    const run = running();
+    sendBtn.replaceChildren(icon(run ? "stop" : "up"));
+    sendBtn.setAttribute("aria-label", run ? "עצירה" : "שליחה");
+    sendBtn.classList.toggle("stopping", run);
+    sendBtn.disabled = !run && ((!ta.value.trim() && !files.some((f) => f.fid)) || files.some((f) => f.busy));
+    offlineNote.classList.toggle("hide", navigator.onLine);
+  };
+  function attachMenu() {
+    if (!narrow()) { picker.click(); return; }
+    const m = sheet({ cls: "dialog action-sheet", title: "צירוף",
+      body: h("div", { class: "stack" },
+        h("button", { class: "btn block", onclick: () => { m.close(true); camera.click(); } }, icon("camera", "sm"), "צילום"),
+        h("button", { class: "btn block", onclick: () => { m.close(true); picker.click(); } }, icon("image", "sm"), "תמונה או קובץ (PDF, טקסט)"),
+        h("p", { class: "xs muted" }, "תמונות מוקטנות לפני השליחה. העוזר רואה אותן, ולא שומר תמונות של מתחרים.")) });
+  }
+  async function addFiles(list) {
+    for (const f of list.slice(0, 6 - files.length)) {
+      const item = { name: f.name || "תמונה", type: f.type, busy: true, thumb: f.type.startsWith("image/") ? URL.createObjectURL(f) : null };
+      files.push(item); drawStrip();
+      try {
+        const { data, type } = await fileData(f);
+        const r = await post({ op: "chat_upload", name: item.name, type, data });
+        Object.assign(item, { fid: r.fid, type: r.type, busy: false });
+      } catch (e) { item.busy = false; item.error = e.message; toast(e.message, { bad: true }); }
+      drawStrip();
+    }
+  }
+  function drawStrip() {
+    strip.classList.toggle("hide", !files.length);
+    strip.replaceChildren(...files.map((f) => h("div", { class: `attach ${f.error ? "bad" : ""}` },
+      f.thumb ? h("img", { src: f.thumb, alt: f.name }) : h("span", { class: "fi" }, icon("file"), h("span", { class: "xs", dir: "auto" }, f.name)),
+      f.busy ? h("span", { class: "spin" }) : null,
+      h("button", { class: "x", "aria-label": `להסיר את ${f.name}`, onclick: () => { files = files.filter((x) => x !== f); drawStrip(); } }, icon("x", "sm")))));
+    drawSend();
+  }
+  function toggleMic() {
+    if (rec) { rec.stop(); return; }
+    try {
+      rec = new SR();
+      rec.lang = "he-IL"; rec.interimResults = true; rec.continuous = false;
+      const base = ta.value ? `${ta.value.trim()} ` : "";
+      rec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; ta.value = base + t; grow(); drawSend(); };
+      rec.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") toast(isIOS() ? "אין גישה למיקרופון כאן. אפשר להקליט עם כפתור המיקרופון שבמקלדת." : "אין גישה למיקרופון. אפשר לאשר אותו בהגדרות האתר.", { bad: true, ms: 6000 }); else if (e.error !== "no-speech" && e.error !== "aborted") toast("ההקלטה נעצרה. נסה שוב.", { bad: true }); };
+      rec.onend = () => { rec = null; micBtn.classList.remove("live"); ta.focus(); };
+      rec.start(); micBtn.classList.add("live"); haptic(10);
+    } catch { rec = null; toast("ההקלטה לא זמינה בדפדפן הזה. אפשר להשתמש במיקרופון שבמקלדת.", { bad: true }); }
+  }
 
   const drawCtx = () => ctxChip.replaceChildren(...[
-    context ? h("span", { class: "chip on" }, h("span", { class: "muted" }, "מדבר על: "), ctxLabel(context), h("button", { class: "link-btn", "aria-label": "בלי הקשר", onclick: () => { context = null; drawCtx(); draw(); } }, "×")) : null,
+    context && ctxLabel(context) ? h("span", { class: "chip on ctx" }, h("span", { class: "muted" }, "על: "), ctxLabel(context), h("button", { class: "link-btn", "aria-label": "בלי הקשר", onclick: () => { context = null; drawCtx(); draw(); } }, "×")) : null,
     h("span", { class: "grow" }), modelBtn,
   ].filter(Boolean));
 
-  function bubble(m, last) {
-    if (m.role === "me") return h("div", { class: "msg me" }, m.context ? h("div", { class: "tiny faint" }, `על ${m.context}`) : null, h("div", { class: "bubble me" }, m.text));
-    if (m.pending) return h("div", { class: "bubble ai typing" }, h("span", { class: "spin" }), ` ${modelLabel(m.model)} עובד על זה…`);
-    if (m.error) return h("div", { class: "bubble ai err" }, icon("alert", "sm"), " ", m.error);
-    const { body: text, suggestions } = splitSuggestions(m.text || "");
-    const tools = [...new Set((m.steps || []).map((x) => x.tool).filter(Boolean))];
-    const copy = h("button", { class: "link-btn", onclick: async () => { try { await navigator.clipboard.writeText(m.text || ""); toast("הועתק"); } catch { toast("לא הצלחתי להעתיק", { bad: true }); } } }, "העתקה");
-    return h("div", { class: "bubble ai" }, md(text || "(אין תשובה)"),
-      tools.length ? h("div", { class: "steps" }, `פעולות: ${tools.join(" · ")}`) : null,
-      last && suggestions.length ? h("div", { class: "suggest" }, suggestions.map((x) => h("button", { class: "chip", onclick: () => send(x) }, x))) : null,
-      h("div", { class: "msg-meta" }, [m.model ? `${modelLabel(m.model)} · ${effortLabel(m.effort)}` : null, m.at ? stamp(m.at) : null, ""].filter((x) => x !== null).join(" · "), copy));
+  // ----- one message -----
+  const fileUrl = (fid) => `/api/app?op=chat_file&fid=${encodeURIComponent(fid)}`;
+  function attachments(list) {
+    return h("div", { class: "msg-files" }, list.map((f) => FILE_IS_IMAGE(f.type)
+      ? h("a", { href: fileUrl(f.fid), target: "_blank", rel: "noopener", class: "thumb" }, h("img", { src: fileUrl(f.fid), alt: f.name, loading: "lazy" }))
+      : h("a", { href: fileUrl(f.fid), target: "_blank", rel: "noopener", class: "file-chip" }, icon("file", "sm"), h("span", { dir: "auto" }, f.name))));
   }
+  function actionCard(m, a) {
+    const yes = h("button", { class: "btn good sm", onclick: () => answer(m, { [a.id]: true }) }, icon("check", "sm"), "לאשר");
+    const no = h("button", { class: "btn sm", onclick: () => answer(m, { [a.id]: false }) }, "לא");
+    return h("div", { class: `action-card ${a.heavy ? "heavy" : ""}` },
+      h("div", { class: "row-flex" }, h("span", { class: "avatar sm" }, icon(a.tool === "delete_record" ? "trash" : a.tool === "run_agent" ? "play" : a.tool && a.tool.startsWith("shopify") ? "store" : "edit", "sm")),
+        h("div", { class: "grow" }, h("b", {}, a.title), a.subject ? h("div", { class: "small muted", dir: "auto" }, a.subject) : null)),
+      a.lines && a.lines.length ? h("dl", { class: "diff" }, a.lines.map((l) => [h("dt", {}, l.label), h("dd", { dir: "auto" }, l.from != null ? [h("del", {}, l.opt ? label(l.from) : l.from), " ← "] : null, h("ins", {}, l.opt ? label(l.to) : inline(l.to)))])) : null,
+      h("div", { class: "row-flex acts" }, yes, no, a.ref ? h("a", { class: "link-btn small", href: `#${a.ref.type}/${a.ref.id}`, onclick: (e) => { e.preventDefault(); openRecordById(a.ref.type, a.ref.id); } }, "לפתוח") : null));
+  }
+  function answer(m, decisions) {
+    const all = m.awaiting || [];
+    // One card answered while others wait: keep the answer locally until every card has one, then send them together.
+    m._answers = { ...(m._answers || {}), ...decisions };
+    if (all.some((a) => !(a.id in m._answers))) { haptic(6); drawLog(); return; }
+    confirmTurn(m, m._answers);
+  }
+  function bubble(m, last) {
+    if (m.role === "me") return h("div", { class: "msg me" }, m.context ? h("div", { class: "tiny faint" }, `על ${m.context}`) : null, m.files && m.files.length ? attachments(m.files) : null, m.text ? h("div", { class: "bubble me", dir: "auto" }, m.text) : null);
+    const live = m.pending;
+    const { body: text, suggestions } = splitSuggestions(m.text || "");
+    const tools = m.tools && m.tools.length ? m.tools : [...new Set((m.steps || []).map((x) => x.tool).filter(Boolean))];
+    const status = live ? h("div", { class: "live-status" }, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
+      m._status === "tool" && m._tool ? `${m._tool}…` : m._status === "writing" ? "כותב…" : `${modelLabel(m.model) || "העוזר"} חושב…`) : null;
+    if (m.error && !text) return h("div", { class: "bubble ai err" }, icon("alert", "sm"), " ", m.error, last ? h("div", { class: "row-flex mt" }, h("button", { class: "btn sm", onclick: () => retry() }, icon("refresh", "sm"), "לנסות שוב")) : null);
+    const copy = h("button", { class: "link-btn", onclick: async () => { try { await navigator.clipboard.writeText(m.text || ""); toast("הועתק"); } catch { toast("לא הצלחתי להעתיק", { bad: true }); } } }, "העתקה");
+    const waiting = (m.awaiting || []).filter((a) => !(m._answers && a.id in m._answers));
+    return h("div", { class: `bubble ai ${live ? "live" : ""}` },
+      tools.length ? h("div", { class: "tool-trail" }, tools.slice(-6).map((t) => h("span", { class: "tool-chip" }, t))) : null,
+      text ? md(live ? tidyLive(text) : text) : live ? null : h("p", { class: "muted" }, "(אין תשובה)"),
+      status,
+      (m.decided || []).length ? h("ul", { class: "decided" }, m.decided.map((d) => h("li", { class: d.ok ? (d.done === false ? "bad" : "good") : "muted" }, icon(d.ok ? (d.done === false ? "alert" : "check") : "x", "sm"), `${d.ok ? (d.done === false ? "נכשל" : "בוצע") : d.skipped ? "לא בוצע" : "לא אושר"}: ${d.title}${d.subject ? ` · ${d.subject}` : ""}${d.error ? ` (${d.error})` : ""}`))) : null,
+      waiting.length ? h("div", { class: "actions-wait" }, h("div", { class: "small b" }, waiting.length === 1 ? "מחכה לאישור שלך:" : `${waiting.length} פעולות מחכות לאישור שלך:`), waiting.map((a) => actionCard(m, a)),
+        waiting.length > 1 ? h("div", { class: "row-flex" }, h("button", { class: "btn good sm", onclick: () => answer(m, Object.fromEntries(waiting.map((a) => [a.id, true]))) }, "לאשר הכל"), h("button", { class: "btn sm", onclick: () => answer(m, Object.fromEntries(waiting.map((a) => [a.id, false]))) }, "לא לאף אחת")) : null) : null,
+      m.error ? h("div", { class: "small bad mt" }, icon("alert", "sm"), " ", m.error) : null,
+      !live && last && suggestions.length && !waiting.length ? h("div", { class: "suggest" }, suggestions.map((x) => h("button", { class: "chip", onclick: () => send(x) }, icon("spark", "sm"), x))) : null,
+      !live ? h("div", { class: "msg-meta" }, [m.model ? `${modelLabel(m.model)} · ${effortLabel(m.effort)}` : null, m.at ? stamp(m.at) : null, ""].filter((x) => x !== null).join(" · "), copy) : null);
+  }
+  let stick = true; // keep the newest line in view while it's being written, unless they scrolled up to read
+  function scroller() { return log.closest(".sheet-body") || document.scrollingElement; }
   function drawLog() {
     const list = items();
     const lastAi = list.map((x) => x.role).lastIndexOf("claude");
     const out = list.map((m, i) => bubble(m, i === lastAi));
     if (id && !CHATS.cache[id]) out.push(h("div", { class: "empty" }, h("span", { class: "spin" }), " טוען את השיחה…"));
-    else if (!list.length) out.push(h("div", { class: "empty" }, icon("spark", "lg"), h("b", {}, "שיחה חדשה"), h("p", { class: "small" }, context ? `רואה איתך את ${ctxLabel(context)}, יכול לעדכן רשומות, להריץ סוכנים ולהציע צעדים.` : "יודע הכל על העסק, יכול לעדכן רשומות, להריץ סוכנים ולפתוח בקשות אישור."),
+    else if (!list.length) out.push(h("div", { class: "empty chat-empty" }, h("span", { class: "hero-spark" }, icon("spark", "lg")), h("b", {}, `במה אפשר לעזור${ME ? `, ${firstName(ME.name)}` : ""}?`), h("p", { class: "small" }, context && ctxLabel(context) ? `רואה איתך את ${ctxLabel(context)}. אפשר לבקש לעדכן, להריץ סוכנים, לחפש ברשת, לצרף צילום מסך.` : "יודע הכל על העסק: יכול לעדכן רשומות, להריץ סוכנים, לחפש ברשת ולקרוא צילומי מסך ו-PDF."),
       h("div", { class: "suggest" }, contextSuggestions(context).map((x) => h("button", { class: "chip", onclick: () => send(x) }, x))),
       (CHATS.list || []).length && !opts.wide ? h("button", { class: "link-btn", onclick: () => { mode = "list"; draw(); } }, `או לחזור לשיחה קודמת (${CHATS.list.length})`) : null));
+    const sc = scroller();
+    const near = !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120;
     log.replaceChildren(...out);
-    const sc = log.closest(".sheet-body") || document.scrollingElement;
-    requestAnimationFrame(() => { if (sc) sc.scrollTop = sc.scrollHeight; });
+    if ((stick || near) && list.length) requestAnimationFrame(() => { if (sc) sc.scrollTop = sc.scrollHeight; });
   }
   function drawLists() {
     const q = filter.value.trim().toLowerCase();
@@ -1129,18 +1394,25 @@ function chatPanel(opts = {}) {
     const out = [];
     if (CHATS.list === null) out.push(h("div", { class: "empty small" }, h("span", { class: "spin" }), " טוען שיחות…"));
     else if (!rows.length) out.push(h("div", { class: "empty small" }, q ? "לא נמצאה שיחה." : "עוד אין שיחות. כל שיחה נשמרת כאן אוטומטית."));
-    let group = null;
-    for (const x of rows) {
-      const g = dayGroup(x.updated);
-      if (g !== group) { group = g; out.push(h("div", { class: "chat-group" }, g)); }
-      out.push(h("div", { class: `chat-row ${x.id === id ? "on" : ""}` },
+    const pinned = rows.filter((x) => x.pinned), rest = rows.filter((x) => !x.pinned);
+    const rowEl = (x) => {
+      const el = h("div", { class: `chat-row ${x.id === id ? "on" : ""}` },
         h("button", { class: "chat-open", onclick: () => open(x.id) },
-          h("b", { dir: "auto" }, CHATS.inflight[x.id] ? h("span", { class: "spin" }) : null, x.title || "שיחה"),
-          x.preview ? h("span", { class: "small muted", dir: "auto" }, x.preview) : null,
+          h("b", { dir: "auto" }, CHATS.inflight[x.id] ? h("span", { class: "spin" }) : null, x.pinned ? icon("pin", "sm") : null, x.title || "שיחה"),
+          x.awaiting ? h("span", { class: "pill warn" }, "מחכה לאישור שלך") : x.preview ? h("span", { class: "small muted", dir: "auto" }, x.preview) : null,
           h("span", { class: "tiny faint" }, `${ago(x.updated)} · ${modelLabel(x.model)}`)),
         h("div", { class: "chat-row-acts" },
+          h("button", { class: "btn ghost icon sm", "aria-label": x.pinned ? "ביטול הצמדה" : "הצמדה למעלה", title: x.pinned ? "ביטול הצמדה" : "הצמדה", onclick: () => pin(x) }, icon("pin", "sm")),
           h("button", { class: "btn ghost icon sm", "aria-label": "שינוי שם", title: "שינוי שם", onclick: () => rename(x) }, icon("edit", "sm")),
-          h("button", { class: "btn ghost icon sm", "aria-label": "מחיקת השיחה", title: "מחיקה", onclick: () => remove(x) }, icon("trash", "sm")))));
+          h("button", { class: "btn ghost icon sm", "aria-label": "מחיקת השיחה", title: "מחיקה", onclick: () => remove(x) }, icon("trash", "sm"))));
+      return el;
+    };
+    if (pinned.length) { out.push(h("div", { class: "chat-group" }, "מוצמדות")); out.push(...pinned.map(rowEl)); }
+    let group = null;
+    for (const x of rest) {
+      const g = dayGroup(x.updated);
+      if (g !== group) { group = g; out.push(h("div", { class: "chat-group" }, g)); }
+      out.push(rowEl(x));
     }
     listBody.replaceChildren(...out);
   }
@@ -1153,7 +1425,6 @@ function chatPanel(opts = {}) {
     listBtn.classList.toggle("on", mode === "list");
     drawCtx(); drawLists();
     if (opts.wide) {
-      // Ask page: the list is a column on a wide screen; on a phone "שיחות" swaps it in for the conversation.
       if (!log.isConnected) body.replaceChildren(log);
       drawLog();
       side.classList.toggle("open", mode === "list");
@@ -1161,29 +1432,31 @@ function chatPanel(opts = {}) {
       composer.classList.toggle("hide-narrow", mode === "list");
     } else if (mode === "list") { body.replaceChildren(listEl); composer.classList.add("hide"); }
     else { body.replaceChildren(log); composer.classList.remove("hide"); drawLog(); }
-    btn.disabled = !!(id && CHATS.inflight[id]);
+    drawSend();
     if (panel.onTitle) panel.onTitle(m ? m.title : "שיחה חדשה");
     schedulePoll();
   }
-  // The server keeps answering when the screen moves away; a turn still running is checked every few seconds.
+  // A turn running elsewhere (another screen, or this one before a reload) is checked every few seconds.
   function schedulePoll() {
     clearTimeout(pollTimer);
-    if (!id || CHATS.inflight[id] || !items().some((x) => x.pending)) return;
+    if (!id || running() || !items().some((x) => x.pending)) return;
     const want = id;
-    pollTimer = setTimeout(async () => { if (!alive() || id !== want) return; try { await fetchChat(want); } catch {} if (alive() && id === want) draw(); }, 5000);
+    pollTimer = setTimeout(async () => { if (!alive() || id !== want) return; try { await fetchChat(want); } catch {} if (alive() && id === want) draw(); }, 3000);
   }
   const alive = () => (log.isConnected || listEl.isConnected || (side && side.isConnected));
   draw.alive = alive;
   CHATS.subs.add(draw);
+  const onScroll = () => { const sc = scroller(); if (sc) stick = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120; };
+  setTimeout(() => { const sc = scroller(); (sc === document.scrollingElement ? window : sc).addEventListener("scroll", onScroll, { passive: true }); }, 400);
 
   async function open(cid) {
-    id = cid; curChat.set(cid); mode = "chat"; draw();
-    if (!CHATS.inflight[cid]) { try { await fetchChat(cid); } catch (e) { toast(e.message, { bad: true }); if (e.status === 404) { CHATS.list = (CHATS.list || []).filter((x) => x.id !== cid); id = null; curChat.set(null); } } }
+    id = cid; curChat.set(cid); mode = "chat"; stick = true; draw();
+    if (!running()) { try { await fetchChat(cid); } catch (e) { toast(e.message, { bad: true }); if (e.status === 404) { CHATS.list = (CHATS.list || []).filter((x) => x.id !== cid); id = null; curChat.set(null); } } }
     if (id === cid) draw();
-    ta.focus();
+    if (!narrow()) ta.focus();
   }
   function newChat() {
-    id = null; curChat.set(null); mode = "chat"; draft = chatPrefs(); draw(); ta.focus();
+    id = null; curChat.set(null); mode = "chat"; draft = chatPrefs(); files = []; drawStrip(); draw(); ta.focus();
   }
   async function rename(x) {
     if (!x) return;
@@ -1191,8 +1464,11 @@ function chatPanel(opts = {}) {
     if (!v) return;
     try { putMeta(await post({ op: "chat_update", id: x.id, title: v })); chatsChanged(); } catch (e) { toast(e.message, { bad: true }); }
   }
+  async function pin(x) {
+    try { putMeta(await post({ op: "chat_update", id: x.id, pinned: !x.pinned })); haptic(); chatsChanged(); } catch (e) { toast(e.message, { bad: true }); }
+  }
   async function remove(x) {
-    if (!(await confirmDialog("למחוק את השיחה?", `"${x.title}" תימחק לגמרי. אי אפשר לבטל.`, "מחיקה", true))) return;
+    if (!(await confirmDialog("למחוק את השיחה?", `"${x.title}" תימחק לגמרי, עם הקבצים שצורפו. אי אפשר לבטל.`, "מחיקה", true))) return;
     try {
       await post({ op: "chat_delete", id: x.id });
       CHATS.list = (CHATS.list || []).filter((y) => y.id !== x.id); delete CHATS.cache[x.id];
@@ -1204,14 +1480,49 @@ function chatPanel(opts = {}) {
   async function chooseModel() {
     const v = await pickModel(setting());
     if (!v) return;
-    localStorage.setItem(PREF_KEY, JSON.stringify(v));
-    if (!id) { draft = v; draw(); return; }
-    try { putMeta(await post({ op: "chat_update", id, ...v })); chatsChanged(); toast(`מעכשיו: ${modelLabel(v.model)} · מאמץ ${effortLabel(v.effort)}`); } catch (e) { toast(e.message, { bad: true }); }
+    localStorage.setItem(PREF_KEY, JSON.stringify({ model: v.model, effort: v.effort }));
+    if (v.confirm !== CHATS.prefs.confirm) { try { CHATS.prefs = await post({ op: "chat_prefs", confirm: v.confirm }); } catch (e) { toast(e.message, { bad: true }); } }
+    if (!id) { draft = { model: v.model, effort: v.effort }; draw(); return; }
+    try { putMeta(await post({ op: "chat_update", id, model: v.model, effort: v.effort })); chatsChanged(); toast(`מעכשיו: ${modelLabel(v.model)} · מאמץ ${effortLabel(v.effort)}`); } catch (e) { toast(e.message, { bad: true }); }
+  }
+  async function stopTurn() {
+    if (!id) return;
+    haptic(8);
+    try { await post({ op: "chat_stop", id }); } catch {}
+  }
+  // After a stream: take the server's final item, or (stream broken) check the saved chat until it's done.
+  async function settle(cid, r, mine, wait, text, sentFiles) {
+    const list = CHATS.cache[cid].items;
+    if (r.final) {
+      const i = list.indexOf(wait);
+      if (r.final.mine && list.indexOf(mine) >= 0) list.splice(list.indexOf(mine), 1, r.final.mine);
+      if (i >= 0) list.splice(list.indexOf(wait), 1, r.final.item); else list.push(r.final.item);
+      putMeta(r.final.meta);
+      const steps = (r.final.item.steps || []).map((x) => x.tool || "");
+      if (steps.some((x) => /save|score|import|run_agent|decide|delete|outreach|mark_action|shopify/.test(x))) ASSIST_CHANGED = true;
+      if (!alive()) toast(`העוזר ענה: ${r.final.meta.title}`, { action: { label: "לפתיחה", run: () => openAssistant({ chat: cid }) }, ms: 7000 });
+    } else if (r.failure && r.failure.status && r.failure.status < 500 && r.failure.status !== 409 && mine) {
+      list.splice(list.indexOf(mine), 2);
+      if (id === cid) { ta.value = text; grow(); files = sentFiles || []; drawStrip(); }
+      toast(r.failure.message, { bad: true });
+    } else if (r.failure && r.failure.status === 409) {
+      toast(r.failure.message, { bad: true });
+      try { await fetchChat(cid); } catch {}
+    } else {
+      // The connection dropped; the server may still be answering: show what it saved and keep checking.
+      try { await fetchChat(cid); } catch { Object.assign(wait, { pending: false, error: `לא הצלחתי: ${r.failure ? r.failure.message : "החיבור נותק"}` }); }
+    }
+    chatsChanged();
   }
   async function send(text) {
-    text = (text || ta.value).trim(); if (!text) return;
-    if (id && CHATS.inflight[id]) { toast("העוזר עוד עונה בשיחה הזו. אפשר לפתוח שיחה חדשה בינתיים."); return; }
-    ta.value = ""; ta.style.height = "auto";
+    text = (text || ta.value).trim();
+    const ready = files.filter((f) => f.fid);
+    if (!text && !ready.length) return;
+    if (running()) { toast("העוזר עוד עונה בשיחה הזו. אפשר לעצור אותו או לפתוח שיחה חדשה."); return; }
+    if (!navigator.onLine) { toast("אין חיבור. נסה שוב כשהחיבור יחזור.", { bad: true }); return; }
+    if (rec) rec.stop();
+    ta.value = ""; grow();
+    const sentFiles = files; files = []; drawStrip();
     let cid = id;
     try {
       if (!cid) {
@@ -1219,65 +1530,89 @@ function chatPanel(opts = {}) {
         cid = m.id; CHATS.cache[cid] = { meta: m, items: [] }; putMeta(m);
         if (id === null) { id = cid; curChat.set(cid); }
       } else if (!CHATS.cache[cid]) await fetchChat(cid);
-    } catch (e) { ta.value = text; toast(e.message, { bad: true }); return; }
+    } catch (e) { ta.value = text; files = sentFiles; drawStrip(); toast(e.message, { bad: true }); return; }
     const s = { model: CHATS.cache[cid].meta.model, effort: CHATS.cache[cid].meta.effort };
     const list = CHATS.cache[cid].items;
-    const mine = { role: "me", text, at: new Date().toISOString(), context: ctxLabel(context) || undefined };
-    const wait = { role: "claude", pending: true, ...s };
+    const mine = { role: "me", text, at: new Date().toISOString(), context: ctxLabel(context) || undefined, files: ready.map((f) => ({ fid: f.fid, name: f.name, type: f.type })) };
+    const wait = { role: "claude", pending: true, text: "", ...s };
     list.push(mine, wait);
-    CHATS.inflight[cid] = true; chatsChanged();
-    try {
-      const r = await post({ op: "chat", id: cid, text, context: context ? { ...context, label: ctxLabel(context) } : { view: CURRENT.view } });
-      list.splice(list.indexOf(mine), 2, r.mine, r.item);
-      putMeta(r.meta);
-      if ((r.item.steps || []).some((x) => /save|score|import|run_agent|decide/.test(x.tool || ""))) ASSIST_CHANGED = true;
-      delete CHATS.inflight[cid];
-    } catch (e) {
-      delete CHATS.inflight[cid];
-      if (e.status && e.status < 500 && e.status !== 409) { list.splice(list.indexOf(mine), 2); ta.value = text; toast(e.message, { bad: true }); }
-      // The connection dropped but the server may still be answering: show what it has saved, and keep checking.
-      else { try { await fetchChat(cid); } catch { Object.assign(wait, { pending: false, error: `לא הצלחתי: ${e.message}` }); } }
-    }
-    chatsChanged();
-    if (id === cid) ta.focus();
+    stick = true; haptic(6);
+    const ctxSend = context ? { ...context, label: ctxLabel(context) } : { view: CURRENT.view };
+    const r = await streamTurn(cid, { op: "chat_stream", id: cid, text, files: ready.map((f) => f.fid), context: ctxSend }, wait);
+    await settle(cid, r, mine, wait, text, sentFiles);
+    if (id === cid && !narrow()) ta.focus();
+  }
+  async function confirmTurn(m, decisions) {
+    const cid = id;
+    if (!cid || running()) return;
+    haptic(10);
+    m.decided = [...(m.decided || [])]; m.awaiting = null; m._answers = null; m.pending = true; m._status = "tool"; m._tool = "מבצע";
+    const r = await streamTurn(cid, { op: "chat_confirm", id: cid, decisions }, m);
+    await settle(cid, r, null, m);
+  }
+  function retry() {
+    const list = items();
+    const lastMe = [...list].reverse().find((x) => x.role === "me");
+    if (lastMe) send(lastMe.text);
   }
 
-  const panel = { side, body, composer, titleEl, modelBtn, listBtn, newBtn, focus: () => ta.focus(), newChat, onTitle: null, draw };
-  // first paint, then fill from the server
+  const panel = { side, body, composer, titleEl, modelBtn, listBtn, newBtn, focus: () => { if (!narrow()) ta.focus(); }, newChat, onTitle: null, draw, open };
   draw();
   (async () => {
     try { if (CHATS.list === null || !CHATS.models.length) await loadChats(); } catch (e) { toast(e.message, { bad: true }); CHATS.list = CHATS.list || []; }
     if (id && !(CHATS.list || []).some((x) => x.id === id)) { id = null; curChat.set(null); }
-    if (id && !CHATS.inflight[id]) { try { await fetchChat(id); } catch { id = null; curChat.set(null); } }
+    if (id && !running()) { try { await fetchChat(id); } catch { id = null; curChat.set(null); } }
     draft = chatPrefs();
     if (alive()) draw();
     if (opts.prompt) send(opts.prompt);
   })();
   return panel;
 }
+const FILE_IS_IMAGE = (t) => /^image\//.test(t || "");
+// A picked file as base64 for chat_upload: photos are scaled down (longest side 1600px, JPEG) so they upload fast
+// and fit; other files go as they are.
+async function fileData(f) {
+  const read = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, "")); r.onerror = () => no(new Error("לא הצלחתי לקרוא את הקובץ.")); r.readAsDataURL(blob); });
+  if (!FILE_IS_IMAGE(f.type) || f.type === "image/gif") { if (f.size > 650 * 1024) throw new Error(`${f.name}: גדול מדי (עד 650KB).`); return { data: await read(f), type: f.type || "application/octet-stream" }; }
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("לא הצלחתי לפתוח את התמונה.")); i.src = URL.createObjectURL(f); });
+  for (const [side, q] of [[1600, 0.82], [1280, 0.75], [1024, 0.7], [800, 0.65]]) {
+    const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", q));
+    if (blob && blob.size < 640 * 1024) return { data: await read(blob), type: "image/jpeg" };
+  }
+  throw new Error("התמונה גדולה מדי גם אחרי הקטנה.");
+}
 let ASSIST = null;
 let ASSIST_CHANGED = false;
 // From any screen: the last conversation, unless asked about a specific thing (a record or a ready question), which
-// starts a new one. The list is one tap away.
+// starts a new one. On a phone it fills the screen; pull it down to close.
 function openAssistant(opts = {}) {
   if (!SCHEMA.integrations.anthropic) { toast("העוזר צריך מפתח Claude API בהגדרות Vercel.", { bad: true }); return; }
-  if (ASSIST) ASSIST.close(true);
+  if (ASSIST) ASSIST.close(true, true);
   const fresh = !!(opts.prompt || opts.ctx);
   const c = chatPanel({ ...opts, fresh });
   ASSIST_CHANGED = false;
   ASSIST = sheet({ kicker: [icon("spark", "sm"), "העוזר"], title: c.titleEl, body: c.body, foot: c.composer, cls: "assistant",
     actions: [c.listBtn, c.newBtn],
-    onClose: () => { ASSIST = null; if (ASSIST_CHANGED) { ASSIST_CHANGED = false; route(); } return true; } });
+    onClose: () => { ASSIST = null; return true; },
+    afterClose: () => { if (ASSIST_CHANGED) { ASSIST_CHANGED = false; route({ quiet: true }); } } });
   ASSIST.el.querySelector(".sheet-foot").classList.add("assist-foot");
   c.draw();
   setTimeout(() => c.focus(), 280);
 }
-function viewAsk() {
+function viewAsk(chatId) {
   CURRENT = { view: "ask" };
-  const c = chatPanel({ ctx: null, wide: true });
+  if (chatId) history.replaceState(null, "", "#ask");
+  const c = chatPanel({ ctx: null, wide: true, chat: chatId || undefined });
+  const foot = h("div", { class: "composer" }, h("div", { class: "box-wrap" }, c.composer));
+  // The composer floats over the page: the conversation keeps room for it as it grows (attachments, long text).
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (!foot.isConnected) return ro.disconnect(); document.documentElement.style.setProperty("--composer-h", `${foot.offsetHeight}px`); }); ro.observe(foot); }
   return [h("div", { class: "page-head ask-head" }, h("div", { class: "grow" }, h("div", { class: "kicker" }, icon("spark", "sm"), "העוזר"), h("h1", {}, c.titleEl)), c.listBtn, c.newBtn),
     !SCHEMA.integrations.anthropic ? h("div", { class: "banner" }, icon("alert"), h("p", {}, "צריך ANTHROPIC_API_KEY בהגדרות Vercel. בינתיים אפשר לעבוד עם Claude דרך החיבור (הגדרות).")) : null,
-    h("div", { class: "ask-layout" }, c.side, h("div", { class: "ask-main" }, c.body)), h("div", { class: "composer" }, h("div", { class: "box-wrap" }, c.composer))];
+    h("div", { class: "ask-layout" }, c.side, h("div", { class: "ask-main" }, c.body)), foot];
 }
 
 // ---------- agents ----------
@@ -1337,41 +1672,157 @@ async function pushState() {
   const reg = await navigator.serviceWorker.ready;
   return { supported: true, reg, sub: await reg.pushManager.getSubscription(), permission: Notification.permission };
 }
-function phoneBox() {
+// Keeps this device's subscription alive and tied to whoever is signed in: on every open and every return to the app.
+// A subscription the browser dropped (iOS does after a while, or after the app is reinstalled) is renewed silently
+// when permission is still granted, so notifications don't stop without anyone noticing.
+async function syncPush() {
+  try {
+    const st = await pushState();
+    if (!st.supported || st.permission !== "granted") return;
+    let sub = st.sub;
+    if (!sub) { const { publicKey } = await post({ op: "push_key" }); sub = await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) }); }
+    const last = localStorage.getItem("shq:pushSync");
+    const key = `${ME.id}|${sub.endpoint}`;
+    if (last && last.startsWith(key) && Date.now() - Number(last.split("|")[2] || 0) < 6 * 3600e3) return;
+    await post({ op: "push_subscribe", subscription: sub.toJSON() });
+    localStorage.setItem("shq:pushSync", `${key}|${Date.now()}`);
+  } catch {}
+}
+async function enablePush() {
+  const st = await pushState();
+  if ((await Notification.requestPermission()) !== "granted") return false;
+  const { publicKey } = await post({ op: "push_key" });
+  const sub = st.sub || (await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) }));
+  await post({ op: "push_subscribe", subscription: sub.toJSON() });
+  localStorage.setItem("shq:pushSync", `${ME.id}|${sub.endpoint}|${Date.now()}`);
+  return true;
+}
+// This device: install and phone notifications, step by step for an iPhone.
+function deviceBox(opts = {}) {
   const status = h("p", { class: "small" }, "בודק…");
   const buttons = h("div", { class: "row-flex" });
   const draw = async () => {
     buttons.replaceChildren();
     const st = await pushState().catch(() => ({ supported: false }));
-    if (!st.supported) { status.textContent = isIOS() && !isStandalone() ? "באייפון התראות עובדות רק אחרי שמוסיפים את האפליקציה למסך הבית ופותחים אותה משם." : "הדפדפן הזה לא תומך בהתראות."; return; }
-    if (st.permission === "denied") { status.textContent = "ההתראות חסומות בהגדרות הטלפון לאתר הזה. אפשר לאשר אותן מחדש בהגדרות האתר בדפדפן."; return; }
-    if (st.sub) {
-      status.textContent = "ההתראות פעילות במכשיר הזה: על כל בקשה שמחכה לאישורך, ועל סוכן מתוזמן שנכשל.";
+    if (!st.supported) { status.textContent = isIOS() && !isStandalone() ? "באייפון התראות עובדות רק מהאפליקציה שעל מסך הבית (iOS 16.4 ומעלה). הוסף אותה למסך הבית ופתח משם." : "הדפדפן הזה לא תומך בהתראות."; return; }
+    if (st.permission === "denied") { status.textContent = isIOS() ? "ההתראות חסומות. באייפון: הגדרות ← התראות ← Store HQ ← לאפשר התראות." : "ההתראות חסומות לאתר הזה. אפשר לאשר אותן בהגדרות האתר בדפדפן."; return; }
+    if (st.sub && st.permission === "granted") {
+      status.textContent = "ההתראות פעילות במכשיר הזה.";
       buttons.append(
-        h("button", { class: "btn sm", onclick: async () => { try { const r = await post({ op: "push_test" }); toast(r.sent ? "נשלחה התראת בדיקה." : "לא נשלחה התראה. נסה לכבות ולהדליק שוב.", { bad: !r.sent }); } catch (e) { toast(e.message, { bad: true }); } } }, "התראת בדיקה"),
-        h("button", { class: "btn sm danger", onclick: async () => { await post({ op: "push_unsubscribe", subscription: st.sub.toJSON() }).catch(() => {}); await st.sub.unsubscribe(); draw(); } }, "כיבוי במכשיר הזה"));
+        h("button", { class: "btn sm", onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await syncPush(); const r = await post({ op: "push_test" }); toast(r.sent ? "נשלחה התראת בדיקה. היא תגיע בעוד רגע." : "לא נשלחה התראה. נסה לכבות ולהדליק שוב.", { bad: !r.sent }); } catch (x) { toast(x.message, { bad: true }); } b.disabled = false; } }, icon("bell", "sm"), "התראת בדיקה"),
+        h("button", { class: "btn sm ghost danger", onclick: async () => { await post({ op: "push_unsubscribe", subscription: st.sub.toJSON() }).catch(() => {}); await st.sub.unsubscribe(); localStorage.removeItem("shq:pushSync"); draw(); } }, "כיבוי במכשיר הזה"));
     } else {
       status.textContent = "ההתראות כבויות במכשיר הזה.";
       buttons.append(h("button", { class: "btn primary sm", onclick: async (e) => {
         e.currentTarget.disabled = true;
-        try {
-          if ((await Notification.requestPermission()) !== "granted") { draw(); return; }
-          const { publicKey } = await post({ op: "push_key" });
-          const sub = await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
-          await post({ op: "push_subscribe", subscription: sub.toJSON() });
-          toast("ההתראות הופעלו");
-        } catch (x) { toast(x.message, { bad: true }); }
+        try { if (await enablePush()) { toast("ההתראות הופעלו"); haptic(12); } } catch (x) { toast(x.message, { bad: true }); }
         draw();
-      } }, "הפעלת התראות"));
+      } }, icon("bell", "sm"), "הפעלת התראות בטלפון"));
     }
   };
   draw();
-  const install = isStandalone() ? h("p", { class: "small" }, "האפליקציה מותקנת ופתוחה ממסך הבית.")
-    : isIOS() ? h("ol", { class: "small" }, h("li", {}, "לפתוח את האתר ב-Safari."), h("li", {}, "ללחוץ על כפתור השיתוף."), h("li", {}, "לבחור \"הוספה למסך הבית\"."), h("li", {}, "לפתוח את Store HQ מהאייקון."))
-      : h("div", { class: "stack" }, INSTALL_PROMPT ? h("button", { class: "btn primary sm", onclick: async () => { INSTALL_PROMPT.prompt(); await INSTALL_PROMPT.userChoice.catch(() => {}); INSTALL_PROMPT = null; route(); } }, "התקנה כאפליקציה") : null,
+  const install = isStandalone() ? h("p", { class: "small muted" }, "האפליקציה מותקנת ופתוחה ממסך הבית.")
+    : isIOS() ? h("ol", { class: "small steps-list" }, h("li", {}, "לפתוח את האתר ב-Safari."), h("li", {}, "ללחוץ על כפתור השיתוף ", icon("share", "sm"), "."), h("li", {}, "לבחור \"הוספה למסך הבית\"."), h("li", {}, "לפתוח את Store HQ מהאייקון ולהפעיל כאן התראות."))
+      : h("div", { class: "stack" }, INSTALL_PROMPT ? h("button", { class: "btn primary sm", onclick: async () => { INSTALL_PROMPT.prompt(); await INSTALL_PROMPT.userChoice.catch(() => {}); INSTALL_PROMPT = null; route({ quiet: true }); } }, "התקנה כאפליקציה") : null,
         h("p", { class: "small muted" }, "ב-Chrome: תפריט ⋮ ← \"התקנת אפליקציה\"."));
-  return h("div", { class: "card" }, h("div", { class: "card-head" }, icon("phone"), h("h3", {}, "האפליקציה בטלפון")), h("div", { class: "card-body stack" }, install, h("b", { class: "small" }, "התראות"), status, buttons));
+  return h("div", { class: "card" }, h("div", { class: "card-head" }, icon("phone"), h("h3", {}, "המכשיר הזה")), h("div", { class: "card-body stack" }, install, h("b", { class: "small" }, "התראות לטלפון"), status, buttons,
+    opts.prefs ? h("a", { class: "btn sm block", href: "#inbox", onclick: (e) => { e.preventDefault(); notifPrefsSheet(); } }, icon("gear", "sm"), "מה יגיע אליי ומתי") : null));
 }
+const phoneBox = () => deviceBox({ prefs: true });
+
+// ---------- notifications ----------
+const KIND_ICON = { approval: "checkc", supplier_reply: "factory", order: "truck", agent_failed: "alert", agent_result: "bot", assistant: "spark", task: "list" };
+const KIND_SHORT = { approval: "אישורים", supplier_reply: "ספקים", order: "הזמנות", agent_failed: "תקלות", agent_result: "סוכנים", assistant: "העוזר", task: "משימות" };
+async function viewInbox() {
+  CURRENT = { view: "inbox" };
+  const r = await get("notifs");
+  PULSE.unread = r.unread; paintBadges();
+  let filter = sessionStorage.getItem("f:inbox") || "";
+  const items = r.items;
+  const list = h("div", { class: "inbox" });
+  const chips = h("div", { class: "chips", role: "tablist" });
+  const open = async (x, el) => {
+    if (!x.read) { x.read = true; el.classList.remove("unread"); post({ op: "notif_read", ids: [x.id] }).then((q) => { PULSE.unread = q.unread; paintBadges(); }).catch(() => {}); }
+    const hash = (x.url || "").replace(/^\//, "");
+    if (hash.startsWith("#") && hash !== location.hash) location.hash = hash.slice(1);
+  };
+  const row = (x) => {
+    const el = h("a", { class: `notif k-${x.kind} ${x.read ? "" : "unread"}`, href: (x.url || "#inbox").replace(/^\//, ""), onclick: (e) => { e.preventDefault(); open(x, el); } },
+      h("span", { class: "avatar" }, icon(KIND_ICON[x.kind] || "bell")),
+      h("div", { class: "grow" }, h("div", { class: "row-flex top" }, h("b", { dir: "auto", class: "grow" }, x.title), h("span", { class: "xs faint when" }, ago(x.at))),
+        x.body ? h("div", { class: "small muted body", dir: "auto" }, x.body) : null,
+        h("div", { class: "xs faint" }, KIND_SHORT[x.kind] || "")),
+      h("span", { class: "dot", "aria-label": x.read ? "" : "לא נקרא" }));
+    // Swipe sideways to mark read / unread.
+    swipeRow(el, () => { x.read = !x.read; el.classList.toggle("unread", !x.read); post({ op: "notif_read", ids: [x.id], read: x.read }).then((q) => { PULSE.unread = q.unread; paintBadges(); draw(); }).catch(() => {}); }, x.read ? "לא נקרא" : "נקרא");
+    return el;
+  };
+  const draw = () => {
+    const kinds = [...new Set(items.map((x) => x.kind))];
+    const unreadN = items.filter((x) => !x.read).length;
+    const chip = (val, text, n) => h("button", { class: `chip ${filter === val ? "on" : ""}`, role: "tab", "aria-selected": filter === val ? "true" : "false", onclick: () => { filter = val; sessionStorage.setItem("f:inbox", val); draw(); } }, text, n != null ? h("span", { class: "n" }, n) : null);
+    chips.replaceChildren(chip("", "הכל", items.length), chip("unread", "לא נקראו", unreadN), ...kinds.map((k) => chip(k, KIND_SHORT[k] || k, items.filter((x) => x.kind === k).length)));
+    const rows = items.filter((x) => !filter || (filter === "unread" ? !x.read : x.kind === filter));
+    const out = [];
+    let g = null;
+    for (const x of rows) { const d = dayGroup(x.at); if (d !== g) { g = d; out.push(h("div", { class: "grp" }, d)); } out.push(row(x)); }
+    list.replaceChildren(...(out.length ? out : [h("div", { class: "card empty good" }, icon("bell"), h("b", {}, filter === "unread" ? "קראת הכל" : "אין התראות עדיין"), h("span", { class: "small" }, "כאן יופיעו אישורים, תשובות מספקים, הזמנות, תקלות ותוצאות של סוכנים."))]));
+  };
+  draw();
+  const st = await pushState().catch(() => ({ supported: false }));
+  const nudge = st.supported && st.permission === "default" ? h("div", { class: "banner info" }, icon("bell"), h("div", { class: "grow" }, h("p", {}, "רוצה לקבל את אלה גם כהתראה בטלפון?"), h("button", { class: "btn primary sm mt", onclick: async () => { try { if (await enablePush()) { toast("ההתראות הופעלו"); route({ quiet: true }); } } catch (x) { toast(x.message, { bad: true }); } } }, "הפעלה")))
+    : !st.supported && isIOS() && !isStandalone() ? h("div", { class: "banner info" }, icon("phone"), h("p", {}, "להתראות באייפון: שיתוף ← \"הוספה למסך הבית\", ופותחים את Store HQ משם.")) : null;
+  return [
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "התראות"), h("div", { class: "sub" }, r.unread ? `${r.unread} לא נקראו` : "הכל נקרא")),
+      r.unread ? h("button", { class: "btn sm", onclick: async () => { await post({ op: "notif_read", all: true }); haptic(); route({ quiet: true }); pulse(); } }, icon("check", "sm"), "לסמן הכל כנקרא") : null,
+      h("button", { class: "btn ghost icon", "aria-label": "הגדרות התראות", title: "הגדרות התראות", onclick: () => notifPrefsSheet() }, icon("gear"))),
+    nudge, h("div", { class: "toolbar" }, chips), list,
+    items.some((x) => x.read) ? h("button", { class: "link-btn small center", onclick: async () => { await post({ op: "notif_clear" }); route({ quiet: true }); } }, "לנקות את מה שנקרא") : null,
+  ];
+}
+// Swipe a row sideways for its quick action (with a label under it), like a phone's mail app.
+function swipeRow(el, action, text) {
+  let x0 = null, y0 = 0, dx = 0, locked = null;
+  el.classList.add("swipe");
+  el.append(h("span", { class: "swipe-label s", "aria-hidden": "true" }, text), h("span", { class: "swipe-label e", "aria-hidden": "true" }, text));
+  el.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; locked = null; }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (x0 == null) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (locked == null && (Math.abs(mx) > 8 || Math.abs(my) > 8)) locked = Math.abs(mx) > Math.abs(my) ? "x" : "y";
+    if (locked !== "x") return;
+    dx = mx; el.style.transform = `translateX(${dx}px)`; el.classList.toggle("armed", Math.abs(dx) > 90);
+  }, { passive: true });
+  const end = (e) => {
+    if (x0 == null) return;
+    const fire = locked === "x" && Math.abs(dx) > 90;
+    el.style.transform = ""; el.classList.remove("armed"); x0 = null;
+    if (locked === "x" && Math.abs(dx) > 8) { el.addEventListener("click", (c) => { c.preventDefault(); c.stopImmediatePropagation(); }, { capture: true, once: true }); }
+    if (fire) { haptic(10); action(); }
+  };
+  el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
+}
+// What reaches me and how: per kind (in the app / on the phone), quiet hours, this device.
+async function notifPrefsSheet() {
+  const r = await get("notif_prefs");
+  const p = r.prefs;
+  const save = async (patch) => { try { await post({ op: "notif_prefs", ...patch }); } catch (e) { toast(e.message, { bad: true }); } };
+  const sw = (on, label, fn) => { const b = h("button", { class: `switch ${on ? "on" : ""}`, role: "switch", "aria-checked": on ? "true" : "false", "aria-label": label, onclick: () => { const v = b.getAttribute("aria-checked") !== "true"; b.classList.toggle("on", v); b.setAttribute("aria-checked", v ? "true" : "false"); haptic(5); fn(v); } }); return b; };
+  const kinds = Object.entries(r.kinds).filter(([k, d]) => !d.admins || ME.admin);
+  const rows = kinds.map(([k, d]) => h("div", { class: "pref-row" },
+    h("span", { class: "avatar" }, icon(KIND_ICON[k] || "bell")),
+    h("div", { class: "grow" }, h("b", {}, d.label), h("div", { class: "xs muted" }, d.note)),
+    h("label", { class: "pref-sw" }, h("span", { class: "xs" }, "באפליקציה"), sw(p.kinds[k].inapp, `${d.label} באפליקציה`, (v) => save({ kinds: { [k]: { inapp: v } } }))),
+    h("label", { class: "pref-sw" }, h("span", { class: "xs" }, "בטלפון"), sw(p.kinds[k].push, `${d.label} בטלפון`, (v) => save({ kinds: { [k]: { push: v } } })))));
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  const sel = (val, key) => h("select", { "aria-label": key === "from" ? "משעה" : "עד שעה", onchange: (e) => save({ quiet: { [key]: Number(e.target.value) } }) }, hours.map((x) => h("option", { value: String(x), selected: x === val }, `${String(x).padStart(2, "0")}:00`)));
+  const quiet = h("div", { class: "card pad stack" }, h("div", { class: "row-flex" }, h("div", { class: "grow" }, h("b", {}, "שעות שקט"), h("div", { class: "xs muted" }, "בשעות האלה הטלפון לא מצלצל. הכל עדיין נכנס למרכז ההתראות.")), sw(p.quiet.on, "שעות שקט", (v) => save({ quiet: { on: v } }))),
+    h("div", { class: "row-flex small" }, "מ-", sel(p.quiet.from, "from"), "עד", sel(p.quiet.to, "to"), h("span", { class: "faint" }, "(שעון ישראל)")));
+  sheet({ kicker: [icon("bell", "sm"), "התראות"], title: "מה יגיע אליי ומתי", cls: "prefs",
+    body: h("div", { class: "stack-lg" }, h("div", { class: "card" }, h("div", { class: "card-body stack prefs-list" }, rows)), quiet, deviceBox(),
+      h("p", { class: "xs muted" }, `${r.devices.length ? `${r.devices.length} מכשירים שלך מקבלים התראות.` : "אף מכשיר שלך עוד לא מקבל התראות."} באייפון ההתראות מגיעות רק לאפליקציה שעל מסך הבית.`)) });
+}
+
 // ---------- the team (admins) ----------
 const ROLE_NOTE = { admin: "כל ההרשאות, כמו הבעלים: אישורים, מחיקה, סוכנים, חיבורי Claude וניהול משתמשים.", member: "עובד/ת בכל המסכים, עם העוזר ועם Claude. לא מחליט/ה על אישורים, לא מוחק/ת, לא מתקין/ה סוכנים ולא מנהל/ת משתמשים." };
 function roleSeg(cur, disabled) {
@@ -1489,16 +1940,25 @@ async function viewSettings() {
 }
 
 // ---------- router ----------
+// route({ quiet }): quiet keeps the current screen while the new one loads (a refresh after a change, pull to refresh,
+// fresh data arriving), so nothing jumps; otherwise a skeleton shows at once.
 let ROUTING = 0;
-async function route() {
+async function route(o = {}) {
   const [view, id] = (location.hash.slice(1) || "overview").split("/");
   const n = ++ROUTING;
-  const main = shell(view);
-  if (view !== "ask") CURRENT = { view, type: SCHEMA.types[view] ? view : null, id: id || null };
+  pulse({ soft: true });
+  const quiet = o.quiet && document.getElementById("main") && $root.dataset.view === view;
+  const scroll = window.scrollY;
+  // A link straight to a record opens the list with the record on top, so closing the record lands on the list.
+  if (id && (SCHEMA.types[view] || view === "agent" || view === "run")) history.replaceState(null, "", `#${view === "agent" || view === "run" ? "agents" : view}`);
+  const main = quiet ? document.getElementById("main") : shell(view);
+  $root.dataset.view = view;
+  if (view !== "ask") CURRENT = { view, type: SCHEMA.types[view] ? view : null, id: null };
   let content;
   try {
     if (view === "overview" || !view) content = await viewOverview();
-    else if (view === "ask") content = viewAsk();
+    else if (view === "ask") content = viewAsk(id);
+    else if (view === "inbox") content = await viewInbox();
     else if (view === "agents") content = await viewAgents();
     else if (view === "settings") content = await viewSettings();
     else if (view === "users") content = await viewUsers();
@@ -1507,18 +1967,134 @@ async function route() {
     else content = await viewOverview();
   } catch (e) {
     if (e.message === "signed_out") return;
-    content = h("div", { class: "card empty" }, icon("alert"), h("b", {}, "משהו לא נטען"), h("p", { class: "small" }, e.message), h("button", { class: "btn sm", onclick: () => route() }, "לנסות שוב"));
+    content = h("div", { class: "card empty" }, icon(navigator.onLine ? "alert" : "wifioff"), h("b", {}, navigator.onLine ? "משהו לא נטען" : "אין חיבור, ואין עותק שמור של המסך הזה"), h("p", { class: "small" }, navigator.onLine ? e.message : "המסך ייטען כשהחיבור יחזור."), h("button", { class: "btn sm", onclick: () => route() }, "לנסות שוב"));
   }
   if (n !== ROUTING) return;
-  main.replaceChildren(...[content].flat(Infinity).filter(Boolean));
-  if (view !== "ask") main.append(h("button", { class: "fab", "aria-label": "העוזר", title: "העוזר (מקש /)", onclick: () => openAssistant() }, icon("spark")));
-  // refresh nav counts after the view knows them
-  const side = $root.querySelector("nav.side");
-  if (side && view !== "overview") { /* counts already from last overview */ }
+  const paint = () => {
+    main.replaceChildren(...[content].flat(Infinity).filter(Boolean));
+    if (view !== "ask") main.append(h("button", { class: "fab", "aria-label": "העוזר", title: "העוזר (מקש /)", onclick: () => openAssistant() }, icon("spark")));
+    if (quiet) window.scrollTo(0, scroll);
+  };
+  if (!quiet && document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(paint); else paint();
+  paintBadges();
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !SHEETS.length && !/input|textarea|select/i.test(document.activeElement.tagName)) { e.preventDefault(); openAssistant(); }
 });
+
+// The browser's history: back closes the sheet on top; anything else is a new screen.
+let LAST_POP = 0;
+function onPop(e) {
+  LAST_POP = performance.now();
+  if (SKIP_NAV > 0) { SKIP_NAV--; const f = AFTER_NAV.shift(); if (f) f(); return; }
+  const top = SHEETS[SHEETS.length - 1];
+  const n = e.state && e.state.shq === "sheet" ? e.state.n : 0;
+  if (top && top.seq > n && location.href === top.prevHref) { top.close(false, true); return; }
+  closeAllSheets(); route();
+}
+function onHash() { if (performance.now() - LAST_POP < 400) return; closeAllSheets(); route(); }
+function closeAllSheets() { for (const sh of [...SHEETS].reverse()) sh.close(true, true); }
+
+// ---------- the pulse: badges, new notifications, approvals, while the app is open ----------
+let PULSE_TIMER = null, PULSE_BUSY = false;
+let PULSE_LAST = 0;
+async function pulse(o = {}) {
+  if (PULSE_BUSY || document.hidden || !ME) return;
+  if (o.soft && Date.now() - PULSE_LAST < 15000) return;
+  PULSE_BUSY = true; PULSE_LAST = Date.now();
+  try {
+    const was = PULSE.unread;
+    const p = await get("pulse");
+    PULSE = p; paintBadges();
+    if (p.unread > was && was !== null) announce(p.unread - was);
+  } catch {} finally { PULSE_BUSY = false; }
+}
+// A new notification while the app is open: a banner at the top, like the phone's own.
+async function announce(n) {
+  const { items } = await get("notifs", { limit: n }).catch(() => ({ items: [] }));
+  const x = items.find((i) => !i.read);
+  if (!x || $root.dataset.view === "inbox") { if ($root.dataset.view === "inbox") route({ quiet: true }); return; }
+  const el = h("a", { class: `heads-up k-${x.kind}`, href: x.url.replace(/^\//, "") || "#inbox", onclick: async () => { el.remove(); await post({ op: "notif_read", ids: [x.id] }).catch(() => {}); pulse(); } },
+    h("span", { class: "avatar" }, icon(KIND_ICON[x.kind] || "bell")), h("div", { class: "grow" }, h("b", { dir: "auto" }, x.title), x.body ? h("span", { class: "small", dir: "auto" }, x.body) : null));
+  document.body.append(el);
+  haptic(12);
+  requestAnimationFrame(() => el.classList.add("in"));
+  let y0 = null;
+  el.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener("touchmove", (e) => { if (y0 != null && e.touches[0].clientY < y0 - 20) el.remove(); }, { passive: true });
+  setTimeout(() => { el.classList.remove("in"); setTimeout(() => el.remove(), 300); }, 6000);
+}
+function startPulse() {
+  clearInterval(PULSE_TIMER);
+  PULSE_TIMER = setInterval(pulse, 45000);
+  pulse();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && ME) { pulse(); syncPush(); } });
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", (e) => {
+  const d = e.data || {};
+  if (d.op === "push") pulse();
+  if (d.op === "nav" && d.url) { const u = new URL(d.url, location.origin); if (u.hash && u.hash !== location.hash) location.hash = u.hash.slice(1); else if (u.hash) route(); }
+});
+
+// ---------- offline ----------
+let FROM_CACHE = null; // when the last answer came from the device's copy: its time
+function paintOffline() {
+  const bar = document.querySelector(".offline-bar");
+  if (!bar) return;
+  const off = !navigator.onLine || FROM_CACHE;
+  bar.classList.toggle("hide", !off);
+  bar.lastChild.textContent = !navigator.onLine ? "אין חיבור. מוצג מה שנשמר במכשיר." : FROM_CACHE ? `השרת לא ענה. מוצג עותק מ${ago(FROM_CACHE)}.` : "";
+}
+window.addEventListener("online", () => { FROM_CACHE = null; paintOffline(); route({ quiet: true }); pulse(); });
+window.addEventListener("offline", paintOffline);
+
+// ---------- gestures ----------
+// Swipe in from the right edge (the start side in Hebrew) goes back, as in native apps; the installed app has no browser
+// back button. Pull down at the top of a screen refreshes it.
+(function gestures() {
+  let sx = null, sy = 0, edge = false, pull = null, ind = null;
+  document.addEventListener("touchstart", (e) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    sx = t.clientX; sy = t.clientY;
+    edge = t.clientX > window.innerWidth - 22 || t.clientX < 22;
+    pull = !SHEETS.length && window.scrollY <= 0 && document.getElementById("main") && !e.target.closest("textarea, input, .chat, .composer") ? t.clientY : null;
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    if (pull == null) return;
+    const dy = e.touches[0].clientY - pull;
+    if (dy <= 0 || window.scrollY > 0) return;
+    if (!ind) { ind = h("div", { class: "ptr" }, icon("refresh")); document.body.append(ind); }
+    const d = Math.min(dy * 0.5, 90);
+    ind.style.transform = `translateY(${d}px) rotate(${d * 4}deg)`;
+    ind.classList.toggle("ready", d >= 64);
+  }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    const t = e.changedTouches[0];
+    if (edge && sx != null) {
+      const dx = sx > window.innerWidth / 2 ? sx - t.clientX : t.clientX - sx;
+      if (dx > 70 && Math.abs(t.clientY - sy) < 60) {
+        haptic(6);
+        if (SHEETS.length) SHEETS[SHEETS.length - 1].close();
+        else if (history.length > 1 && location.hash && location.hash !== "#overview") history.back();
+      }
+    }
+    if (ind) {
+      const ready = ind.classList.contains("ready");
+      const el = ind; ind = null;
+      if (ready) { el.classList.add("spin-it"); haptic(10); Promise.all([route({ quiet: true }), pulse()]).finally(() => el.remove()); } else el.remove();
+    }
+    sx = null; pull = null; edge = false;
+  });
+})();
+
+// The keyboard on a phone covers the bottom of the screen without resizing it: --kb is its height, so the assistant's
+// composer and sheets stay above it.
+if (window.visualViewport) {
+  const kb = () => { const v = window.visualViewport; const k = Math.max(0, window.innerHeight - v.height - v.offsetTop); document.documentElement.style.setProperty("--kb", `${Math.round(k)}px`); document.body.classList.toggle("kb-open", k > 80); };
+  window.visualViewport.addEventListener("resize", kb); window.visualViewport.addEventListener("scroll", kb);
+}
+
 async function boot(to) {
   try {
     if (location.hash.startsWith("#invite/")) return showInvite(location.hash.slice(8));
@@ -1526,10 +2102,13 @@ async function boot(to) {
     ME = SCHEMA.me;
     OV = await get("overview");
     COUNTS = OV.counts;
-    PENDING = (OV.approvals_pending || []).length;
-    if (to) location.hash = to;
-    window.onhashchange = () => { while (SHEETS.length) SHEETS[SHEETS.length - 1].close(true); route(); };
+    PULSE.approvals = PENDING = (OV.approvals_pending || []).length;
+    if (to) history.replaceState(null, "", `#${to}`);
+    window.onhashchange = onHash;
+    window.onpopstate = onPop;
     route();
-  } catch (e) { if (e.message !== "signed_out") $root.replaceChildren(h("div", { class: "login" }, h("div", { class: "card empty" }, icon("alert"), h("b", {}, "לא הצלחתי להתחבר לשרת"), h("p", { class: "small" }, e.message), h("button", { class: "btn", onclick: () => boot() }, "לנסות שוב")))); }
+    startPulse();
+    syncPush();
+  } catch (e) { if (e.message !== "signed_out") $root.replaceChildren(h("div", { class: "login" }, h("div", { class: "card empty" }, icon(navigator.onLine ? "alert" : "wifioff"), h("b", {}, navigator.onLine ? "לא הצלחתי להתחבר לשרת" : "אין חיבור לאינטרנט"), h("p", { class: "small" }, navigator.onLine ? e.message : "Store HQ ייפתח כשהחיבור יחזור."), h("button", { class: "btn", onclick: () => boot() }, "לנסות שוב")))); }
 }
 boot();

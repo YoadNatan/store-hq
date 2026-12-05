@@ -280,7 +280,7 @@ async function runAgent(agent, opts) {
   const a = await M.get("agent", agent.id);
   if (a) await S.hset("rec:agent", a.id, { ...a, last_run: run.started, last_status: run.status });
   await S.push("log", { at: new Date().toISOString(), by: `agent:${agent.id}`, type: "run", id: run.id, action: run.status, title: agent.name });
-  if (run.status === "failed" && o.trigger === "schedule") await require("./push.js").notify({ title: `הסוכן "${agent.name}" נכשל`, body: String(run.summary || "").slice(0, 200), url: "/#agents", tag: `run-${agent.id}` });
+  await require("./notify.js").onRun(agent, run, o.trigger);
   return run;
 }
 

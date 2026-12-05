@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 process.env.SHQ_DEV = process.env.SHQ_DEV || "1";
 const require = createRequire(import.meta.url);
+if (process.env.SHQ_FAKE_CLAUDE) require("../api/_lib/agents.js").anthropic = () => require("./fake-claude.js").client;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const vercel = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8"));
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png", ".webmanifest": "application/manifest+json" };
