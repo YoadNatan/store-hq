@@ -15,18 +15,7 @@ const T = require("./_lib/tools.js");
 const I = require("./_lib/integrations.js");
 const O = require("./_lib/oauth.js");
 const AG = require("./_lib/agents.js");
-const S = require("./_lib/store.js");
-const SEED = require("./_lib/seed.js");
-
-// The project's opening data goes in once, the first time the owner opens the app (seed.js).
-async function ensureSeed() {
-  const done = await S.hget("cfg", "seeded");
-  if (done && done.version >= SEED.VERSION) return null;
-  const r = await M.importRecords(SEED.ITEMS, "import");
-  await S.hset("cfg", "seeded", { version: SEED.VERSION, at: new Date().toISOString(), created: r.created, updated: r.updated, errors: r.errors.length });
-  if (r.errors.length) console.error("seed errors:", JSON.stringify(r.errors).slice(0, 500));
-  return r;
-}
+const { ensureSeed } = require("./_lib/seed.js");
 
 module.exports = async (req, res) => {
   const who = A.requireOwner(req, res);
@@ -36,7 +25,7 @@ module.exports = async (req, res) => {
       const q = H.query(req);
       switch (q.op) {
         case "schema": {
-          if (H.env("SHQ_NO_SEED") !== "1") await ensureSeed();
+          await ensureSeed();
           const types = Object.fromEntries(Object.entries(M.TYPES).map(([k, t]) => [k, { label: t.label, one: t.one, list: t.list, note: t.note || "", readOnly: !!t.readOnly, fields: t.fields }]));
           return H.send(res, 200, { types, integrations: I.status(), mcp_url: `${H.siteOf(req)}/api/mcp`, grants: await O.grants(), templates: AG.TEMPLATES.map(({ key, name, schedule }) => ({ key, name, schedule })), weights: await M.weights() });
         }

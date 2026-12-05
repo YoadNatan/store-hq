@@ -109,4 +109,24 @@ const ITEMS = [
   { type: "task", fields: { title: "לחבר את Store HQ ל-Claude כ-Connector", area: "ops", status: "todo" } },
 ];
 
-module.exports = { VERSION, ITEMS };
+// Imports the opening data when this deployment hasn't yet (or has an older version). Called wherever the app is
+// first reached: the page (api/app.js), Claude's connector (api/mcp.js) and the clock (api/tick.js). Costs one store
+// read once done.
+async function ensureSeed() {
+  if ((process.env.SHQ_NO_SEED || "") === "1") return null;
+  const S = require("./store.js");
+  const M = require("./model.js");
+  const done = await S.hget("cfg", "seeded");
+  if (done && done.version >= VERSION) return null;
+  if (!(await S.claim("lock:seed", { at: Date.now() }, 120))) return null;
+  try {
+    const r = await M.importRecords(ITEMS, "import");
+    await S.hset("cfg", "seeded", { version: VERSION, at: new Date().toISOString(), created: r.created, updated: r.updated, errors: r.errors.length });
+    if (r.errors.length) console.error("seed errors:", JSON.stringify(r.errors).slice(0, 500));
+    return r;
+  } finally {
+    await S.del("lock:seed");
+  }
+}
+
+module.exports = { VERSION, ITEMS, ensureSeed };

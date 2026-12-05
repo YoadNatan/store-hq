@@ -11,6 +11,7 @@ module.exports = async (req, res) => {
   if (!(secret ? H.same(auth, `Bearer ${secret}`) : A.dev())) return H.send(res, 401, { error: "unauthorized" });
   try {
     const t0 = Date.now();
+    await require("./_lib/seed.js").ensureSeed();
     const r = await AG.tick(250000);
     return H.send(res, 200, { ok: true, ...r, ms: Date.now() - t0 });
   } catch (e) {

@@ -77,6 +77,7 @@ module.exports = async (req, res) => {
     if (req.method !== "POST") return H.send(res, 405, err(null, -32000, "POST only (no event stream, no sessions)."), { Allow: "POST" });
     const who = await O.bearer(req);
     if (who.error) return O.challenge(req, res, who.error === "invalid");
+    await require("./_lib/seed.js").ensureSeed();
     let body;
     try { body = await H.readJson(req); } catch { return H.send(res, 400, err(null, -32700, "Parse error.")); }
     const batch = Array.isArray(body);
