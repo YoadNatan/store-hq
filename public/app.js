@@ -409,15 +409,18 @@ async function showInvite(token) {
 }
 
 // ---------- navigation ----------
-const NAV = [
-  { items: [["overview", "היום", "home"], ["phases", "שלבים", "flag"], ["inbox", "התראות", "bell"], ["ask", "העוזר", "spark"]] },
-  { group: "מחכה לי", items: [["approval", "אישורים", "checkc"], ["action", "מוכן לביצוע", "send"], ["task", "משימות", "list"]] },
-  { group: "מחקר", items: [["research", "מחקר ונתונים", "chart"], ["problem", "בעיות וכאבים", "target"], ["competitor", "מתחרים", "eye"], ["hook", "ספריית הוקים", "hook"]] },
-  { group: "מוצר ומותג", items: [["product", "מוצרים", "box"], ["supplier", "ספקים", "factory"], ["brand", "מותגים וחנויות", "store"], ["creative", "קריאייטיב", "image"]] },
-  { group: "שיווק ומכירות", items: [["experiment", "ניסויים", "flask"], ["campaign", "קמפיינים", "mega"], ["order", "הזמנות", "truck"], ["finance", "כספים", "wallet"]] },
-  { group: "המערכת", items: [["learning", "לקחים", "bulb"], ["agents", "סוכנים", "bot"], ["users", "משתמשים", "users"], ["settings", "הגדרות", "gear"]] },
+// Five areas, by the kind of work. Each area's screens are one tap apart (the strip under the top bar on phones, the
+// side menu on computers). Items: [view, short name for the strip, icon, full title].
+const SECTIONS = [
+  { key: "today", label: "היום", icon: "home", items: [["overview", "סקירה", "home", "היום"], ["approval", "אישורים", "checkc", "אישורים"], ["action", "מוכן לך", "send", "מוכן לביצוע"], ["task", "משימות", "list", "משימות"], ["phases", "שלבים", "flag", "שלבים"]] },
+  { key: "research", label: "מחקר", icon: "chart", items: [["research", "נתונים", "chart", "מחקר ונתונים"], ["problem", "כאבים", "target", "בעיות וכאבים"], ["competitor", "מתחרים", "eye", "מתחרים"], ["hook", "הוקים", "hook", "ספריית הוקים"]] },
+  { key: "product", label: "מוצרים", icon: "box", items: [["product", "מוצרים", "box", "מוצרים"], ["supplier", "ספקים", "factory", "ספקים"], ["creative", "קריאייטיב", "image", "קריאייטיב"], ["brand", "חנות", "store", "מותגים וחנויות"]] },
+  { key: "sales", label: "מכירות", icon: "mega", items: [["experiment", "ניסויים", "flask", "ניסויים"], ["campaign", "קמפיינים", "mega", "קמפיינים"], ["order", "הזמנות", "truck", "הזמנות"], ["finance", "כספים", "wallet", "כספים"]] },
+  { key: "system", label: "המערכת", icon: "gear", items: [["inbox", "התראות", "bell", "התראות"], ["agents", "סוכנים", "bot", "סוכנים"], ["learning", "לקחים", "bulb", "לקחים"], ["users", "משתמשים", "users", "משתמשים"], ["settings", "הגדרות", "gear", "הגדרות"]] },
 ];
-const VIEW_TITLE = Object.fromEntries(NAV.flatMap((g) => g.items.map(([v, t]) => [v, t])));
+const NAV = SECTIONS.map((g) => ({ group: g.label, key: g.key, items: g.items.map(([v, , i, t]) => [v, t, i]) }));
+const sectionOf = (view) => SECTIONS.find((g) => g.items.some(([v]) => v === (view === "agent" || view === "run" ? "agents" : view))) || null;
+const VIEW_TITLE = { ...Object.fromEntries(NAV.flatMap((g) => g.items.map(([v, t]) => [v, t]))), ask: "העוזר" };
 const ICON_OF = Object.fromEntries(NAV.flatMap((g) => g.items.map(([v, , i]) => [v, i])));
 ICON_OF.run = "bot"; ICON_OF.agent = "bot";
 
@@ -467,24 +470,38 @@ function shell(view) {
   const side = h("nav", { class: "side", "aria-label": "ניווט" },
     h("div", { class: "brand" }, h("span", { class: "brandmark" }, "HQ"), "Store HQ"),
     searchBox(),
-    NAV.map((g) => [g.group ? h("div", { class: "grp" }, g.group) : h("div", { class: "grp", "aria-hidden": "true" }, ""),
+    h("a", { href: "#ask", class: view === "ask" ? "on ask-link" : "ask-link" }, icon("spark"), h("span", {}, "העוזר")),
+    NAV.map((g) => [h("div", { class: "grp" }, g.group),
       g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: on(v) ? "on" : "", "aria-current": on(v) ? "page" : null }, icon(i), h("span", {}, t),
         v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : count(v) ? h("span", { class: "n" }, count(v)) : null))]),
     h("div", { class: "foot" }, h("a", { href: "#settings", class: "me" }, icon("user"), h("span", {}, ME.name), h("span", { class: "n" }, ME.owner ? "בעלים" : SCHEMA.roles[ME.role] || "")), h("a", { href: "#", onclick: (e) => { e.preventDefault(); signOut(); } }, icon("logout"), h("span", {}, "יציאה"))));
   const title = VIEW_TITLE[view] || (SCHEMA.types[view] ? SCHEMA.types[view].label : "Store HQ");
-  const top = h("header", { class: "topbar" }, h("span", { class: "brandmark", "aria-hidden": "true" }, "HQ"), h("h1", {}, title),
+  const sec = sectionOf(view);
+  const top = h("header", { class: "topbar" }, h("button", { class: "brandmark menu-btn", "aria-label": "כל המסכים", title: "כל המסכים", onclick: () => { haptic(5); openMenuSheet(); } }, "HQ"), h("h1", {}, title),
     h("button", { class: "btn ghost icon", "aria-label": "חיפוש", onclick: openSearchSheet }, icon("search")),
     h("a", { class: `btn ghost icon bell${view === "inbox" ? " on" : ""}`, href: "#inbox", "aria-label": "התראות" }, icon("bell"), badge("unread")));
-  const tab = (v, text, ic, b) => h("a", { href: `#${v}`, class: `tab${on(v) ? " on" : ""}`, "aria-current": on(v) ? "page" : null, onclick: () => haptic(5) }, icon(ic), h("span", {}, text), b || null);
-  const inMore = !["overview", "approval", "task", "ask", "inbox"].includes(view);
+  // the area's screens, one tap apart (phones and tablets)
+  const sub = sec && sec.items.filter(navOk).length > 1 ? h("nav", { class: "subnav", "aria-label": sec.label }, sec.items.filter(navOk).map(([v, short, i]) =>
+    h("a", { href: `#${v}`, class: `sub${on(v) ? " on" : ""}`, "aria-current": on(v) ? "page" : null, onclick: () => haptic(4) }, short,
+      v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : null))) : null;
+  if (sub) top.append(sub);
+  if (sub) setTimeout(() => { const el = sub.querySelector(".on"); if (el) el.scrollIntoView({ inline: "center", block: "nearest" }); });
+  // A tab goes back to the screen last open in its area; tapping the open area's tab goes to its first screen.
+  const tab = (g, b) => {
+    const cur = sec && sec.key === g.key;
+    const last = localStorage.getItem(`shq:last:${g.key}`);
+    const target = cur ? g.items[0][0] : last && g.items.some(([v]) => v === last) ? last : g.items[0][0];
+    return h("a", { href: `#${target}`, class: `tab${cur ? " on" : ""}`, "aria-current": cur ? "page" : null, onclick: () => haptic(5) }, icon(g.icon), h("span", {}, g.label), b || null);
+  };
+  const S_ = Object.fromEntries(SECTIONS.map((g) => [g.key, g]));
   const tabs = h("nav", { class: "tabbar", "aria-label": "ניווט ראשי" },
-    tab("overview", "היום", "home"), tab("approval", "אישורים", "checkc", badge("approvals")),
+    tab(S_.today, badge("approvals")), tab(S_.research),
     h("button", { class: `tab ask-tab${view === "ask" ? " on" : ""}`, "aria-label": "העוזר", onclick: () => { haptic(5); openAssistant(); } }, h("span", { class: "ask-dot" }, icon("spark")), h("span", {}, "העוזר")),
-    tab("task", "משימות", "list"),
-    h("button", { class: `tab${inMore ? " on" : ""}`, onclick: openMenuSheet }, icon("grid"), h("span", {}, "עוד")));
+    tab(S_.product), tab(S_.sales));
+  if (sec) localStorage.setItem(`shq:last:${sec.key}`, view === "agent" || view === "run" ? "agents" : view);
   const main = h("main", { id: "main" }, h("div", { class: "skel" }, h("i"), h("i"), h("i"), h("i")));
   const offline = h("div", { class: "offline-bar hide", role: "status" }, icon("wifioff", "sm"), h("span", {}, "אין חיבור. מוצג מה שנשמר במכשיר."));
-  $root.replaceChildren(h("div", { class: "app" }, side, h("div", { class: "content" }, top, offline, main), tabs));
+  $root.replaceChildren(h("div", { class: `app${sub ? " has-sub" : ""}` }, side, h("div", { class: "content" }, top, offline, main), tabs));
   window.onscroll = () => top.classList.toggle("scrolled", window.scrollY > 4);
   paintBadges(); paintOffline();
   return main;
@@ -497,9 +514,12 @@ async function signOut() {
   showLogin();
 }
 function openMenuSheet() {
-  const body = h("div", { class: "menu-sheet" }, h("div", { class: "grid" }, h("a", { href: "#inbox", class: "menu-item", onclick: (e) => { e.preventDefault(); m.go("#inbox"); } }, icon("bell"), "התראות", badge("unread")), h("a", { href: "#phases", class: "menu-item", onclick: (e) => { e.preventDefault(); m.go("#phases"); } }, icon("flag"), "שלבים"), h("a", { href: "#action", class: "menu-item", onclick: (e) => { e.preventDefault(); m.go("#action"); } }, icon("send"), "מוכן לביצוע", COUNTS.action ? h("span", { class: "n" }, COUNTS.action) : null)), NAV.slice(2).map((g) => [h("div", { class: "grp" }, g.group),
-    h("div", { class: "grid" }, g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: "menu-item", onclick: (e) => { e.preventDefault(); m.go(`#${v}`); } }, icon(i), t, COUNTS[v] ? h("span", { class: "n" }, COUNTS[v]) : null)))]),
-  h("div", { class: "grp" }, ""), h("a", { href: "#", class: "btn block", onclick: (e) => { e.preventDefault(); signOut(); } }, icon("logout"), "יציאה"));
+  const body = h("div", { class: "menu-sheet" },
+    h("a", { href: "#ask", class: "btn block primary", onclick: (e) => { e.preventDefault(); m.close(true).then(() => openAssistant()); } }, icon("spark"), "לשאול את העוזר"),
+    SECTIONS.map((g) => [h("div", { class: "grp" }, g.label),
+      h("div", { class: "grid" }, g.items.filter(navOk).map(([v, , i, t]) => h("a", { href: `#${v}`, class: "menu-item", onclick: (e) => { e.preventDefault(); m.go(`#${v}`); } }, icon(i), t,
+        v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : COUNTS[v] ? h("span", { class: "n" }, COUNTS[v]) : null)))]),
+    h("div", { class: "grp" }, ""), h("a", { href: "#", class: "btn block", onclick: (e) => { e.preventDefault(); signOut(); } }, icon("logout"), "יציאה"));
   const m = sheet({ title: "כל המסכים", body });
   paintBadges();
 }
