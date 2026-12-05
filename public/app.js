@@ -65,18 +65,34 @@ function showLogin(msg) {
 
 // ---------- layout ----------
 const ORDER = ["approval", "problem", "product", "hook", "creative", "experiment", "campaign", "order", "finance", "learning", "task"];
+let PENDING = 0;
 function layout(view, content) {
   const link = (v, text, count) => h("a", { href: `#${v}`, class: view === v ? "on" : "" }, h("span", {}, text), count != null ? h("span", { class: "count" }, count) : null);
-  const nav = h("nav", {}, h("h1", {}, "Store HQ"),
+  const nav = h("nav", { id: "nav" }, h("h1", {}, "Store HQ"),
     link("overview", "סקירה"),
     link("ask", "שאל את Claude"),
     h("div", { class: "sep" }),
-    ORDER.map((t) => link(t, SCHEMA.types[t].label, COUNTS[t])),
+    ORDER.map((t) => link(t, SCHEMA.types[t].label, t === "approval" && PENDING ? PENDING : COUNTS[t])),
     h("div", { class: "sep" }),
     link("agents", "סוכנים ואוטומציות", COUNTS.agent),
     link("settings", "חיבורים והגדרות"),
     h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("/api/session", { method: "DELETE" }); showLogin(); } }, "יציאה"));
-  $root.replaceChildren(h("div", { class: "layout" }, nav, h("main", {}, content)));
+  // Phones: a top bar and a bottom tab bar; "עוד" opens the full menu as a sheet.
+  const titles = { overview: "סקירה", ask: "שאל את Claude", agents: "סוכנים", settings: "הגדרות" };
+  const title = titles[view] || (SCHEMA.types[view] ? SCHEMA.types[view].label : "Store HQ");
+  const toggle = (open) => { nav.classList.toggle("open", open); shade.classList.toggle("open", open); };
+  const shade = h("div", { class: "shade", onclick: () => toggle(false) });
+  nav.addEventListener("click", (e) => { if (e.target.closest("a")) toggle(false); });
+  const tab = (v, text, icon, badge) => h("a", { href: `#${v}`, class: `tab${view === v ? " on" : ""}` }, h("span", { class: "ico", "aria-hidden": "true" }, icon), h("span", {}, text), badge ? h("span", { class: "badge" }, badge) : null);
+  const top = h("header", { class: "topbar" }, h("h1", {}, title), h("button", { class: "icon-btn", "aria-label": "רענון", onclick: () => route() }, "↻"));
+  const tabs = h("div", { class: "tabbar", role: "navigation" },
+    tab("overview", "סקירה", "◉"),
+    tab("approval", "אישורים", "✓", PENDING || null),
+    tab("ask", "Claude", "✦"),
+    tab("task", "משימות", "☰"),
+    h("a", { href: "#", class: "tab", onclick: (e) => { e.preventDefault(); toggle(!nav.classList.contains("open")); } }, h("span", { class: "ico", "aria-hidden": "true" }, "⋯"), h("span", {}, "עוד")));
+  $root.replaceChildren(h("div", { class: "layout" }, top, nav, shade, h("main", {}, content), tabs));
+  if (navigator.setAppBadge) (PENDING ? navigator.setAppBadge(PENDING) : navigator.clearAppBadge()).catch(() => {});
 }
 
 // ---------- approvals ----------
@@ -107,6 +123,7 @@ async function viewOverview() {
       card("בעיות במחקר", o.counts.problem), card("מוצרים", o.counts.product), card("ניסויים רצים", o.tests.running),
       card("הוצאה בניסויים (₪)", o.tests.spend), card("ROAS ניסויים", o.tests.roas ?? "–"),
       card("הזמנות 30 יום", o.orders_30d.count), card("הכנסות 30 יום (₪)", o.orders_30d.revenue), card("הזמנות תקועות", o.orders_30d.stuck_over_5_days)),
+    (PENDING = o.approvals_pending.length, null),
     h("div", { class: "box" }, h("h3", {}, `ממתין לאישורך (${o.approvals_pending.length})`),
       o.approvals_pending.length ? h("ul", {}, o.approvals_pending.map((a) => h("li", {}, pill(a.kind), " ", h("a", { href: `#approval/${a.id}` }, a.title), a.cost != null ? ` · ${fmt(a.cost)} ₪` : "", " ", h("span", { class: "actions inline" }, decisionButtons(a.id))))) : h("p", { class: "muted" }, "אין כרגע. הסוכנים מעבירים לכאן רק כסף, פרסום, משפט ומותג.")),
     h("div", { class: "grid2" },
@@ -133,7 +150,7 @@ async function viewList(type, openId) {
     tbody.replaceChildren(...records.filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q)).map((r) =>
       h("tr", { class: "row", onclick: () => openRecord(type, r) },
         h("td", { class: "id" }, r.id),
-        T.list.map((k) => { const f = T.fields[k]; const v = r[k]; return h("td", {}, f && f.type === "select" && v ? pill(v) : k === "veto" && v ? h("span", { class: "pill bad" }, v) : fmt(v)); }))));
+        T.list.map((k) => { const f = T.fields[k]; const v = r[k]; return h("td", { "data-label": f ? f.label : k }, f && f.type === "select" && v ? pill(v) : k === "veto" && v ? h("span", { class: "pill bad" }, v) : fmt(v)); }))));
   };
   draw();
   if (openId) { const r = records.find((x) => x.id === openId); if (r) setTimeout(() => openRecord(type, r)); }
@@ -230,8 +247,8 @@ async function viewAgents() {
       h("div", { class: "actions" }, SCHEMA.templates.every((t) => installed.has(t.name)) ? null : h("button", { class: "primary", onclick: async () => { if (!confirm("להתקין את כל הסוכנים? כל אחד ירוץ לפי התזמון שלו על חשבון ה-API שלך.")) return; await tool("install_all_agents", {}); route(); } }, "+ כל התבניות"), SCHEMA.templates.map((t) => h("button", { disabled: installed.has(t.name), onclick: async () => { await tool("install_agent", { template: t.key }); route(); } }, installed.has(t.name) ? `✓ ${t.name}` : `+ ${t.name} (${label(t.schedule)})`)))),
     agents.length ? h("table", {}, h("thead", {}, h("tr", {}, ["סוכן", "תזמון", "פעיל", "ריצה אחרונה", "תוצאה", ""].map((x) => h("th", {}, x)))),
       h("tbody", {}, agents.map((a) => h("tr", {},
-        h("td", {}, h("a", { href: `#agent/${a.id}` }, a.name)), h("td", {}, `${label(a.schedule)}${a.schedule === "weekly" ? ` (יום ${Number(a.weekday ?? 0) + 1})` : ""}${a.schedule !== "manual" ? ` ${a.hour ?? 8}:00` : ""}`),
-        h("td", {}, label(a.enabled)), h("td", {}, when(a.last_run)), h("td", {}, a.last_status ? pill(a.last_status) : ""),
+        h("td", { "data-label": "סוכן" }, h("a", { href: `#agent/${a.id}` }, a.name)), h("td", { "data-label": "תזמון" }, `${label(a.schedule)}${a.schedule === "weekly" ? ` (יום ${Number(a.weekday ?? 0) + 1})` : ""}${a.schedule !== "manual" ? ` ${a.hour ?? 8}:00` : ""}`),
+        h("td", { "data-label": "פעיל" }, label(a.enabled)), h("td", { "data-label": "ריצה אחרונה" }, when(a.last_run)), h("td", { "data-label": "תוצאה" }, a.last_status ? pill(a.last_status) : ""),
         h("td", {}, h("button", { onclick: (e) => runAgent(a, e.target) }, "הרץ")))))) : null,
     h("div", { class: "box" }, h("h3", {}, "ריצות אחרונות"),
       runs.length ? runs.map((r) => h("details", {}, h("summary", {}, `${when(r.started)} · ${(agents.find((a) => a.id === r.agent) || {}).name || r.agent} · ${r.status}`),
@@ -261,6 +278,59 @@ function viewAsk() {
 }
 
 // ---------- settings ----------
+// ---------- phone (PWA) ----------
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+let INSTALL_PROMPT = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); INSTALL_PROMPT = e; });
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+
+const b64ToBytes = (b64) => { const p = "=".repeat((4 - (b64.length % 4)) % 4); const raw = atob((b64 + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+async function pushState() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return { supported: false };
+  const reg = await navigator.serviceWorker.ready;
+  return { supported: true, reg, sub: await reg.pushManager.getSubscription(), permission: Notification.permission };
+}
+function phoneBox() {
+  const status = h("p", { class: "small" }, "בודק…");
+  const buttons = h("div", { class: "actions" });
+  const draw = async () => {
+    buttons.replaceChildren();
+    const st = await pushState().catch(() => ({ supported: false }));
+    if (!st.supported) {
+      status.textContent = isIOS() && !isStandalone() ? "באייפון התראות עובדות רק אחרי שמוסיפים את האפליקציה למסך הבית (ראו למעלה), ופותחים אותה משם." : "הדפדפן הזה לא תומך בהתראות.";
+      return;
+    }
+    if (st.permission === "denied") { status.textContent = "ההתראות חסומות בהגדרות הטלפון לאתר הזה. אפשר לאשר אותן מחדש בהגדרות האתר בדפדפן."; return; }
+    if (st.sub) {
+      status.textContent = "✅ ההתראות פעילות במכשיר הזה. תקבל התראה על כל בקשה שמחכה לאישורך, ועל סוכן מתוזמן שנכשל.";
+      buttons.append(
+        h("button", { onclick: async () => { try { const r = await post({ op: "push_test" }); alert(r.sent ? "נשלחה התראת בדיקה." : "לא נשלחה התראה. נסה לכבות ולהדליק שוב."); } catch (e) { alert(e.message); } } }, "שליחת התראת בדיקה"),
+        h("button", { class: "danger", onclick: async () => { await post({ op: "push_unsubscribe", subscription: st.sub.toJSON() }).catch(() => {}); await st.sub.unsubscribe(); draw(); } }, "כיבוי במכשיר הזה"));
+    } else {
+      status.textContent = "ההתראות כבויות במכשיר הזה.";
+      buttons.append(h("button", { class: "primary", onclick: async (e) => {
+        e.target.disabled = true;
+        try {
+          if ((await Notification.requestPermission()) !== "granted") { draw(); return; }
+          const { publicKey } = await post({ op: "push_key" });
+          const sub = await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+          await post({ op: "push_subscribe", subscription: sub.toJSON() });
+        } catch (x) { alert(x.message); }
+        draw();
+      } }, "הפעלת התראות"));
+    }
+  };
+  draw();
+  const install = isStandalone()
+    ? h("p", { class: "small" }, "✅ האפליקציה מותקנת ופתוחה ממסך הבית.")
+    : isIOS()
+      ? h("ol", { class: "small" }, h("li", {}, "לפתוח את האתר ב-Safari."), h("li", {}, "ללחוץ על כפתור השיתוף (ריבוע עם חץ למעלה)."), h("li", {}, "לבחור \"הוספה למסך הבית\" ולאשר."), h("li", {}, "לפתוח את Store HQ מהאייקון ולהיכנס עם הקוד."))
+      : h("div", {}, INSTALL_PROMPT ? h("button", { class: "primary", onclick: async () => { INSTALL_PROMPT.prompt(); await INSTALL_PROMPT.userChoice.catch(() => {}); INSTALL_PROMPT = null; route(); } }, "התקנה בטלפון / במחשב") : null,
+          h("p", { class: "small muted" }, "ב-Chrome באנדרואיד: תפריט ⋮ ← \"הוספה למסך הבית\" או \"התקנת אפליקציה\"."));
+  return h("div", { class: "box" }, h("h3", {}, "האפליקציה בטלפון"), install, h("h3", { class: "mt12" }, "התראות"), status, buttons);
+}
+
 async function viewSettings() {
   const i = SCHEMA.integrations;
   const st = (on, name, how) => h("li", {}, on ? "✅ " : "⚪ ", h("b", {}, name), on ? "" : ` · ${how}`);
@@ -269,6 +339,7 @@ async function viewSettings() {
   const out = h("div", { class: "muted small" });
   return [
     h("div", { class: "head" }, h("h2", {}, "חיבורים והגדרות")),
+    phoneBox(),
     h("div", { class: "box" }, h("h3", {}, "חיבור ל-Claude (MCP)"),
       h("p", {}, "ב-Claude: הגדרות ← Connectors ← Add custom connector, ובכתובת: ", h("code", {}, SCHEMA.mcp_url)),
       h("p", { class: "muted small" }, "אחרי ההוספה Claude יבקש להתחבר: מכניסים את קוד הגישה ומאשרים. אותו חיבור עובד ב-claude.ai, באפליקציות וב-Claude Code."),
@@ -313,6 +384,7 @@ async function boot(to) {
     SCHEMA = await get("schema");
     const o = await get("overview");
     COUNTS = o.counts;
+    PENDING = (o.approvals_pending || []).length;
     if (to) location.hash = to;
     window.onhashchange = route;
     route();

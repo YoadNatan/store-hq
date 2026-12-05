@@ -252,3 +252,37 @@ test("opening data imports once and links records by title", async () => {
   assert.equal(again.created, 0);
   process.env.SHQ_NO_SEED = "1";
 });
+
+test("PWA: manifest, service worker and icons are served; the page links them", async () => {
+  const page = await req("/");
+  assert.match(page.text, /rel="manifest" href="\/manifest.webmanifest"/);
+  assert.match(page.text, /apple-touch-icon/);
+  const m = await req("/manifest.webmanifest");
+  assert.equal(m.status, 200);
+  assert.equal(m.json.display, "standalone");
+  assert.equal(m.json.dir, "rtl");
+  assert.ok(m.json.icons.some((i) => i.purpose === "maskable"));
+  for (const i of m.json.icons) assert.equal((await fetch(base + i.src)).status, 200, i.src);
+  const sw = await req("/sw.js");
+  assert.equal(sw.status, 200);
+  assert.match(sw.text, /addEventListener\("push"/);
+  assert.match(sw.text, /startsWith\("\/api\/"\)/, "API calls are never cached");
+});
+
+test("push: key, subscribe validation, and an approval with a dead device doesn't fail", async () => {
+  const k = await app({ op: "push_key" });
+  assert.equal(k.status, 200);
+  assert.ok(k.json.publicKey.length > 60);
+  const again = await app({ op: "push_key" });
+  assert.equal(again.json.publicKey, k.json.publicKey, "the key is generated once");
+  assert.equal((await app({ op: "push_subscribe", subscription: { endpoint: "http://insecure.example/x", keys: { p256dh: "a", auth: "b" } } })).status, 400);
+  const sub = { endpoint: "https://127.0.0.1:9/push/abc", keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" } };
+  const s = await app({ op: "push_subscribe", subscription: sub });
+  assert.equal(s.status, 200);
+  assert.equal(s.json.devices, 1);
+  const a = await tool("save_record", { type: "approval", fields: { title: "תקציב בדיקה 300 ₪", kind: "money", recommendation: "בדיקה", cost: 300 } });
+  assert.equal(a.status, "pending");
+  const off = await app({ op: "push_unsubscribe", subscription: sub });
+  assert.equal(off.json.devices, 0);
+  assert.equal((await req("/api/app", { method: "POST", body: JSON.stringify({ op: "push_key" }) })).status, 401, "signed-in owner only");
+});

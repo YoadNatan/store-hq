@@ -70,12 +70,49 @@ code { direction: ltr; unicode-bidi: embed; background: #f0efe9; padding: 1px 6p
 .login form { background: #fff; padding: 28px; border-radius: 14px; box-shadow: 0 2px 12px #0001; width: min(360px, 92%); }
 .login h1 { margin: 0 0 14px; font-size: 22px; }
 
+.topbar, .tabbar, .shade { display: none; }
+.icon-btn { border: 0; background: transparent; color: inherit; font-size: 20px; padding: 6px 10px; }
+
+/* Phones: top bar, bottom tabs, the menu as a sheet, tables as cards. */
 @media (max-width: 800px) {
-  .layout { grid-template-columns: 1fr; }
-  nav { position: static; height: auto; display: flex; flex-wrap: wrap; gap: 2px; }
-  nav h1, nav .sep { display: none; }
-  main { padding: 16px; }
+  :root { font-size: 16px; }
+  body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+  .layout { display: block; min-height: 100vh; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 5;
+    background: #1b2522; color: #fff; padding: calc(env(safe-area-inset-top) + 10px) 16px 10px; }
+  .topbar h1 { font-size: 18px; margin: 0; }
+  nav { position: fixed; inset: auto 0 0 0; top: auto; height: auto; max-height: 78vh; z-index: 20; border-radius: 18px 18px 0 0;
+    transform: translateY(105%); transition: transform .22s ease; padding: 14px 12px calc(env(safe-area-inset-bottom) + 76px); }
+  nav.open { transform: translateY(0); }
+  nav h1 { display: none; }
+  nav a { padding: 12px 12px; font-size: 16px; }
+  .shade { position: fixed; inset: 0; background: #0006; z-index: 15; }
+  .shade.open { display: block; }
+  main { padding: 14px 14px calc(env(safe-area-inset-bottom) + 84px); }
+  .head h2 { font-size: 20px; }
+  .head .w220 { width: 100%; order: 3; }
+  .tabbar { display: flex; position: fixed; inset: auto 0 0 0; z-index: 25; background: #fff; border-top: 1px solid var(--line);
+    padding: 6px 4px calc(env(safe-area-inset-bottom) + 6px); }
+  .tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--muted); text-decoration: none; font-size: 11px; position: relative; padding: 4px 0; min-height: 44px; }
+  .tab .ico { font-size: 20px; line-height: 1.1; }
+  .tab.on { color: var(--brand); font-weight: 600; }
+  .tab .badge { position: absolute; top: 0; inset-inline-start: calc(50% + 6px); background: var(--bad); color: #fff; border-radius: 99px; font-size: 10px; padding: 1px 6px; }
+  .cards { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .card { padding: 10px 12px; }
+  .card .v { font-size: 22px; }
   .grid2, .form { grid-template-columns: 1fr; }
+  button { min-height: 40px; }
+  input, select, textarea { font-size: 16px; } /* no zoom on focus in iOS */
+  table, thead, tbody, tr, td { display: block; width: 100%; }
+  table { border: 0; background: transparent; }
+  thead { display: none; }
+  tr { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 10px; padding: 6px 4px; }
+  td { border: 0; padding: 4px 10px; display: flex; justify-content: space-between; gap: 12px; }
+  td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 13px; flex-shrink: 0; }
+  td.id { font-size: 12px; }
+  .drawer { width: 100%; padding: calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 20px); }
+  .drawer .head { position: sticky; top: 0; background: var(--bg); z-index: 1; padding-bottom: 8px; }
+  .actions.inline button { min-height: 34px; }
 }
 .w220 { width: 220px; }
 .mt12 { margin-top: 12px; }

@@ -7,6 +7,7 @@
 //   POST /api/app {op:"tool", name, args}       any tool in tools.js, as the owner
 //   POST /api/app {op:"chat", id?, text}        Ask Claude
 //   POST /api/app {op:"disconnect", grant}      end a Claude connection
+//   POST /api/app {op:"push_key"|"push_subscribe"|"push_unsubscribe"|"push_test"}   phone notifications
 "use strict";
 const H = require("./_lib/http.js");
 const A = require("./_lib/auth.js");
@@ -16,6 +17,7 @@ const I = require("./_lib/integrations.js");
 const O = require("./_lib/oauth.js");
 const AG = require("./_lib/agents.js");
 const { ensureSeed } = require("./_lib/seed.js");
+const P = require("./_lib/push.js");
 
 module.exports = async (req, res) => {
   const who = A.requireOwner(req, res);
@@ -51,6 +53,11 @@ module.exports = async (req, res) => {
       }
       case "chat": return H.send(res, 200, await AG.chat(b.id, b.text));
       case "disconnect": await O.revoke(String(b.grant)); return H.send(res, 200, { ok: true });
+      // Phone notifications (push.js)
+      case "push_key": return H.send(res, 200, { publicKey: (await P.keys()).publicKey, devices: await P.devices() });
+      case "push_subscribe": return H.send(res, 200, await P.subscribe(b.subscription, req.headers["user-agent"]));
+      case "push_unsubscribe": return H.send(res, 200, await P.unsubscribe(String((b.subscription && b.subscription.endpoint) || b.endpoint || "")));
+      case "push_test": return H.send(res, 200, await P.notify({ title: "Store HQ", body: "ההתראות עובדות. כך תשמע על אישורים שמחכים לך.", url: "/#approval", tag: "test" }));
       default: return H.send(res, 400, { error: "bad_op" });
     }
   } catch (e) {
