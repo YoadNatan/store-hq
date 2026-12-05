@@ -6,6 +6,7 @@
 const M = require("./model.js");
 const I = require("./integrations.js");
 const AC = require("./actions.js");
+const SH = require("./shopify.js");
 
 const TYPE_NAMES = Object.keys(M.TYPES);
 const fieldDoc = (t) => {
@@ -155,9 +156,39 @@ const TOOLS = [
   },
   {
     name: "sync_shopify_orders", title: "Sync orders from Shopify", scope: "external",
-    description: "Pull the latest orders from Shopify into the orders list (no customer names or contact details).",
-    input_schema: obj({ limit: { type: "integer", minimum: 1, maximum: 100 } }),
-    run: async (c, a) => I.shopifySyncOrders(c.by, a.limit),
+    description: "Pull the latest orders from Shopify into the orders list (no customer names or contact details). Each order gets fulfil_via: which supplier gets each line (product → its supplier). Without brand: every connected store.",
+    input_schema: obj({ limit: { type: "integer", minimum: 1, maximum: 100 }, brand: { type: "string", description: "Brand id (BR-…) or shop domain." } }),
+    run: async (c, a) => I.shopifySyncOrders(c.by, a.limit, a.brand),
+  },
+  {
+    name: "shopify_status", title: "Shopify connection", scope: "read",
+    description: "Which Shopify stores are connected (per brand), how (client credentials / OAuth / legacy token), the app's scopes and redirect URL, and the owner's setup steps when the app isn't set up yet.",
+    input_schema: obj({}),
+    run: async () => SH.status(),
+  },
+  {
+    name: "shopify_connect", title: "Connect a Shopify store", scope: "external", agents: false,
+    description: "Connect a brand's store (brand id or xxx.myshopify.com) with the Dev Dashboard app: tries the client credentials grant (same organization, no click); otherwise returns connect_url for the owner to approve in Shopify. Registers the order webhooks.",
+    input_schema: obj({ shop: { type: "string", description: "Brand id or xxx.myshopify.com." } }, ["shop"]),
+    run: async (c, a) => SH.connect(a.shop, c.by),
+  },
+  {
+    name: "shopify_push_product", title: "Write a product to Shopify as a draft", scope: "external",
+    description: "Create or update a product record on its brand's Shopify store: Hebrew title and description (description, bullets, size_guide table), options and variants (options lines like \"מידה: XS, S, M\"), price and compare-at price, cost, SKUs, our own images (images: one https link a line), SEO, and storehq metafields linking the record and its supplier. A new product is always a DRAFT; an existing one keeps its status. Refuses a supplier with a minimum order above 1 or a rejected one, and pictures from suppliers or marketplaces (copyright). dry_run returns the exact input and warnings without calling Shopify.",
+    input_schema: obj({ id: { type: "string", description: "Product id (PD-…)." }, brand: { type: "string", description: "Brand id, when the product has none." }, dry_run: { type: "boolean" } }, ["id"]),
+    run: async (c, a) => SH.pushProduct(a.id, { brand: a.brand, dry_run: a.dry_run }, c.by),
+  },
+  {
+    name: "shopify_publish_product", title: "Publish a product on Shopify", scope: "external",
+    description: "Make a product that is already on Shopify active and visible on the Online Store. Only with the owner's approval: without an approved publish request naming the product, it opens one (once) and stops.",
+    input_schema: obj({ id: { type: "string" } }, ["id"]),
+    run: async (c, a) => SH.publishProduct(a.id, c.by),
+  },
+  {
+    name: "shopify_setup_store", title: "Check and set up a brand's store", scope: "external",
+    description: "For a brand without a store: opens the money approval for Shopify Basic and returns the owner's steps. For a connected store: checks currency (ILS), time zone, Hebrew as the default language (adds Hebrew if missing), whether the main theme sets right-to-left (rtl_patch: true patches layout/theme.liquid, keeping a backup), creates the pages (about, contact, FAQ, size guide) as hidden drafts from the brand record, registers order webhooks, and writes the policies (refund, shipping, privacy, terms, contact) only after the owner approved that exact text (opens the legal request otherwise). Saves the report on the brand.",
+    input_schema: obj({ brand: { type: "string", description: "Brand id (BR-…), name or shop." }, rtl_patch: { type: "boolean" } }, ["brand"]),
+    run: async (c, a) => SH.setupStore(a.brand, { rtl_patch: a.rtl_patch }, c.by),
   },
   {
     name: "run_agent", title: "Run an agent", scope: "write", agents: false,

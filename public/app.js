@@ -35,15 +35,16 @@ const LABELS = {
   factory: "מפעל", sourcing_agent: "סוכן רכש", wholesale_1688: "1688 / סיטונאי סיני", dropship_platform: "פלטפורמת דרופשיפינג", marketplace: "מרקטפלייס",
   local_wholesaler: "סיטונאי בישראל", candidate: "מועמד", contacted: "פנינו", quoted: "התקבלה הצעה", sample: "דוגמה בדרך", chosen: "נבחר",
   failed: "נכשל", refused: "סירב",
-  outreach: "פנייה החוצה", form: "טופס", signup: "הרשמה", purchase: "רכישה", setup: "הגדרה", check: "בדיקה",
+  outreach: "פנייה החוצה", form: "טופס", signup: "הרשמה", purchase: "רכישה", config: "הגדרה", check: "בדיקה",
   needs_approval: "מחכה לאישור", waiting_reply: "מחכה לתשובה", skipped: "דולג", whatsapp: "וואטסאפ", platform: "דרך הפלטפורמה", phone: "טלפון", none: "—",
+  planning: "בתכנון", store_created: "חנות נפתחה", connected: "מחובר לשופיפיי", setup: "בהקמה",
 };
 const label = (v) => LABELS[v] || v;
 const TONE = {
   bad: ["killed", "loser", "rejected", "issue", "cancelled", "failed", "refused", "refunded", "voided"],
   good: ["winner", "scaling", "validated", "done", "delivered", "live", "approved", "chosen", "paid", "ours", "high"],
-  warn: ["needs_approval", "pending", "changes", "waiting", "running", "issue", "testing", "sample", "quoted", "medium", "maybe"],
-  info: ["waiting_reply", "doing", "research", "sourcing", "producing", "brief", "contacted", "shipped", "ordered_from_supplier", "active", "new"],
+  warn: ["needs_approval", "pending", "changes", "waiting", "running", "issue", "testing", "sample", "quoted", "medium", "maybe", "planning"],
+  info: ["waiting_reply", "doing", "research", "sourcing", "producing", "brief", "contacted", "shipped", "ordered_from_supplier", "active", "new", "store_created", "connected", "setup"],
 };
 const toneOf = (v) => (TONE.bad.includes(v) ? "bad" : TONE.good.includes(v) ? "good" : TONE.warn.includes(v) ? "warn" : TONE.info.includes(v) ? "info" : "");
 
@@ -99,6 +100,7 @@ const ICONS = {
   phone: "M7 2h10v20H7zM11 18h2",
   chevron: "M15 18l-6-6 6-6",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  store: "M4 9h16l-1.5-5h-13zM4 9v11h16V9M4 9a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M10 20v-5h4v5",
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.1a4 4 0 0 1 0 7.8M18 14.2a7 7 0 0 1 4 6.8",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   share: "M4 12v8h16v-8M12 3v13M7 8l5-5 5 5",
@@ -157,7 +159,7 @@ const T = (type) => SCHEMA.types[type];
 const titleOf = (type, r) => (r ? r[T(type).list[0]] ?? r.id : "");
 
 // ---------- text with links: a small, safe markdown (bold, lists, tables, headings, code), URLs and record ids ----------
-const ID_PREFIX = { PR: "problem", PD: "product", HK: "hook", CR: "creative", EX: "experiment", CP: "campaign", OR: "order", LN: "learning", TK: "task", AP: "approval", FN: "finance", AG: "agent", RN: "run", SP: "supplier", AC: "action" };
+const ID_PREFIX = { PR: "problem", PD: "product", HK: "hook", CR: "creative", EX: "experiment", CP: "campaign", OR: "order", LN: "learning", TK: "task", AP: "approval", FN: "finance", AG: "agent", RN: "run", SP: "supplier", AC: "action", BR: "brand" };
 function inline(text) {
   const out = [];
   const re = /(\*\*([^*]+)\*\*)|(`([^`]+)`)|(https?:\/\/[^\s)\]，,]+)|\b(PR|PD|HK|CR|EX|CP|OR|LN|TK|AP|FN|AG|RN|SP)-(\d{3,})\b/g;
@@ -332,6 +334,7 @@ async function showInvite(token) {
 const NAV = [
   { items: [["overview", "היום", "home"], ["approval", "אישורים", "checkc"], ["action", "מוכן לביצוע", "send"], ["task", "משימות", "list"], ["ask", "העוזר", "spark"]] },
   { group: "מחקר ומוצר", items: [["problem", "בעיות וכאבים", "target"], ["product", "מוצרים", "box"], ["supplier", "ספקים", "factory"], ["hook", "ספריית הוקים", "hook"]] },
+  { group: "חנות", items: [["brand", "מותגים וחנויות", "store"]] },
   { group: "שיווק", items: [["creative", "קריאייטיב", "image"], ["experiment", "ניסויים", "flask"], ["campaign", "קמפיינים", "mega"]] },
   { group: "תפעול וכסף", items: [["order", "הזמנות", "truck"], ["finance", "כספים", "wallet"]] },
   { group: "המערכת", items: [["learning", "לקחים", "bulb"], ["agents", "סוכנים", "bot"], ["users", "משתמשים", "users"], ["settings", "הגדרות", "gear"]] },
@@ -558,6 +561,7 @@ const ROW = {
   action: { status: "status", meta: ["kind", "channel", "supplier", "due"], stats: [["minutes", "דקות", fmt]], filter: "status" },
   finance: { meta: [], stats: [["revenue", "הכנסות", money], ["ad_spend", "פרסום", money], ["profit", "רווח", money]] },
   run: { status: "status", meta: ["agent", "trigger"], stats: [] },
+  brand: { status: "status", meta: ["shop"], stats: [] },
 };
 function recRow(type, r, after) {
   const cfg = ROW[type] || { meta: [], stats: [] };
@@ -689,6 +693,7 @@ function readFoot(type, r, sh) {
   if (type === "approval" && ["pending", "changes"].includes(r.status) && ME.admin) out.push(decisionButtons(r.id, () => { sh.changed = true; sh.close(true); route(); }));
   if (type === "agent") out.push(h("button", { class: "btn primary", onclick: (e) => runAgent(r, e.currentTarget) }, icon("play", "sm"), "להריץ עכשיו"));
   if (type === "action") out.push(...actionFoot(r, sh));
+  if (type === "brand") out.push(...brandActions(r, sh));
   if (type === "task" && r.status !== "done") out.push(h("button", { class: "btn good", onclick: async () => { await tool("save_record", { type: "task", id: r.id, fields: { status: "done" } }); toast("סומנה כבוצעה"); sh.changed = true; sh.close(true); } }, icon("check", "sm"), "סימון כבוצעה"));
   return out;
 }
@@ -742,7 +747,7 @@ function factsAndTexts(type, r, shown) {
   }
   return [facts.length ? h("div", { class: "facts" }, facts) : null, ...texts];
 }
-const REL_LABEL = { action: "פעולות מוכנות", problem: "בעיות", product: "מוצרים", supplier: "ספקים", hook: "הוקים", creative: "קריאייטיב", experiment: "ניסויים", campaign: "קמפיינים", order: "הזמנות", learning: "לקחים", task: "משימות", approval: "אישורים", finance: "כספים", run: "ריצות סוכנים" };
+const REL_LABEL = { action: "פעולות מוכנות", problem: "בעיות", product: "מוצרים", supplier: "ספקים", hook: "הוקים", creative: "קריאייטיב", experiment: "ניסויים", campaign: "קמפיינים", order: "הזמנות", learning: "לקחים", task: "משימות", approval: "אישורים", finance: "כספים", run: "ריצות סוכנים", brand: "מותגים" };
 async function connections(type, r, rel) {
   rel = rel || (await get("related", { type, id: r.id }).catch(() => ({})));
   const groups = Object.entries(rel).filter(([t, rows]) => t !== "links" && rows && rows.length && !(type === "product" && t === "supplier"));
@@ -862,7 +867,7 @@ async function productView(p, shown, ctx) {
   const F = T("product").fields;
   const W = SCHEMA.weights.values;
   const crits = Object.keys(W);
-  crits.forEach((c) => shown.add(c)); ["score", "veto", "price", "cost", "shipping_cost", "shipping_days", "supplier_url", "evidence", "main_risk", "cheapest_test", "notes", "problem"].forEach((k) => shown.add(k));
+  crits.forEach((c) => shown.add(c)); ["shopify_id", "shopify_status", "shopify_pushed", "shopify_admin_url", "score", "veto", "price", "cost", "shipping_cost", "shipping_days", "supplier_url", "evidence", "main_risk", "cheapest_test", "notes", "problem"].forEach((k) => shown.add(k));
   const rel = await get("related", { type: "product", id: p.id }).catch(() => ({}));
   const out = [];
   if (p.veto) out.push(h("div", { class: "banner bad" }, icon("alert"), h("p", {}, `${p.veto}. מוצר עם וטו לא ממשיך לבדיקה.`)));
@@ -887,6 +892,8 @@ async function productView(p, shown, ctx) {
   if (p.cheapest_test) facts.push(h("div", { class: "fact wide" }, h("div", { class: "k" }, "הבדיקה הזולה ביותר"), h("div", { class: "v", dir: "auto" }, inline(p.cheapest_test))));
   if (p.problem) { const l = (rel.links || []).find((x) => x.field === "problem"); facts.push(h("div", { class: "fact wide" }, h("div", { class: "k" }, "הבעיה שהמוצר פותר"), h("div", { class: "v" }, h("a", { href: `#problem/${p.problem}`, onclick: (e) => { e.preventDefault(); openRecordById("problem", p.problem); } }, l ? l.title : p.problem)))); }
   if (facts.length) out.push(h("div", { class: "facts" }, facts));
+  // the store (Shopify)
+  out.push(storeBlock(p, ctx));
   // suppliers
   out.push(supplierBlock(p, rel.supplier || []));
   // research
@@ -894,6 +901,50 @@ async function productView(p, shown, ctx) {
   if (p.notes) out.push(h("div", { class: "block" }, h("h4", {}, "הערות"), h("div", { class: "card" }, md(p.notes))));
   out.push(...factsAndTexts("product", p, shown));
   out.push(await connections("product", p, rel));
+  return out;
+}
+// Shopify: one brand = one store. The product page writes drafts; publishing goes through an approval.
+async function shopifyCall(name, args, btn, busy) {
+  const old = btn ? [...btn.childNodes] : null;
+  if (btn) { btn.disabled = true; btn.replaceChildren(h("span", { class: "spin" }), busy || "רגע…"); }
+  try { return await tool(name, args); } finally { if (btn) { btn.disabled = false; btn.replaceChildren(...old); } }
+}
+function pushResultSheet(p, r) {
+  const list = (title, arr, cls) => (arr && arr.length ? h("div", { class: "block" }, h("h4", {}, title), h("div", { class: `banner ${cls}` }, icon("alert"), h("ul", {}, arr.map((x) => h("li", { dir: "auto" }, x))))) : null);
+  const pv = r.preview || {};
+  sheet({
+    kicker: [icon("store", "sm"), "Shopify", h("span", { class: "ltr" }, p.id)],
+    title: r.dry_run ? "תצוגה מקדימה לפני שליחה" : r.ok ? "נשלח לשופיפיי" : "לא נשלח",
+    body: h("div", { class: "stack-lg" },
+      r.ok && !r.dry_run ? h("div", { class: "banner info" }, icon("checkc"), h("p", {}, `${r.created ? "נוצר" : "עודכן"} בחנות ${r.shop}, סטטוס ${String(r.status || "").toLowerCase() === "draft" ? "טיוטה (לא גלוי ללקוחות)" : r.status}.`)) : null,
+      h("div", { class: "facts" }, [["כותרת", pv.title], ["כתובת", pv.handle], ["מחיר", pv.price ? money(pv.price) : "–"], ["וריאנטים", fmt(pv.variants)], ["תמונות", fmt(pv.images)]].map(([k, v]) => h("div", { class: "fact" }, h("div", { class: "k" }, k), h("div", { class: "v", dir: "auto" }, v || "–")))),
+      (pv.options || []).length ? h("p", { class: "small", dir: "auto" }, pv.options.join(" · ")) : null,
+      list("חוסם", r.errors, "bad"), list("לשים לב", r.warnings, ""),
+      r.admin_url ? h("a", { class: "btn", href: r.admin_url, target: "_blank", rel: "noopener noreferrer" }, icon("ext", "sm"), "לפתוח בניהול Shopify") : null),
+  });
+}
+function storeBlock(p, ctx) {
+  const st = p.shopify_status;
+  const line = p.shopify_id
+    ? h("p", { class: "small" }, `בחנות: ${st === "active" ? "פעיל ומפורסם" : st === "draft" ? "טיוטה (לא גלוי ללקוחות)" : st || ""}, עודכן ${ago(p.shopify_pushed)}. `, p.shopify_admin_url ? h("a", { href: p.shopify_admin_url, target: "_blank", rel: "noopener noreferrer" }, "לניהול ב-Shopify ", icon("ext", "sm")) : null)
+    : h("p", { class: "small muted" }, p.brand ? "עוד לא בחנות. שליחה יוצרת טיוטה מוסתרת עם הטקסטים, המידות, הווריאנטים והתמונות שלנו." : "כדי לשלוח לחנות, משייכים את המוצר למותג (עריכה ← מותג).");
+  const preview = h("button", { class: "btn sm", onclick: async (e) => { try { pushResultSheet(p, await shopifyCall("shopify_push_product", { id: p.id, dry_run: true }, e.currentTarget, "בודק…")); } catch (x) { toast(x.message, { bad: true }); } } }, icon("search", "sm"), "תצוגה מקדימה");
+  const push = h("button", { class: "btn sm primary", onclick: async (e) => { try { const r = await shopifyCall("shopify_push_product", { id: p.id }, e.currentTarget, "שולח…"); pushResultSheet(p, r); if (r.ok && ctx && ctx.refresh) ctx.refresh(); } catch (x) { toast(x.message, { bad: true }); } } }, icon("send", "sm"), p.shopify_id ? "עדכון בחנות" : "שליחה כטיוטה");
+  const publish = p.shopify_id && st !== "active" ? h("button", { class: "btn sm", onclick: async (e) => { try { const r = await shopifyCall("shopify_publish_product", { id: p.id }, e.currentTarget); toast(r.ok ? "פורסם בחנות" : r.note, { bad: !r.ok && !r.requested && !r.waiting }); if (ctx && ctx.refresh) ctx.refresh(); } catch (x) { toast(x.message, { bad: true }); } } }, icon("checkc", "sm"), "פרסום (באישור)") : null;
+  return h("div", { class: "block" }, h("h4", {}, "בחנות"), h("div", { class: "card pad stack" }, line, h("div", { class: "row-flex" }, preview, push, publish)));
+}
+function brandActions(b, sh) {
+  const reopen = () => { sh.changed = true; sh.close(true); openRecordById("brand", b.id); };
+  const out = [];
+  if (b.shop && SCHEMA.integrations.shopify_app) out.push(h("a", { class: "btn", href: `/api/shopify?op=install&shop=${encodeURIComponent(b.shop)}` }, icon("link", "sm"), "חיבור לשופיפיי"));
+  out.push(h("button", { class: "btn primary", onclick: async (e) => {
+    try {
+      const r = await shopifyCall("shopify_setup_store", { brand: b.id }, e.currentTarget, "בודק ומקים…");
+      if (r.ok) toast(`החנות נבדקה: ${r.done.length} פעולות, ${r.owner_steps.length} צעדים בשבילך.`);
+      else toast(r.note || "צריך קודם חנות", { bad: !r.approval });
+      if (r.ok) reopen(); else sheet({ kicker: [icon("store", "sm"), b.name], title: "מה צריך כדי לפתוח חנות", body: h("div", { class: "stack" }, r.approval ? h("div", { class: "banner info" }, icon("checkc"), h("p", {}, `בקשת האישור לתשלום: ${r.approval}`)) : null, h("ol", { class: "stack small" }, (r.owner_steps || []).map((x) => h("li", { dir: "auto" }, x)))) });
+    } catch (x) { toast(x.message, { bad: true }); }
+  } }, icon("store", "sm"), b.shop ? "בדיקה והקמה" : "מה צריך כדי לפתוח חנות"));
   return out;
 }
 function bestSupplier(rows) {
@@ -1539,8 +1590,8 @@ async function viewSettings() {
         st(i.store, "מסד נתונים", "מחברים Upstash מ-Vercel Marketplace. בלי זה הנתונים לא נשמרים."),
         st(i.anthropic, "Claude API לסוכנים ולעוזר", "ANTHROPIC_API_KEY"),
         st(i.apify, "Apify למחקר", "APIFY_TOKEN"),
-        st(i.shopify, "Shopify הזמנות", "SHOPIFY_STORE + SHOPIFY_ADMIN_TOKEN (כשהחנות תקום)"),
-        st(i.shopify_webhooks, "Shopify webhooks", "SHOPIFY_WEBHOOK_SECRET, וכתובת /api/shopify"),
+        st(i.shopify_app, "Shopify (אפליקציית Store HQ)", "SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET מאפליקציה ב-Shopify Dev Dashboard. הצעדים: בדף המותג ← \"מה צריך כדי לפתוח חנות\"."),
+        st(i.shopify_webhooks, "Shopify webhooks להזמנות", "נרשמים לבד כשחנות מתחברת"),
         st(i.cron_secret, "תזמון סוכנים", "CRON_SECRET")))),
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("target"), h("h3", {}, `מודל ניקוד המוצרים · גרסה ${w.version || 1}`)), h("div", { class: "card-body stack" },
         h("div", { class: "crit" }, Object.entries(w.values).sort((a, b) => b[1] - a[1]).map(([k, v]) => h("div", { class: "crit-row" }, h("div", {}, crit[k].label.replace("ציון: ", "")), h("div", { class: "pips" }, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => h("i", { class: n <= Math.round(v * 20) ? "on" : "" }))), h("span", { class: "n" }, `${Math.round(v * 100)}%`)))),
