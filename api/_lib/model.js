@@ -682,7 +682,8 @@ async function overview() {
 
 // Bulk import, idempotent: each item is { type, fields, refs? }. A record whose title field (the type's first list
 // column) matches an existing one is updated, otherwise created. refs: { field: "<title of the referenced record>" }
-// resolves links by title, so an import can link records it creates in the same batch. Used by the project's opening
+// resolves links by title, so an import can link records it creates in the same batch. optional_refs: true leaves a
+// link empty when its target doesn't exist (seed items whose tasks may be missing on a fresh store). Used by the project's opening
 // data (data/seed.js) and by Claude's import_records tool.
 async function importRecords(items, by) {
   const out = { created: 0, updated: 0, errors: [], ids: [] };
@@ -696,7 +697,7 @@ async function importRecords(items, by) {
         const def = T.fields[f];
         if (!def || def.type !== "ref") throw bad(`${f} is not a link field of ${it.type}.`);
         const target = (await list(def.ref)).find((r) => String(r[TYPES[def.ref].list[0]]) === String(title));
-        if (!target) throw bad(`${f}: no ${def.ref} titled "${title}".`);
+        if (!target) { if (it.optional_refs) continue; throw bad(`${f}: no ${def.ref} titled "${title}".`); }
         fields[f] = target.id;
       }
       const existing = fields[key] != null ? (await list(it.type)).find((r) => String(r[key]) === String(fields[key])) : null;
