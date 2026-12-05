@@ -14,6 +14,7 @@ const META_V = "io.modelcontextprotocol/protocolVersion", META_S = "io.modelcont
 const FRESH_MS = 10 * 60 * 1000;
 
 const INSTRUCTIONS = `Store HQ runs the owner's Israeli Shopify dropshipping brand (first niche: pets): research (problems/pains), products with a learning scoring model, the hook library, creatives, experiments, campaigns, orders, learnings, tasks and the agents that do recurring work.
+- Store HQ is the business's system of record. Whatever you produce for the business in any conversation (research rounds, pains, product scores, hook structures, creative briefs, test results, decisions, next steps) goes in here, with links to any doc you wrote: save_record for one, import_records for a batch. Then link the record ids in your answer.
 - Start with get_overview. Look before you change (search, list_records) and update instead of duplicating.
 - Hebrew in, Hebrew out, records too.
 - Hooks keep only abstract structure: never a competitor's wording, footage, images or brand. Creative is our own.

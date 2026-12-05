@@ -6,3 +6,4 @@
 - Business rules the owner set: never store competitor wording/visuals (hooks are abstract structure only), never invent evidence, no customer names or contact details in orders, Hebrew in records.
 - Tests: `npm test` (dev server + in-memory store). Run them before pushing.
 - Secrets live only in Vercel env vars. Never commit `.env*` or `.vercel/`. Ask the owner before changing Vercel settings or secrets, and before deploying to production.
+- Store HQ is the project's system of record. `api/_lib/seed.js` holds the opening data from before the app existed; it imports once (cfg `seeded`). Bump its VERSION after adding items so existing deployments pick them up (the import updates by title, no duplicates).

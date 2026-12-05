@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { start } from "../dev/server.mjs";
 
 process.env.SHQ_DEV = "1";
+process.env.SHQ_NO_SEED = "1";
 process.env.SHOPIFY_WEBHOOK_SECRET = "whsec_test";
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.KV_REST_API_URL;
@@ -189,4 +190,23 @@ test("the page and its script are served with a strict CSP and no inline script"
   assert.match(r.text, /script-src 'self'/);
   assert.doesNotMatch(r.text, /<script>(?!<)/);
   assert.equal((await req("/app.js")).status, 200);
+});
+
+test("opening data imports once and links records by title", async () => {
+  delete process.env.SHQ_NO_SEED;
+  const first = await req("/api/app?op=schema", { headers: { cookie } });
+  assert.equal(first.status, 200);
+  const { records: products } = await tool("list_records", { type: "product", filter: { stage: "research" } }).then((r) => ({ records: r.records }));
+  const leash = products.find((p) => p.name.startsWith("ערכת הליכה רגועה"));
+  assert.ok(leash, "leash product imported");
+  assert.ok(leash.score > 3.9 && !leash.veto, "scored (weights may have moved in the recalibration test)");
+  const prob = await tool("get_record", { type: "problem", id: leash.problem });
+  assert.match(prob.title, /מושך ברצועה/);
+  const count = (await tool("list_records", { type: "problem" })).records.length;
+  await req("/api/app?op=schema", { headers: { cookie } });
+  assert.equal((await tool("list_records", { type: "problem" })).records.length, count, "no duplicates on a second open");
+  const again = await tool("import_records", { items: [{ type: "problem", fields: { title: prob.title, severity: 5 } }] });
+  assert.equal(again.updated, 1);
+  assert.equal(again.created, 0);
+  process.env.SHQ_NO_SEED = "1";
 });

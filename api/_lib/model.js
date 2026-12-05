@@ -432,4 +432,34 @@ async function overview() {
   };
 }
 
-module.exports = { TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf };
+// Bulk import, idempotent: each item is { type, fields, refs? }. A record whose title field (the type's first list
+// column) matches an existing one is updated, otherwise created. refs: { field: "<title of the referenced record>" }
+// resolves links by title, so an import can link records it creates in the same batch. Used by the project's opening
+// data (data/seed.js) and by Claude's import_records tool.
+async function importRecords(items, by) {
+  const out = { created: 0, updated: 0, errors: [], ids: [] };
+  for (const [i, it] of (Array.isArray(items) ? items : []).entries()) {
+    try {
+      const T = typeOf(it.type);
+      if (T.readOnly) throw bad(`${it.type} can't be imported.`);
+      const key = T.list[0];
+      const fields = { ...(it.fields || {}) };
+      for (const [f, title] of Object.entries(it.refs || {})) {
+        const def = T.fields[f];
+        if (!def || def.type !== "ref") throw bad(`${f} is not a link field of ${it.type}.`);
+        const target = (await list(def.ref)).find((r) => String(r[TYPES[def.ref].list[0]]) === String(title));
+        if (!target) throw bad(`${f}: no ${def.ref} titled "${title}".`);
+        fields[f] = target.id;
+      }
+      const existing = fields[key] != null ? (await list(it.type)).find((r) => String(r[key]) === String(fields[key])) : null;
+      const r = await save(it.type, fields, existing ? existing.id : null, by);
+      out[existing ? "updated" : "created"]++;
+      out.ids.push(r.id);
+    } catch (e) {
+      out.errors.push({ index: i, type: it && it.type, error: e.message });
+    }
+  }
+  return out;
+}
+
+module.exports = { TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords };

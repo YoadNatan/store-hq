@@ -53,6 +53,15 @@ const TOOLS = [
     },
   },
   {
+    name: "import_records", title: "Import many records", scope: "write",
+    description: "Save many records at once, idempotently: a record whose title field (problem.title, product.name, hook.template, creative.title, experiment.title, campaign.name, order.number, learning.insight, task.title) matches an existing one is updated, otherwise created. Link records by title with refs, e.g. {type:\"product\", fields:{name:\"…\"}, refs:{problem:\"<problem title>\"}}; items are saved in order, so a batch can link to records it creates earlier. Use it to bring a whole research round, a scoring table or a plan into Store HQ. Same fields and rules as save_record.",
+    input_schema: obj({ items: { type: "array", maxItems: 200, items: { type: "object", properties: { type: typeProp, fields: { type: "object", additionalProperties: true }, refs: { type: "object", additionalProperties: { type: "string" } } }, required: ["type", "fields"], additionalProperties: false } } }, ["items"]),
+    run: async (c, a) => {
+      if (c.via === "agent" && a.items.some((x) => x.type === "agent")) throw Object.assign(new Error("Agents can't create or change agents."), { status: 403 });
+      return M.importRecords(a.items, c.by);
+    },
+  },
+  {
     name: "delete_record", title: "Delete a record", scope: "delete", agents: false,
     description: "Delete a record. Only when the owner asked for it.",
     input_schema: obj({ type: typeProp, id: { type: "string" } }, ["type", "id"]),
