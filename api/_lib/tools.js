@@ -1,0 +1,163 @@
+// Store HQ · the tools. One list serves three callers: Claude through the MCP connector (api/mcp.js), the agents
+// (agents.js) and "Ask Claude" inside the app (api/chat.js). Each tool says who may use it:
+//   scope   read | write | external (calls Apify/Shopify, costs money or quota) | delete
+//   agents  false keeps it away from agents (deleting, starting other agents)
+"use strict";
+const M = require("./model.js");
+const I = require("./integrations.js");
+
+const TYPE_NAMES = Object.keys(M.TYPES);
+const fieldDoc = (t) => {
+  const T = M.TYPES[t];
+  const fs = Object.entries(T.fields).filter(([, f]) => !f.computed).map(([k, f]) => `${k}${f.required ? "*" : ""}${f.type === "select" ? `(${f.options.join("|")})` : f.type === "ref" ? `(→${f.ref} id)` : f.type === "number" ? "(number)" : f.type === "date" ? "(YYYY-MM-DD)" : ""}`);
+  return `- ${t} (${T.label})${T.readOnly ? " read only" : ""}: ${fs.join(", ")}${T.note ? `. ${T.note}` : ""}`;
+};
+const SCHEMA_DOC = TYPE_NAMES.map(fieldDoc).join("\n");
+
+const obj = (properties, required) => ({ type: "object", properties, required: required || [], additionalProperties: false });
+const typeProp = { type: "string", enum: TYPE_NAMES, description: "Record type." };
+
+const TOOLS = [
+  {
+    name: "get_overview", title: "Business overview", scope: "read",
+    description: "Today's picture of the store business: counts, product pipeline by stage, top-scored products, test spend/revenue/ROAS, orders in the last 30 days (stuck, issues), open tasks, recent learnings, the scoring weights and recent changes. Start here.",
+    input_schema: obj({}),
+    run: () => M.overview(),
+  },
+  {
+    name: "list_records", title: "List records", scope: "read",
+    description: `List records of one type, newest first, optionally filtered by exact field values (e.g. {"stage":"testing"}). Types and fields:\n${SCHEMA_DOC}`,
+    input_schema: obj({ type: typeProp, filter: { type: "object", description: "Exact-match field filters.", additionalProperties: true }, limit: { type: "integer", minimum: 1, maximum: 200 } }, ["type"]),
+    run: async (_c, a) => ({ records: await M.list(a.type, a.filter, a.limit || 50) }),
+  },
+  {
+    name: "get_record", title: "Get a record", scope: "read",
+    description: "One record by type and id (e.g. product PD-004).",
+    input_schema: obj({ type: typeProp, id: { type: "string" } }, ["type", "id"]),
+    run: async (_c, a) => { const r = await M.get(a.type, a.id); if (!r) throw Object.assign(new Error(`No ${a.type} ${a.id}.`), { status: 404 }); return r; },
+  },
+  {
+    name: "search", title: "Search", scope: "read",
+    description: "Find records of any type by text or id.",
+    input_schema: obj({ query: { type: "string" } }, ["query"]),
+    run: async (_c, a) => ({ results: await M.search(a.query) }),
+  },
+  {
+    name: "save_record", title: "Create or update a record", scope: "write",
+    description: `Create a record (no id) or update one (id; only the fields you pass change; null clears a field). Look first (search/list_records) and update instead of duplicating. Computed fields (score, veto, ctr, cpa, roas) are set by the app. Closing an experiment (outcome winner/loser/inconclusive) with a learning also saves a learning record. Types and fields (* required):\n${SCHEMA_DOC}\nRules: hooks hold only the abstract structure, never a competitor's wording, footage, images or brand; creative briefs are our own original work.`,
+    input_schema: obj({ type: typeProp, id: { type: "string", description: "Omit to create." }, fields: { type: "object", additionalProperties: true } }, ["type", "fields"]),
+    run: async (c, a) => {
+      if (M.TYPES[a.type].readOnly) throw Object.assign(new Error(`${a.type} records are written by the app only.`), { status: 400 });
+      if (a.type === "agent" && c.via === "agent") throw Object.assign(new Error("Agents can't create or change agents."), { status: 403 });
+      return M.save(a.type, a.fields, a.id, c.by);
+    },
+  },
+  {
+    name: "delete_record", title: "Delete a record", scope: "delete", agents: false,
+    description: "Delete a record. Only when the owner asked for it.",
+    input_schema: obj({ type: typeProp, id: { type: "string" } }, ["type", "id"]),
+    run: async (c, a) => ({ deleted: await M.remove(a.type, a.id, c.by) }),
+  },
+  {
+    name: "score_product", title: "Score a product", scope: "write",
+    description: "Set a product's scorer criteria (1–5 each) with the evidence, and get its weighted score and vetoes back. Criteria: c_pain (pain severity/frequency), c_spend (proven spend: ads running 30+ days, sales, prices paid), c_demand_il (Israeli demand: Hebrew search volume/trend), c_margin (gross margin at a realistic NIS price incl. shipping and VAT), c_brand (room for a range around one problem, repeat purchase), c_gap (competition gap in Israel), c_regulatory (regulatory simplicity in Israel), c_shipping (shipping/returns risk; 5 = low risk). A 1 on margin or regulation is a veto. Score only from evidence; leave a criterion out rather than guess.",
+    input_schema: obj({
+      id: { type: "string", description: "Product id." },
+      scores: obj(Object.fromEntries(M.CRITERIA.map((k) => [k, { type: "integer", minimum: 1, maximum: 5 }]))),
+      evidence: { type: "string", description: "Evidence per criterion, with links." },
+      main_risk: { type: "string" }, cheapest_test: { type: "string" },
+    }, ["id", "scores"]),
+    run: async (c, a) => {
+      const fields = { ...a.scores };
+      for (const k of ["evidence", "main_risk", "cheapest_test"]) if (a[k]) fields[k] = a[k];
+      const p = await M.save("product", fields, a.id, c.by);
+      return { id: p.id, name: p.name, score: p.score, veto: p.veto, weights: (await M.weights()).values };
+    },
+  },
+  {
+    name: "get_scoring_model", title: "Scoring model", scope: "read",
+    description: "The product scoring model: current weights, version and how they changed over time (recalibrated from real test results).",
+    input_schema: obj({}),
+    run: () => M.weights(),
+  },
+  {
+    name: "recalibrate_scoring", title: "Recalibrate the scoring model", scope: "write",
+    description: "Move the scoring weights toward the criteria that best separated winning from losing products in real tests (needs 5+ decided products). Re-scores every product and records a learning.",
+    input_schema: obj({}),
+    run: (c) => M.recalibrate(c.by),
+  },
+  {
+    name: "unit_economics", title: "Unit economics", scope: "read",
+    description: "Israeli unit economics for one order: price incl. VAT (18% by default), product cost, shipping, payment fees (3.5% by default) and optional CPA → net price, gross margin, break-even CPA and ROAS, profit per order.",
+    input_schema: obj({ price: { type: "number" }, cost: { type: "number" }, shipping_cost: { type: "number" }, cpa: { type: "number" }, vat: { type: "number" }, fee_pct: { type: "number" } }, ["price", "cost"]),
+    run: async (_c, a) => M.unitEconomics(a),
+  },
+  {
+    name: "get_learnings", title: "Learnings", scope: "read",
+    description: "What the business has learned (from tests, research and model updates), newest first. Read before deciding or creating.",
+    input_schema: obj({ topic: { type: "string", enum: M.TYPES.learning.fields.topic.options }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
+    run: async (_c, a) => ({ learnings: await M.list("learning", a.topic ? { topic: a.topic } : null, a.limit || 30) }),
+  },
+  {
+    name: "research_apify", title: "Run an Apify scraper", scope: "external",
+    description: `Run one of the approved Apify actors and get its items: ${I.apifyAllowed().join(", ")}. Uses the Apify plan's quota (free plan: Amazon reviews ≈ 1 product × 10 reviews a run). Keep only aggregated insights from what comes back; never store review text or competitor creative.`,
+    input_schema: obj({ actor: { type: "string" }, input: { type: "object", additionalProperties: true }, max_items: { type: "integer", minimum: 1, maximum: 200 } }, ["actor", "input"]),
+    run: async (_c, a) => I.apifyRun(a.actor, a.input, a.max_items),
+  },
+  {
+    name: "sync_shopify_orders", title: "Sync orders from Shopify", scope: "external",
+    description: "Pull the latest orders from Shopify into the orders list (no customer names or contact details).",
+    input_schema: obj({ limit: { type: "integer", minimum: 1, maximum: 100 } }),
+    run: async (c, a) => I.shopifySyncOrders(c.by, a.limit),
+  },
+  {
+    name: "run_agent", title: "Run an agent", scope: "write", agents: false,
+    description: "Start one of the app's agents now (by id or name), optionally with a note for this run. Returns the run when it finishes (up to a few minutes).",
+    input_schema: obj({ agent: { type: "string" }, note: { type: "string" } }, ["agent"]),
+    run: async (c, a) => require("./agents.js").runByRef(a.agent, { trigger: c.via === "mcp" ? "claude" : "owner", note: a.note }),
+  },
+  {
+    name: "list_agent_runs", title: "Agent runs", scope: "read",
+    description: "Recent agent runs with their summaries.",
+    input_schema: obj({ agent: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 50 } }),
+    run: async (_c, a) => ({ runs: (await M.list("run", a.agent ? { agent: a.agent } : null, a.limit || 10)).map(({ steps, ...r }) => r) }),
+  },
+  {
+    name: "install_agent", title: "Add an agent from a template", scope: "write", agents: false,
+    description: () => `Add one of the ready agents: ${require("./agents.js").TEMPLATES.map((t) => `${t.key} (${t.name})`).join(", ")}.`,
+    input_schema: obj({ template: { type: "string" } }, ["template"]),
+    run: async (c, a) => require("./agents.js").install(a.template, c.by),
+  },
+];
+
+const byName = new Map(TOOLS.map((t) => [t.name, t]));
+const describe = (t) => (typeof t.description === "function" ? t.description() : t.description);
+
+// ctx: { via: "mcp" | "app" | "agent", by }
+function allowed(ctx, t) {
+  if (ctx.via === "agent") return t.agents !== false && t.scope !== "delete";
+  return true;
+}
+function forCaller(ctx) { return TOOLS.filter((t) => allowed(ctx, t)); }
+function mcpList(ctx) {
+  return forCaller(ctx).map((t) => ({
+    name: t.name, title: t.title, description: describe(t), inputSchema: t.input_schema,
+    annotations: { title: t.title, readOnlyHint: t.scope === "read", destructiveHint: t.scope === "delete", openWorldHint: t.scope === "external" },
+  }));
+}
+function claudeList(ctx) {
+  return forCaller(ctx).map((t) => ({ name: t.name, description: describe(t), input_schema: t.input_schema }));
+}
+async function call(ctx, name, args) {
+  const t = byName.get(name);
+  if (!t || !allowed(ctx, t)) return { ok: false, error: `Unknown tool: ${name}` };
+  try {
+    return { ok: true, result: await t.run(ctx, args || {}) };
+  } catch (e) {
+    if (e && (e.status || e.code === "bad_input")) return { ok: false, error: e.message };
+    console.error("tool", name, e && e.stack);
+    return { ok: false, error: `${name} failed: ${e && e.message ? e.message.slice(0, 300) : "error"}` };
+  }
+}
+
+module.exports = { TOOLS, get: (n) => byName.get(n), mcpList, claudeList, call, SCHEMA_DOC };

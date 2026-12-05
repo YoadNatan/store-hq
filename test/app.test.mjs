@@ -1,0 +1,192 @@
+// Store HQ · end-to-end tests against the dev server with the in-memory store.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { start } from "../dev/server.mjs";
+
+process.env.SHQ_DEV = "1";
+process.env.SHOPIFY_WEBHOOK_SECRET = "whsec_test";
+delete process.env.ANTHROPIC_API_KEY;
+delete process.env.KV_REST_API_URL;
+delete process.env.UPSTASH_REDIS_REST_URL;
+
+let server, base, cookie = "";
+before(async () => { server = await start(0); base = `http://127.0.0.1:${server.address().port}`; });
+after(() => server.close());
+
+const req = async (path, opts = {}) => {
+  const r = await fetch(base + path, { redirect: "manual", ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
+  const text = await r.text();
+  let json; try { json = JSON.parse(text); } catch { json = null; }
+  return { status: r.status, json, text, headers: r.headers };
+};
+const app = (body) => req("/api/app", { method: "POST", headers: { cookie }, body: JSON.stringify(body) });
+const tool = async (name, args) => { const r = await app({ op: "tool", name, args }); if (r.status !== 200) throw new Error(`${name}: ${r.json && r.json.error}`); return r.json.result; };
+
+test("sign in: wrong passcode refused, right one sets a session", async () => {
+  assert.equal((await req("/api/app?op=overview")).status, 401);
+  assert.equal((await req("/api/session", { method: "POST", body: JSON.stringify({ passcode: "nope" }) })).status, 401);
+  const r = await req("/api/session", { method: "POST", body: JSON.stringify({ passcode: "store-dev" }) });
+  assert.equal(r.status, 200);
+  cookie = r.headers.get("set-cookie").split(";")[0];
+  assert.equal((await req("/api/app?op=overview", { headers: { cookie } })).status, 200);
+});
+
+test("a write from another site is refused", async () => {
+  const r = await req("/api/app", { method: "POST", headers: { cookie, origin: "https://evil.example" }, body: JSON.stringify({ op: "tool", name: "get_overview" }) });
+  assert.equal(r.status, 403);
+});
+
+test("records: create, validate, update, refs", async () => {
+  const pr = await tool("save_record", { type: "problem", fields: { title: "הכלב מושך ברצועה", niche: "pets", severity: 4 } });
+  assert.match(pr.id, /^PR-\d{3}$/);
+  await assert.rejects(tool("save_record", { type: "problem", fields: { niche: "pets" } }), /required/);
+  await assert.rejects(tool("save_record", { type: "problem", fields: { title: "x", severity: 9 } }), /at most 5/);
+  await assert.rejects(tool("save_record", { type: "product", fields: { name: "x", problem: "PR-999" } }), /no problem/);
+  const pd = await tool("save_record", { type: "product", fields: { name: "רתמה נגד משיכה", problem: pr.id, price: 149, cost: 35, shipping_cost: 15 } });
+  assert.equal(pd.stage, "idea");
+  const up = await tool("save_record", { type: "product", id: pd.id, fields: { stage: "research" } });
+  assert.equal(up.stage, "research");
+  assert.equal(up.name, "רתמה נגד משיכה");
+  const found = await tool("search", { query: "רתמה" });
+  assert.ok(found.results.some((x) => x.id === pd.id));
+});
+
+test("scoring: weighted score and vetoes", async () => {
+  const pd = await tool("save_record", { type: "product", fields: { name: "מוצר בדיקה" } });
+  const all5 = Object.fromEntries(["c_pain", "c_spend", "c_demand_il", "c_margin", "c_brand", "c_gap", "c_regulatory", "c_shipping"].map((k) => [k, 5]));
+  let r = await tool("score_product", { id: pd.id, scores: all5 });
+  assert.equal(r.score, 5);
+  assert.equal(r.veto, "");
+  r = await tool("score_product", { id: pd.id, scores: { ...all5, c_regulatory: 1 } });
+  assert.match(r.veto, /וטו/);
+  assert.ok(r.score < 5);
+});
+
+test("experiments compute funnel metrics and leave a learning", async () => {
+  const ex = await tool("save_record", { type: "experiment", fields: { title: "בדיקת הוק", hypothesis: "הדגמה עובדת", spend: 300, impressions: 10000, clicks: 150, purchases: 5, revenue: 745 } });
+  assert.equal(ex.ctr, 1.5);
+  assert.equal(ex.cpa, 60);
+  assert.equal(ex.roas, 2.48);
+  const closed = await tool("save_record", { type: "experiment", id: ex.id, fields: { outcome: "winner", learning: "הדגמה בשנייה הראשונה מורידה CPA" } });
+  assert.ok(closed.learning_id);
+  const { learnings } = await tool("get_learnings", { topic: "campaign" });
+  assert.ok(learnings.some((l) => l.source === ex.id));
+});
+
+test("recalibration needs enough decided products, then moves weights toward what separates", async () => {
+  const before = await tool("recalibrate_scoring", {});
+  assert.equal(before.changed, false);
+  const mk = async (name, stage, pain, spend) => {
+    const p = await tool("save_record", { type: "product", fields: { name, stage } });
+    await tool("score_product", { id: p.id, scores: { c_pain: pain, c_spend: spend, c_demand_il: 3, c_margin: 3, c_brand: 3, c_gap: 3, c_regulatory: 4, c_shipping: 3 } });
+    if (stage === "killed") await tool("save_record", { type: "experiment", fields: { title: `t ${name}`, hypothesis: "h", product: p.id, outcome: "loser" } });
+  };
+  await mk("w1", "winner", 5, 3); await mk("w2", "winner", 5, 3); await mk("w3", "scaling", 4, 3);
+  await mk("l1", "killed", 2, 3); await mk("l2", "killed", 1, 3);
+  const r = await tool("recalibrate_scoring", {});
+  assert.equal(r.changed, true);
+  assert.ok(r.weights.c_pain > 0.2, "pain separated winners from losers, so it gains weight");
+  const sum = Object.values(r.weights).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - 1) < 0.01);
+});
+
+test("unit economics with Israeli VAT", async () => {
+  const r = await tool("unit_economics", { price: 118, cost: 30, shipping_cost: 10, cpa: 40, fee_pct: 0 });
+  assert.equal(r.price_net, 100);
+  assert.equal(r.gross_profit_before_ads, 60);
+  assert.equal(r.profit_per_order_at_cpa, 20);
+});
+
+test("agents: templates install once; running without an API key fails cleanly", async () => {
+  const a = await tool("install_agent", { template: "order_tracker" });
+  assert.ok(a.agent.id);
+  const again = await tool("install_agent", { template: "order_tracker" });
+  assert.equal(again.already, true);
+  const run = await tool("run_agent", { agent: a.agent.id });
+  assert.equal(run.status, "failed");
+  assert.match(run.summary, /ANTHROPIC_API_KEY/);
+});
+
+test("tick needs the cron secret outside dev", async () => {
+  process.env.CRON_SECRET = "s3cret";
+  assert.equal((await req("/api/tick")).status, 401);
+  const r = await req("/api/tick", { headers: { authorization: "Bearer s3cret" } });
+  assert.equal(r.status, 200);
+  delete process.env.CRON_SECRET;
+});
+
+test("shopify webhook: bad HMAC refused, good one upserts the order without customer details", async () => {
+  const body = JSON.stringify({ id: 1, name: "#1001", created_at: "2026-12-05T10:00:00Z", total_price: "149.00", financial_status: "paid", fulfillment_status: null, line_items: [{ title: "רתמה", quantity: 1 }], shipping_address: { city: "חיפה", name: "ישראל ישראלי", phone: "050" }, email: "a@b.c" });
+  assert.equal((await req("/api/shopify", { method: "POST", body, headers: { "x-shopify-hmac-sha256": "bad", "x-shopify-topic": "orders/create" } })).status, 401);
+  const hmac = crypto.createHmac("sha256", "whsec_test").update(body).digest("base64");
+  const r = await req("/api/shopify", { method: "POST", body, headers: { "x-shopify-hmac-sha256": hmac, "x-shopify-topic": "orders/create" } });
+  assert.equal(r.status, 200);
+  const o = await tool("get_record", { type: "order", id: r.json.id });
+  assert.equal(o.number, "#1001");
+  assert.equal(o.city, "חיפה");
+  assert.ok(!JSON.stringify(o).includes("ישראל ישראלי") && !JSON.stringify(o).includes("a@b.c"));
+});
+
+test("MCP: challenge, OAuth with PKCE, tools", async () => {
+  const unauth = await req("/api/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) });
+  assert.equal(unauth.status, 401);
+  assert.match(unauth.headers.get("www-authenticate"), /resource_metadata=/);
+  const prm = await req("/.well-known/oauth-protected-resource");
+  assert.equal(prm.json.resource, `${base}/api/mcp`);
+  const meta = await req("/.well-known/oauth-authorization-server");
+  assert.ok(meta.json.code_challenge_methods_supported.includes("S256"));
+
+  assert.equal((await req("/api/oauth-register", { method: "POST", body: JSON.stringify({ redirect_uris: ["https://evil.example/cb"] }) })).status, 400);
+  const redirect = "https://claude.ai/api/mcp/auth_callback";
+  const reg = await req("/api/oauth-register", { method: "POST", body: JSON.stringify({ client_name: "Claude", redirect_uris: [redirect] }) });
+  assert.equal(reg.status, 201);
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+  const params = { client_id: reg.json.client_id, redirect_uri: redirect, response_type: "code", state: "xyz", code_challenge: challenge, code_challenge_method: "S256" };
+  const page = await req(`/oauth/authorize?${new URLSearchParams(params)}`);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Store HQ/);
+  const wrong = await req("/oauth/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ ...params, passcode: "nope" }).toString() });
+  assert.equal(wrong.status, 401);
+  const okr = await req("/oauth/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ ...params, passcode: "store-dev" }).toString() });
+  assert.equal(okr.status, 302);
+  const loc = new URL(okr.headers.get("location"));
+  assert.equal(loc.searchParams.get("state"), "xyz");
+  const code = loc.searchParams.get("code");
+  const form = (o) => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o).toString() });
+  assert.equal((await req("/api/oauth-token", form({ grant_type: "authorization_code", code, client_id: reg.json.client_id, redirect_uri: redirect, code_verifier: "wrong".repeat(10) }))).status, 400);
+  // the failed attempt used the code up
+  const page2 = await req("/oauth/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ ...params, passcode: "store-dev" }).toString() });
+  const code2 = new URL(page2.headers.get("location")).searchParams.get("code");
+  const tok = await req("/api/oauth-token", form({ grant_type: "authorization_code", code: code2, client_id: reg.json.client_id, redirect_uri: redirect, code_verifier: verifier }));
+  assert.equal(tok.status, 200);
+  const auth = { authorization: `Bearer ${tok.json.access_token}` };
+
+  const init = await req("/api/mcp", { method: "POST", headers: auth, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }) });
+  assert.equal(init.json.result.protocolVersion, "2025-06-18");
+  assert.equal(init.json.result.serverInfo.name, "store-hq");
+  const list = await req("/api/mcp", { method: "POST", headers: auth, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) });
+  const names = list.json.result.tools.map((t) => t.name);
+  for (const n of ["get_overview", "save_record", "score_product", "run_agent", "research_apify"]) assert.ok(names.includes(n), n);
+  const call = await req("/api/mcp", { method: "POST", headers: auth, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_overview", arguments: {} } }) });
+  assert.equal(call.json.result.isError, false);
+  assert.ok(call.json.result.structuredContent.counts);
+  const modern = await req("/api/mcp", { method: "POST", headers: { ...auth, "mcp-protocol-version": "2026-07-28" }, body: JSON.stringify({ jsonrpc: "2.0", id: 4, method: "server/discover", params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
+  assert.equal(modern.json.result.resultType, "complete");
+  assert.ok(modern.json.result.supportedVersions.includes("2026-07-28"));
+
+  // refresh rotates; the old refresh token used again ends the grant
+  const ref = await req("/api/oauth-token", form({ grant_type: "refresh_token", refresh_token: tok.json.refresh_token }));
+  assert.equal(ref.status, 200);
+  assert.equal((await req("/api/oauth-token", form({ grant_type: "refresh_token", refresh_token: tok.json.refresh_token }))).status, 400);
+  const dead = await req("/api/mcp", { method: "POST", headers: { authorization: `Bearer ${ref.json.access_token}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "ping" }) });
+  assert.equal(dead.status, 401);
+});
+
+test("the page and its script are served with a strict CSP and no inline script", async () => {
+  const r = await req("/");
+  assert.match(r.text, /script-src 'self'/);
+  assert.doesNotMatch(r.text, /<script>(?!<)/);
+  assert.equal((await req("/app.js")).status, 200);
+});

@@ -1,0 +1,435 @@
+// Store HQ · the data model. Every item is a record of one type, kept as JSON in the hash rec:<type>.
+// TYPES is the single source of truth for fields: the UI builds its tables and forms from it (GET /api/schema), the
+// tools' descriptions quote it, and save() checks against it.
+//
+// The learning parts:
+//   - products carry the product-scorer criteria (1–5). Their total uses the weights in cfg "weights", which start as
+//     the product-scorer skill's table and are recalibrated from real test results (recalibrate()).
+//   - experiments log a hypothesis, metrics and a learning; closing one with a learning adds a "learning" record, and
+//     agents read recent learnings before every run.
+"use strict";
+const S = require("./store.js");
+
+const opt = (...o) => o;
+const TYPES = {
+  problem: {
+    label: "בעיות וכאבים", one: "בעיה", prefix: "PR",
+    fields: {
+      title: { type: "text", label: "הכאב", required: true },
+      niche: { type: "select", label: "נישה", options: opt("pets", "health", "grooming", "other") },
+      audience: { type: "text", label: "מי סובל" },
+      frequency: { type: "number", label: "שכיחות (% מהטקסטים)" },
+      severity: { type: "number", label: "חומרה 1–5", min: 1, max: 5 },
+      spend_signal: { type: "longtext", label: "סימני הוצאה (מה כבר קונים, מחירים)" },
+      failed_solutions: { type: "longtext", label: "פתרונות שנכשלו ולמה" },
+      evidence: { type: "longtext", label: "ראיות (קישורים)" },
+      regulated: { type: "select", label: "רגולציה", options: opt("no", "maybe", "yes") },
+      status: { type: "select", label: "סטטוס", options: opt("open", "validated", "rejected"), default: "open" },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["title", "niche", "severity", "frequency", "status"],
+  },
+  product: {
+    label: "מוצרים", one: "מוצר", prefix: "PD",
+    fields: {
+      name: { type: "text", label: "שם", required: true },
+      problem: { type: "ref", ref: "problem", label: "בעיה" },
+      stage: { type: "select", label: "שלב", options: opt("idea", "research", "sourcing", "testing", "winner", "scaling", "killed"), default: "idea" },
+      supplier_url: { type: "url", label: "ספק" },
+      cost: { type: "number", label: "עלות מוצר (₪)" },
+      shipping_cost: { type: "number", label: "משלוח (₪)" },
+      price: { type: "number", label: "מחיר מכירה (₪, כולל מע״מ)" },
+      shipping_days: { type: "number", label: "ימי משלוח" },
+      c_pain: { type: "number", label: "ציון: חומרת כאב", min: 1, max: 5, criterion: true },
+      c_spend: { type: "number", label: "ציון: הוצאה מוכחת", min: 1, max: 5, criterion: true },
+      c_demand_il: { type: "number", label: "ציון: ביקוש בישראל", min: 1, max: 5, criterion: true },
+      c_margin: { type: "number", label: "ציון: מרווח", min: 1, max: 5, criterion: true, veto: true },
+      c_brand: { type: "number", label: "ציון: פוטנציאל מותג", min: 1, max: 5, criterion: true },
+      c_gap: { type: "number", label: "ציון: פער תחרותי בישראל", min: 1, max: 5, criterion: true },
+      c_regulatory: { type: "number", label: "ציון: פשטות רגולטורית", min: 1, max: 5, criterion: true, veto: true },
+      c_shipping: { type: "number", label: "ציון: סיכון משלוח/החזרות", min: 1, max: 5, criterion: true },
+      score: { type: "number", label: "ציון משוקלל", computed: true },
+      veto: { type: "text", label: "וטו", computed: true },
+      evidence: { type: "longtext", label: "ראיות לכל קריטריון" },
+      main_risk: { type: "text", label: "סיכון עיקרי" },
+      cheapest_test: { type: "text", label: "הבדיקה הזולה ביותר" },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["name", "stage", "score", "veto", "price", "cost"],
+  },
+  hook: {
+    label: "ספריית הוקים", one: "הוק", prefix: "HK",
+    note: "רק מבנה מופשט. אסור לשמור ניסוחים, צילומים, תמונות, מוזיקה או שמות מותג של מתחרים.",
+    fields: {
+      template: { type: "text", label: "תבנית מופשטת", required: true },
+      hook_type: { type: "select", label: "סוג הוק", options: opt("question", "bold_claim", "pattern_interrupt", "before_after", "pov", "problem_agitation", "social_proof", "curiosity_gap", "demo") },
+      pain: { type: "ref", ref: "problem", label: "כאב" },
+      proof: { type: "select", label: "סוג הוכחה", options: opt("demo", "testimonial", "expert", "numbers", "comparison") },
+      format: { type: "select", label: "פורמט", options: opt("ugc", "studio", "slideshow", "talking_head", "other") },
+      source: { type: "select", label: "מקור", options: opt("competitor", "ours") },
+      longevity_days: { type: "number", label: "ימי ריצה אצל המתחרה" },
+      variants: { type: "number", label: "מספר וריאציות" },
+      our_ctr: { type: "number", label: "CTR שלנו (%)" },
+      our_cpa: { type: "number", label: "CPA שלנו (₪)" },
+      uses: { type: "number", label: "שימושים שלנו", computed: true },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["template", "hook_type", "source", "longevity_days", "our_ctr", "our_cpa"],
+  },
+  creative: {
+    label: "קריאייטיב", one: "קריאייטיב", prefix: "CR",
+    fields: {
+      title: { type: "text", label: "כותרת", required: true },
+      product: { type: "ref", ref: "product", label: "מוצר" },
+      hook: { type: "ref", ref: "hook", label: "תבנית הוק" },
+      kind: { type: "select", label: "סוג", options: opt("video", "image", "copy", "landing") },
+      brief: { type: "longtext", label: "בריף / תסריט (מקורי שלנו)" },
+      asset_url: { type: "url", label: "קישור לנכס" },
+      ai_tool: { type: "text", label: "כלי AI" },
+      status: { type: "select", label: "סטטוס", options: opt("brief", "producing", "ready", "live", "retired"), default: "brief" },
+      ctr: { type: "number", label: "CTR (%)" },
+      hook_rate: { type: "number", label: "Hook rate (%)" },
+      cpa: { type: "number", label: "CPA (₪)" },
+    },
+    list: ["title", "kind", "status", "ctr", "cpa"],
+  },
+  experiment: {
+    label: "ניסויים", one: "ניסוי", prefix: "EX",
+    fields: {
+      title: { type: "text", label: "ניסוי", required: true },
+      product: { type: "ref", ref: "product", label: "מוצר" },
+      hypothesis: { type: "longtext", label: "השערה", required: true },
+      channel: { type: "select", label: "ערוץ", options: opt("meta", "tiktok", "google", "organic", "email", "site") },
+      start: { type: "date", label: "התחלה" },
+      end: { type: "date", label: "סיום" },
+      budget: { type: "number", label: "תקציב (₪)" },
+      spend: { type: "number", label: "הוצאה (₪)" },
+      impressions: { type: "number", label: "חשיפות" },
+      clicks: { type: "number", label: "קליקים" },
+      add_to_cart: { type: "number", label: "הוספות לסל" },
+      purchases: { type: "number", label: "רכישות" },
+      revenue: { type: "number", label: "הכנסות (₪)" },
+      ctr: { type: "number", label: "CTR (%)", computed: true },
+      cpa: { type: "number", label: "CPA (₪)", computed: true },
+      roas: { type: "number", label: "ROAS", computed: true },
+      outcome: { type: "select", label: "תוצאה", options: opt("running", "winner", "loser", "inconclusive"), default: "running" },
+      learning: { type: "longtext", label: "מה למדנו" },
+    },
+    list: ["title", "channel", "outcome", "spend", "roas", "cpa"],
+  },
+  campaign: {
+    label: "קמפיינים", one: "קמפיין", prefix: "CP",
+    fields: {
+      name: { type: "text", label: "שם", required: true },
+      platform: { type: "select", label: "פלטפורמה", options: opt("meta", "tiktok", "google") },
+      external_id: { type: "text", label: "מזהה בפלטפורמה" },
+      product: { type: "ref", ref: "product", label: "מוצר" },
+      experiment: { type: "ref", ref: "experiment", label: "ניסוי" },
+      status: { type: "select", label: "סטטוס", options: opt("draft", "active", "paused", "ended"), default: "draft" },
+      daily_budget: { type: "number", label: "תקציב יומי (₪)" },
+      spend: { type: "number", label: "הוצאה (₪)" },
+      revenue: { type: "number", label: "הכנסות (₪)" },
+      purchases: { type: "number", label: "רכישות" },
+      roas: { type: "number", label: "ROAS", computed: true },
+      cpa: { type: "number", label: "CPA (₪)", computed: true },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["name", "platform", "status", "daily_budget", "spend", "roas"],
+  },
+  order: {
+    label: "הזמנות", one: "הזמנה", prefix: "OR",
+    fields: {
+      number: { type: "text", label: "מספר הזמנה", required: true },
+      shopify_id: { type: "text", label: "מזהה Shopify" },
+      created: { type: "date", label: "תאריך" },
+      total: { type: "number", label: "סכום (₪)" },
+      items: { type: "longtext", label: "פריטים" },
+      financial: { type: "select", label: "תשלום", options: opt("pending", "paid", "refunded", "partially_refunded", "voided") },
+      status: { type: "select", label: "סטטוס", options: opt("new", "ordered_from_supplier", "shipped", "delivered", "issue", "cancelled"), default: "new" },
+      supplier_order: { type: "text", label: "הזמנה אצל הספק" },
+      tracking: { type: "text", label: "מספר מעקב" },
+      carrier: { type: "text", label: "חברת שילוח" },
+      city: { type: "text", label: "עיר" },
+      issue: { type: "longtext", label: "בעיה / פנייה" },
+    },
+    list: ["number", "created", "total", "status", "tracking"],
+  },
+  learning: {
+    label: "לקחים", one: "לקח", prefix: "LN",
+    fields: {
+      insight: { type: "longtext", label: "התובנה", required: true },
+      topic: { type: "select", label: "תחום", options: opt("research", "product", "creative", "campaign", "site", "ops", "model") },
+      evidence: { type: "longtext", label: "ראיה" },
+      source: { type: "text", label: "מקור (ניסוי/ריצה)" },
+      confidence: { type: "select", label: "ביטחון", options: opt("low", "medium", "high"), default: "medium" },
+    },
+    list: ["insight", "topic", "confidence"],
+  },
+  task: {
+    label: "משימות", one: "משימה", prefix: "TK",
+    fields: {
+      title: { type: "text", label: "משימה", required: true },
+      area: { type: "select", label: "תחום", options: opt("research", "product", "creative", "store", "orders", "campaigns", "ops") },
+      status: { type: "select", label: "סטטוס", options: opt("todo", "doing", "waiting", "done"), default: "todo" },
+      due: { type: "date", label: "יעד" },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["title", "area", "status", "due"],
+  },
+  agent: {
+    label: "סוכנים", one: "סוכן", prefix: "AG",
+    fields: {
+      name: { type: "text", label: "שם", required: true },
+      instructions: { type: "longtext", label: "הוראות", required: true },
+      schedule: { type: "select", label: "תזמון", options: opt("manual", "daily", "weekly"), default: "manual" },
+      weekday: { type: "number", label: "יום בשבוע (0=ראשון)", min: 0, max: 6 },
+      hour: { type: "number", label: "שעה (שעון ישראל)", min: 0, max: 23, default: 8 },
+      web: { type: "select", label: "חיפוש ברשת", options: opt("yes", "no"), default: "yes" },
+      enabled: { type: "select", label: "פעיל", options: opt("yes", "no"), default: "yes" },
+      last_run: { type: "text", label: "ריצה אחרונה", computed: true },
+      last_status: { type: "text", label: "תוצאה אחרונה", computed: true },
+    },
+    list: ["name", "schedule", "hour", "enabled", "last_run", "last_status"],
+  },
+  run: {
+    label: "ריצות סוכנים", one: "ריצה", prefix: "RN", readOnly: true,
+    fields: {
+      agent: { type: "ref", ref: "agent", label: "סוכן" },
+      trigger: { type: "text", label: "הפעלה" },
+      status: { type: "text", label: "סטטוס" },
+      started: { type: "text", label: "התחיל" },
+      finished: { type: "text", label: "הסתיים" },
+      summary: { type: "longtext", label: "סיכום" },
+      steps: { type: "json", label: "צעדים" },
+      usage: { type: "json", label: "טוקנים" },
+    },
+    list: ["agent", "trigger", "status", "started"],
+  },
+};
+
+// The product-scorer skill's weights, the model's starting point.
+const DEFAULT_WEIGHTS = { c_pain: 0.2, c_spend: 0.2, c_demand_il: 0.15, c_margin: 0.15, c_brand: 0.1, c_gap: 0.1, c_regulatory: 0.05, c_shipping: 0.05 };
+const CRITERIA = Object.keys(DEFAULT_WEIGHTS);
+
+const now = () => new Date().toISOString();
+const round = (n, d = 2) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
+const bad = (message) => Object.assign(new Error(message), { status: 400, code: "bad_input" });
+const typeOf = (t) => { const T = TYPES[t]; if (!T) throw bad(`Unknown type "${t}". Types: ${Object.keys(TYPES).join(", ")}.`); return T; };
+
+async function weights() {
+  const w = await S.hget("cfg", "weights");
+  return w && w.values ? w : { values: { ...DEFAULT_WEIGHTS }, version: 1, history: [] };
+}
+
+// Fields computed from others, per type.
+function computeProduct(r, w) {
+  const vals = CRITERIA.map((c) => r[c]);
+  if (vals.every((v) => v == null)) { r.score = null; r.veto = ""; return; }
+  let total = 0, wsum = 0;
+  for (const c of CRITERIA) if (r[c] != null) { total += r[c] * w[c]; wsum += w[c]; }
+  r.score = wsum ? round(total / wsum) : null;
+  const vetoes = CRITERIA.filter((c) => TYPES.product.fields[c].veto && r[c] === 1).map((c) => TYPES.product.fields[c].label.replace("ציון: ", ""));
+  r.veto = vetoes.length ? `וטו: ${vetoes.join(", ")}` : "";
+}
+function computeFunnel(r) {
+  r.ctr = r.impressions ? round((100 * (r.clicks || 0)) / r.impressions) : r.ctr ?? null;
+  r.cpa = r.purchases ? round((r.spend || 0) / r.purchases) : null;
+  r.roas = r.spend ? round((r.revenue || 0) / r.spend) : null;
+}
+
+function clean(type, input, existing) {
+  const T = typeOf(type);
+  const out = { ...(existing || {}) };
+  for (const [k, v] of Object.entries(input || {})) {
+    const f = T.fields[k];
+    if (!f) continue; // unknown fields are ignored
+    if (f.computed) continue;
+    if (v === null || v === "") { delete out[k]; continue; }
+    switch (f.type) {
+      case "number": {
+        const n = Number(v);
+        if (!Number.isFinite(n)) throw bad(`${k}: expected a number.`);
+        if (f.min != null && n < f.min) throw bad(`${k}: at least ${f.min}.`);
+        if (f.max != null && n > f.max) throw bad(`${k}: at most ${f.max}.`);
+        out[k] = n; break;
+      }
+      case "select":
+        if (!f.options.includes(String(v))) throw bad(`${k}: one of ${f.options.join(", ")}.`);
+        out[k] = String(v); break;
+      case "date":
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v))) throw bad(`${k}: a date YYYY-MM-DD.`);
+        out[k] = String(v); break;
+      case "url":
+        if (!/^https?:\/\//i.test(String(v))) throw bad(`${k}: an http(s) link.`);
+        out[k] = String(v).slice(0, 2000); break;
+      case "json": out[k] = v; break;
+      default: out[k] = String(v).slice(0, f.type === "longtext" ? 20000 : 500);
+    }
+  }
+  for (const [k, f] of Object.entries(T.fields)) {
+    if (out[k] == null && f.default != null && !existing) out[k] = f.default;
+    if (f.required && (out[k] == null || out[k] === "")) throw bad(`${k} (${f.label}) is required.`);
+  }
+  return out;
+}
+
+async function get(type, id) { typeOf(type); return S.hget(`rec:${type}`, id); }
+async function list(type, filter, limit) {
+  typeOf(type);
+  const all = Object.values(await S.hall(`rec:${type}`)).filter(Boolean);
+  let rows = all;
+  if (filter && typeof filter === "object") {
+    rows = rows.filter((r) => Object.entries(filter).every(([k, v]) => v == null || v === "" || String(r[k]) === String(v)));
+  }
+  rows.sort((a, b) => String(b.updated || "").localeCompare(String(a.updated || "")));
+  return limit ? rows.slice(0, limit) : rows;
+}
+
+// Create (no id) or update (id). by: "owner" | "claude" | "agent:<id>" | "shopify"…
+async function save(type, input, id, by) {
+  const T = typeOf(type);
+  let existing = null;
+  if (id) {
+    existing = await get(type, id);
+    if (!existing) throw Object.assign(bad(`No ${type} ${id}.`), { status: 404 });
+  }
+  const r = clean(type, input, existing);
+  for (const [k, f] of Object.entries(T.fields)) {
+    if (f.type === "ref" && r[k]) {
+      const target = await get(f.ref, r[k]);
+      if (!target) throw bad(`${k}: no ${f.ref} ${r[k]}.`);
+    }
+  }
+  if (!existing) {
+    const n = await S.incr("seq", type);
+    r.id = `${T.prefix}-${String(n).padStart(3, "0")}`;
+    r.created = now();
+    r.created_by = by || "owner";
+  }
+  r.updated = now();
+  r.updated_by = by || "owner";
+  if (type === "product") computeProduct(r, (await weights()).values);
+  if (type === "experiment" || type === "campaign") computeFunnel(r);
+  await S.hset(`rec:${type}`, r.id, r);
+  await S.push("log", { at: r.updated, by: r.updated_by, type, id: r.id, action: existing ? "update" : "create", title: titleOf(type, r) });
+  // An experiment closed with a learning leaves a learning behind (once).
+  if (type === "experiment" && r.learning && r.outcome && r.outcome !== "running" && !r.learning_id) {
+    const ln = await save("learning", { insight: r.learning, topic: "campaign", source: r.id, evidence: `ROAS ${r.roas ?? "-"}, CPA ${r.cpa ?? "-"}, CTR ${r.ctr ?? "-"}%`, confidence: r.purchases >= 10 ? "high" : "medium" }, null, by);
+    r.learning_id = ln.id;
+    await S.hset(`rec:${type}`, r.id, r);
+  }
+  return r;
+}
+async function remove(type, id, by) {
+  typeOf(type);
+  const r = await get(type, id);
+  if (!r) return false;
+  await S.hdel(`rec:${type}`, id);
+  await S.push("log", { at: now(), by: by || "owner", type, id, action: "delete", title: titleOf(type, r) });
+  return true;
+}
+function titleOf(type, r) {
+  const T = TYPES[type];
+  const k = T.list[0];
+  return String(r[k] ?? r.id).slice(0, 120);
+}
+async function search(q, limit) {
+  const s = String(q || "").trim().toLowerCase();
+  if (!s) return [];
+  const out = [];
+  for (const type of Object.keys(TYPES)) {
+    if (type === "run") continue;
+    for (const r of await list(type)) {
+      const hay = Object.entries(r).filter(([k]) => k !== "steps").map(([, v]) => (typeof v === "string" ? v : "")).join(" ").toLowerCase();
+      if (r.id.toLowerCase() === s || hay.includes(s)) out.push({ type, id: r.id, title: titleOf(type, r) });
+      if (out.length >= (limit || 30)) return out;
+    }
+  }
+  return out;
+}
+
+// ---------- the learning scorer ----------
+// Products that reached a verdict (winner/scaling vs killed after testing, or their experiments' outcomes) teach the
+// weights: a criterion whose scores separate winners from losers gains weight. Each step moves at most 25% of the way,
+// weights stay between 0.02 and 0.4 and sum to 1. Needs at least 5 decided products with scores.
+async function recalibrate(by) {
+  const w = await weights();
+  const products = await list("product");
+  const experiments = await list("experiment");
+  const verdict = (p) => {
+    if (p.stage === "winner" || p.stage === "scaling") return 1;
+    const ex = experiments.filter((e) => e.product === p.id && e.outcome && e.outcome !== "running" && e.outcome !== "inconclusive");
+    if (ex.some((e) => e.outcome === "winner")) return 1;
+    if (p.stage === "killed" && ex.length) return 0;
+    if (ex.length && ex.every((e) => e.outcome === "loser")) return 0;
+    return null;
+  };
+  const decided = products.map((p) => ({ p, v: verdict(p) })).filter((x) => x.v != null && CRITERIA.some((c) => x.p[c] != null));
+  const winners = decided.filter((x) => x.v === 1), losers = decided.filter((x) => x.v === 0);
+  if (decided.length < 5 || !winners.length || !losers.length) {
+    return { changed: false, reason: `צריך לפחות 5 מוצרים עם הכרעה, וגם מנצח וגם מפסיד (יש ${decided.length}: ${winners.length} מנצחים, ${losers.length} מפסידים).`, weights: w.values };
+  }
+  const mean = (arr, c) => { const v = arr.map((x) => x.p[c]).filter((n) => n != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const sep = {};
+  for (const c of CRITERIA) { const a = mean(winners, c), b = mean(losers, c); sep[c] = a != null && b != null ? Math.max(0, a - b) : 0; }
+  const sepSum = Object.values(sep).reduce((a, b) => a + b, 0);
+  if (!sepSum) return { changed: false, reason: "אף קריטריון לא מפריד בין מנצחים למפסידים עדיין.", weights: w.values };
+  const next = {};
+  for (const c of CRITERIA) {
+    const target = sep[c] / sepSum;
+    next[c] = Math.min(0.4, Math.max(0.02, w.values[c] + 0.25 * (target - w.values[c])));
+  }
+  const sum = Object.values(next).reduce((a, b) => a + b, 0);
+  for (const c of CRITERIA) next[c] = round(next[c] / sum, 3);
+  const change = { at: now(), by: by || "owner", from: w.values, to: next, decided: decided.length, separation: Object.fromEntries(Object.entries(sep).map(([k, v]) => [k, round(v)])) };
+  const saved = { values: next, version: (w.version || 1) + 1, history: [change, ...(w.history || [])].slice(0, 20) };
+  await S.hset("cfg", "weights", saved);
+  // Re-score every product under the new weights.
+  for (const p of products) { computeProduct(p, next); await S.hset("rec:product", p.id, p); }
+  const moved = CRITERIA.map((c) => `${TYPES.product.fields[c].label.replace("ציון: ", "")} ${w.values[c]}→${next[c]}`).join(", ");
+  await save("learning", { insight: `מודל הניקוד עודכן (גרסה ${saved.version}) לפי ${decided.length} מוצרים שהוכרעו: ${moved}`, topic: "model", confidence: decided.length >= 10 ? "high" : "medium", evidence: JSON.stringify(change.separation) }, null, by);
+  return { changed: true, version: saved.version, weights: next, separation: change.separation };
+}
+
+// Israeli unit economics for one sale. VAT 18% (Israel since 2025-01-01). Platform fees are a guess the owner can change.
+function unitEconomics({ price, cost, shipping_cost, cpa, vat, fee_pct }) {
+  const v = vat == null ? 0.18 : Number(vat);
+  const net = Number(price || 0) / (1 + v);
+  const fees = net * (fee_pct == null ? 0.035 : Number(fee_pct));
+  const cogs = Number(cost || 0) + Number(shipping_cost || 0);
+  const gross = net - fees - cogs;
+  const profit = gross - Number(cpa || 0);
+  return {
+    price_incl_vat: round(Number(price || 0)), price_net: round(net), vat_rate: v, payment_fees: round(fees), cogs: round(cogs),
+    gross_profit_before_ads: round(gross), gross_margin_pct: net ? round((100 * gross) / net, 1) : null,
+    break_even_cpa: round(gross), break_even_roas: gross > 0 ? round(Number(price || 0) / gross) : null,
+    profit_per_order_at_cpa: cpa != null ? round(profit) : null,
+  };
+}
+
+async function overview() {
+  const counts = {};
+  for (const t of Object.keys(TYPES)) counts[t] = (await list(t)).length;
+  const products = await list("product");
+  const byStage = {};
+  for (const p of products) byStage[p.stage || "idea"] = (byStage[p.stage || "idea"] || 0) + 1;
+  const top = products.filter((p) => p.score != null && !p.veto && p.stage !== "killed").sort((a, b) => b.score - a.score).slice(0, 5).map((p) => ({ id: p.id, name: p.name, score: p.score, stage: p.stage }));
+  const ex = await list("experiment");
+  const spend = ex.reduce((a, e) => a + (e.spend || 0), 0), revenue = ex.reduce((a, e) => a + (e.revenue || 0), 0);
+  const orders = await list("order");
+  const since = Date.now() - 30 * 864e5;
+  const recent = orders.filter((o) => o.created && Date.parse(o.created) >= since);
+  const stuck = orders.filter((o) => ["new", "ordered_from_supplier"].includes(o.status) && o.created && Date.parse(o.created) < Date.now() - 5 * 864e5).length;
+  const tasks = (await list("task")).filter((t) => t.status !== "done");
+  return {
+    today: now().slice(0, 10), counts, products_by_stage: byStage, top_products: top,
+    tests: { running: ex.filter((e) => e.outcome === "running").length, spend: round(spend), revenue: round(revenue), roas: spend ? round(revenue / spend) : null },
+    orders_30d: { count: recent.length, revenue: round(recent.reduce((a, o) => a + (o.total || 0), 0)), stuck_over_5_days: stuck, issues: orders.filter((o) => o.status === "issue").length },
+    open_tasks: tasks.slice(0, 10).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due })),
+    recent_learnings: (await list("learning", null, 5)).map((l) => ({ id: l.id, insight: l.insight, topic: l.topic })),
+    weights: (await weights()).values,
+    recent_changes: await S.range("log", 15),
+  };
+}
+
+module.exports = { TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf };

@@ -1,0 +1,20 @@
+// Store HQ · the agents' clock. Vercel cron calls GET /api/tick (vercel.json) with Authorization: Bearer <CRON_SECRET>.
+// Without CRON_SECRET it refuses, except on the dev server. The answer never includes record contents.
+"use strict";
+const H = require("./_lib/http.js");
+const A = require("./_lib/auth.js");
+const AG = require("./_lib/agents.js");
+
+module.exports = async (req, res) => {
+  const secret = H.env("CRON_SECRET");
+  const auth = String(req.headers.authorization || "");
+  if (!(secret ? H.same(auth, `Bearer ${secret}`) : A.dev())) return H.send(res, 401, { error: "unauthorized" });
+  try {
+    const t0 = Date.now();
+    const r = await AG.tick(250000);
+    return H.send(res, 200, { ok: true, ...r, ms: Date.now() - t0 });
+  } catch (e) {
+    console.error("tick:", e && e.message);
+    return H.send(res, 500, { ok: false, error: e && e.message ? e.message.slice(0, 200) : "error" });
+  }
+};

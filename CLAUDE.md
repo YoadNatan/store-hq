@@ -1,0 +1,8 @@
+# Store HQ: notes for agents
+
+- Vanilla JS, no bundler. Vercel functions in `api/` (keep the count low: Hobby allows 12), shared code in `api/_lib/`, the page in `public/` (strict CSP: no inline scripts or style attributes; build DOM with textContent).
+- Record types and fields live only in `api/_lib/model.js` `TYPES`; the UI and tool descriptions are generated from it.
+- Tools in `api/_lib/tools.js` serve MCP, agents and the in-app chat. Agents never get `delete_record`, `run_agent`, `install_agent`, or writes to `agent` records.
+- Business rules the owner set: never store competitor wording/visuals (hooks are abstract structure only), never invent evidence, no customer names or contact details in orders, Hebrew in records.
+- Tests: `npm test` (dev server + in-memory store). Run them before pushing.
+- Secrets live only in Vercel env vars. Never commit `.env*` or `.vercel/`. Ask the owner before changing Vercel settings or secrets, and before deploying to production.
