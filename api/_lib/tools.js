@@ -5,6 +5,7 @@
 "use strict";
 const M = require("./model.js");
 const I = require("./integrations.js");
+const AC = require("./actions.js");
 const SH = require("./shopify.js");
 
 const TYPE_NAMES = Object.keys(M.TYPES);
@@ -55,7 +56,7 @@ const TOOLS = [
   },
   {
     name: "import_records", title: "Import many records", scope: "write",
-    description: "Save many records at once, idempotently: a record whose title field (problem.title, product.name, hook.template, creative.title, experiment.title, campaign.name, order.number, learning.insight, task.title) matches an existing one is updated, otherwise created. Link records by title with refs, e.g. {type:\"product\", fields:{name:\"…\"}, refs:{problem:\"<problem title>\"}}; items are saved in order, so a batch can link to records it creates earlier. Use it to bring a whole research round, a scoring table or a plan into Store HQ. Same fields and rules as save_record.",
+    description: "Save many records at once, idempotently: a record whose title field (problem.title, product.name, hook.template, creative.title, experiment.title, campaign.name, order.number, learning.insight, task.title, supplier.name, action.title, approval.title) matches an existing one is updated, otherwise created. Link records by title with refs, e.g. {type:\"product\", fields:{name:\"…\"}, refs:{problem:\"<problem title>\"}}; items are saved in order, so a batch can link to records it creates earlier. Use it to bring a whole research round, a scoring table or a plan into Store HQ. Same fields and rules as save_record.",
     input_schema: obj({ items: { type: "array", maxItems: 200, items: { type: "object", properties: { type: typeProp, fields: { type: "object", additionalProperties: true }, refs: { type: "object", additionalProperties: { type: "string" } } }, required: ["type", "fields"], additionalProperties: false } } }, ["items"]),
     run: async (c, a) => {
       if (c.via === "agent" && a.items.some((x) => x.type === "agent")) throw Object.assign(new Error("Agents can't create or change agents."), { status: 403 });
@@ -119,6 +120,33 @@ const TOOLS = [
     description: "What the business has learned (from tests, research and model updates), newest first. Read before deciding or creating.",
     input_schema: obj({ topic: { type: "string", enum: M.TYPES.learning.fields.topic.options }, limit: { type: "integer", minimum: 1, maximum: 100 } }),
     run: async (_c, a) => ({ learnings: await M.list("learning", a.topic ? { topic: a.topic } : null, a.limit || 30) }),
+  },
+  {
+    name: "prepare_outreach", title: "Prepare supplier outreach", scope: "write",
+    description: `Draft one inquiry per supplier of a product (English, with the product's supplier_questions plus the standing ones: no MOQ, per-order dropshipping to Israel, automatic ordering and tracking, unit price, shipping cost and days to Israel, branded packaging/insert without minimum, processing time, defects, a sample) as "action" records (kind outreach, status needs_approval, channel email/whatsapp/form/platform from the supplier's business contact), and open ONE approval request (kind outreach) for the batch. Skips rejected suppliers, suppliers with moq > 1 and suppliers that already have an open outreach. By default takes the product's candidate suppliers; pass supplier ids to choose. Nothing is sent: after the owner approves, the actions become ready and a person sends each with one tap. Standing questions: ${AC.STANDING_QUESTIONS.length}.`,
+    input_schema: obj({ product: { type: "string", description: "Product id (PD-…)." }, suppliers: { type: "array", items: { type: "string" }, description: "Supplier ids; omit for all candidates." }, questions: { type: "string", description: "Extra questions in English, one per line." }, note: { type: "string", description: "Why now (Hebrew), shown on the actions." } }, ["product"]),
+    run: async (c, a) => AC.prepareOutreach(a, c.by),
+  },
+  {
+    name: "mark_action", title: "Mark a prepared action", scope: "write",
+    description: "Record what happened with a prepared action (type action): sent (the person sent the message or submitted the form; outreach then waits for a reply, gets a follow-up date, and its supplier becomes contacted; only for actions that are ready, i.e. approved), done, skipped, or ready (reopen). Agents may not mark sent: only a person, or Claude acting in the person's own Gmail/browser at their request.",
+    input_schema: obj({ id: { type: "string" }, status: { type: "string", enum: ["sent", "done", "skipped", "ready"] }, note: { type: "string", description: "Hebrew: what was done or why skipped." } }, ["id", "status"]),
+    run: async (c, a) => {
+      if (c.via === "agent" && a.status === "sent") throw Object.assign(new Error("Agents can't mark messages as sent: only a person sends."), { status: 403 });
+      return AC.markAction(a.id, a.status, a.note, c.by);
+    },
+  },
+  {
+    name: "record_reply", title: "Record a supplier's reply", scope: "write",
+    description: "Save a supplier's reply on its outreach action and read it into the supplier record: unit price and shipping (converted from USD at USD_ILS, default 3.7, marked as an assumption), delivery days, MOQ, branding, per-order dropshipping, a Hebrew summary and what is still open. A supplier that needs a minimum order or won't ship single orders is rejected (the owner's rule); otherwise it becomes quoted. Give reply (the text) and, if you already read it, answers; without answers Claude reads the text. Never invent answers the reply doesn't state.",
+    input_schema: obj({ id: { type: "string", description: "The outreach action (AC-…)." }, reply: { type: "string" }, answers: obj({ moq: { type: "integer" }, per_order_dropship: { type: "string", enum: ["yes", "no", "unknown"] }, unit_price_usd: { type: "number" }, shipping_usd: { type: "number" }, shipping_days: { type: "integer" }, branding: { type: "string", enum: ["yes", "maybe", "no"] }, summary_he: { type: "string" }, open_questions_he: { type: "string" } }) }, ["id"]),
+    run: async (c, a) => AC.recordReply(a.id, a.reply, a.answers, c.by),
+  },
+  {
+    name: "fetch_page", title: "Read a web page", scope: "read",
+    description: "Read a public web page as plain text (title + text, up to 60,000 characters): supplier and product pages, platform help pages, government service pages, any link stored in a record. Many marketplaces block automated reading (AliExpress, Alibaba): then say so and prepare a browser task (an action with browser_prompt) for the owner instead of guessing. Keep only facts with their link; never store competitor wording or review text.",
+    input_schema: obj({ url: { type: "string" }, max_chars: { type: "integer", minimum: 1000, maximum: 60000 } }, ["url"]),
+    run: async (_c, a) => AC.fetchPage(a.url, a.max_chars),
   },
   {
     name: "research_apify", title: "Run an Apify scraper", scope: "external",

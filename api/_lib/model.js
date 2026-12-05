@@ -53,6 +53,7 @@ const TYPES = {
       evidence: { type: "longtext", label: "ראיות לכל קריטריון" },
       main_risk: { type: "text", label: "סיכון עיקרי" },
       cheapest_test: { type: "text", label: "הבדיקה הזולה ביותר" },
+      supplier_questions: { type: "longtext", label: "שאלות לספקים (באנגלית, שורה לכל שאלה)" },
       notes: { type: "longtext", label: "הערות" },
       // The store page (Shopify). Written in Hebrew, our own words and our own images only.
       brand: { type: "ref", ref: "brand", label: "מותג (חנות)" },
@@ -195,6 +196,37 @@ const TYPES = {
     },
     list: ["name", "kind", "status", "unit_cost", "shipping_il", "shipping_days"],
   },
+  action: {
+    label: "מוכן לביצוע", one: "פעולה מוכנה", prefix: "AC",
+    note: "צעד שרק אדם יכול לעשות, מוכן כך שנשאר רק לאשר וללחוץ: קישורים ישירים (links: שורה 'תווית | https://…'), ערכים להעתקה (prefill: שורה 'תווית: ערך'), צעדים, טיוטת הודעה (to/subject/message) והנחיה ל-Claude בדפדפן (browser_prompt). בלי סיסמאות, ת״ז, פרטי אשראי או פרטי לקוחות. פנייה החוצה (kind outreach/form) מחכה לאישור (approval, status needs_approval) ונשלחת רק בלחיצה של אדם.",
+    fields: {
+      title: { type: "text", label: "מה לעשות", required: true },
+      kind: { type: "select", label: "סוג", options: opt("outreach", "form", "signup", "purchase", "config", "check", "other"), default: "other" },
+      status: { type: "select", label: "סטטוס", options: opt("needs_approval", "ready", "waiting_reply", "done", "skipped"), default: "ready" },
+      area: { type: "select", label: "תחום", options: opt("research", "product", "creative", "store", "orders", "campaigns", "ops") },
+      task: { type: "ref", ref: "task", label: "משימה" },
+      product: { type: "ref", ref: "product", label: "מוצר" },
+      supplier: { type: "ref", ref: "supplier", label: "ספק" },
+      approval: { type: "text", label: "בקשת אישור (AP-)" },
+      due: { type: "date", label: "יעד" },
+      minutes: { type: "number", label: "דקות שלך (הערכה)" },
+      why: { type: "longtext", label: "למה ומה זה פותח" },
+      steps: { type: "longtext", label: "הצעדים" },
+      links: { type: "longtext", label: "קישורים ישירים (תווית | קישור)" },
+      prefill: { type: "longtext", label: "ערכים להעתקה (תווית: ערך)" },
+      channel: { type: "select", label: "ערוץ", options: opt("email", "whatsapp", "platform", "form", "phone", "none"), default: "none" },
+      to: { type: "text", label: "אל (כתובת עסקית)" },
+      subject: { type: "text", label: "נושא" },
+      message: { type: "longtext", label: "ההודעה (טיוטה)" },
+      browser_prompt: { type: "longtext", label: "הנחיה ל-Claude בדפדפן" },
+      sent_at: { type: "date", label: "נשלח" },
+      follow_up: { type: "date", label: "תזכורת אם אין תשובה" },
+      follow_ups: { type: "number", label: "תזכורות שנשלחו" },
+      reply: { type: "longtext", label: "התשובה שהתקבלה" },
+      result: { type: "longtext", label: "התוצאה" },
+    },
+    list: ["title", "kind", "status", "due", "minutes"],
+  },
   brand: {
     label: "מותגים וחנויות", one: "מותג", prefix: "BR",
     note: "מותג אחד = חנות Shopify אחת. פרטי העסק כאן מופיעים בחנות (עמודי קשר ומדיניות), לכן רק פרטים עסקיים. הטוקנים של Shopify נשמרים בנפרד, אף פעם לא ברשומה.",
@@ -247,10 +279,10 @@ const TYPES = {
   },
   approval: {
     label: "אישורים", one: "בקשת אישור", prefix: "AP",
-    note: "רק כסף, פרסום לציבור, משפט ומותג מגיעים לכאן. ההחלטה נעשית בכפתורים (או בכלי decide_approval), לא בעריכת הסטטוס.",
+    note: "רק כסף, פרסום לציבור, משפט, מותג ופנייה החוצה (outreach: הודעות לספקים ולעסקים, related = מזהי הפעולות AC-) מגיעים לכאן. ההחלטה נעשית בכפתורים (או בכלי decide_approval), לא בעריכת הסטטוס.",
     fields: {
       title: { type: "text", label: "מה לאשר", required: true },
-      kind: { type: "select", label: "סוג", options: opt("money", "publish", "legal", "brand"), required: true },
+      kind: { type: "select", label: "סוג", options: opt("money", "publish", "legal", "brand", "outreach"), required: true },
       recommendation: { type: "longtext", label: "ההמלצה ולמה", required: true },
       alternatives: { type: "longtext", label: "חלופות" },
       cost: { type: "number", label: "עלות (₪)" },
@@ -423,6 +455,7 @@ async function save(type, input, id, by) {
   if (type === "product") computeProduct(r, (await weights()).values);
   if (type === "experiment" || type === "campaign") computeFunnel(r);
   if (type === "finance") computeFinance(r);
+  if (type === "action") await require("./actions.js").gate(r, existing, by);
   // A request sent back for changes goes back to the owner once it is revised.
   if (type === "approval" && existing && existing.status === "changes") r.status = "pending";
   await S.hset(`rec:${type}`, r.id, r);
@@ -461,7 +494,7 @@ async function remove(type, id, by) {
 }
 // The owner's decision on an approval request. approved → a task to carry it out; rejected → a learning (why), so
 // the agents don't ask again; changes → back to the agents with the note (it returns to pending when revised).
-const KIND_AREA = { money: "ops", publish: "store", legal: "ops", brand: "store" };
+const KIND_AREA = { money: "ops", publish: "store", legal: "ops", brand: "store", outreach: "product" };
 async function decide(id, decision, note, by, name) {
   const who = name || "הבעלים";
   if (!["approved", "rejected", "changes"].includes(decision)) throw bad("decision: approved, rejected or changes.");
@@ -476,10 +509,13 @@ async function decide(id, decision, note, by, name) {
   r.updated = r.decided_at;
   r.updated_by = by || "owner";
   r.decided_by = by || "owner";
-  if (decision === "approved") {
+  // Outreach (messages to suppliers and businesses) is carried out by its prepared actions (actions.js), not a task.
+  const linked = /\bAC-\d+/.test(String(r.related || ""));
+  if (decision === "approved" && r.kind !== "outreach") {
     const t = await save("task", { title: `לבצע (אושר ${id}): ${r.title}`.slice(0, 500), area: KIND_AREA[r.kind] || "ops", status: "todo", notes: `${r.recommendation}${r.cost != null ? `\nעלות מאושרת: ${r.cost} ₪` : ""}${n ? `\nהערת ${who}: ${n}` : ""}` }, null, by);
     r.task = t.id;
   }
+  if (linked) { await S.hset("rec:approval", id, r); r.actions = await require("./actions.js").onDecision(r, decision, by); }
   if (decision === "rejected") {
     await save("learning", { insight: `${who} דחה: ${r.title}. הסיבה: ${n}`, topic: "ops", source: id, confidence: "high" }, null, by);
   }
@@ -624,6 +660,9 @@ async function overview() {
     orders_30d: { count: recent.length, revenue: round(recent.reduce((a, o) => a + (o.total || 0), 0)), stuck_over_5_days: stuck, issues: orders.filter((o) => o.status === "issue").length },
     approvals_pending: approvals.map((a) => ({ id: a.id, title: a.title, kind: a.kind, cost: a.cost ?? null, by: a.created_by, recommendation: String(a.recommendation || "").slice(0, 600), created: a.created })),
     approvals_changes: (await list("approval")).filter((a) => a.status === "changes").length,
+    // Prepared steps that only a person can do: ready now (approved or needing no approval), and replies awaited.
+    actions_ready: (await list("action")).filter((a) => a.status === "ready").sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")).slice(0, 12).map((a) => ({ id: a.id, title: a.title, kind: a.kind, channel: a.channel, due: a.due, minutes: a.minutes ?? null, follow_ups: a.follow_ups || 0 })),
+    actions_waiting_reply: (await list("action")).filter((a) => a.status === "waiting_reply").length,
     daily_brief: brief ? { run: brief.id, agent: brief.agent, at: brief.finished || brief.started, text: String(brief.summary).slice(0, 4000) } : null,
     recent_runs: runs.filter((r) => Date.parse(r.started || 0) >= dayAgo).slice(0, 12).map((r) => ({ id: r.id, agent: r.agent, agent_name: agentName(r.agent), status: r.status, started: r.started, summary: String(r.summary || "").slice(0, 400) })),
     agents_active: agents.filter((a) => a.enabled !== "no").length,
