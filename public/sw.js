@@ -8,7 +8,7 @@
 // - Notifications: the payload is Declarative Web Push with our fields beside it (see api/_lib/push.js). Showing one
 //   sets the app's badge; tapping one opens the app at its screen, in the window already open when there is one.
 "use strict";
-const VERSION = "shq-v11";
+const VERSION = "shq-v12";
 const DATA = "shq-data-v1";
 const SHELL = ["/", "/app.js", "/app.css", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png", "/icons/favicon-32.png"];
 const READS = new Set(["schema", "overview", "list", "get", "related", "search", "notifs", "chats", "chat", "pulse", "users"]);

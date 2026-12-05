@@ -1849,8 +1849,10 @@ async function syncPush() {
   } catch {}
 }
 async function enablePush() {
+  // iOS grants the permission only straight from the tap, so it's asked before anything else is awaited.
+  const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+  if (perm !== "granted") { if (perm === "denied") toast(isIOS() ? "ההתראות חסומות. באייפון: הגדרות ← התראות ← Store HQ." : "ההתראות חסומות בדפדפן הזה.", { bad: true }); return false; }
   const st = await pushState();
-  if ((await Notification.requestPermission()) !== "granted") return false;
   const { publicKey } = await post({ op: "push_key" });
   const sub = st.sub || (await st.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) }));
   await post({ op: "push_subscribe", subscription: sub.toJSON() });

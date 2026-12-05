@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "node dev/server.mjs",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+    "test": "node --no-experimental-require-module --test --test-concurrency=1 test/*.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
