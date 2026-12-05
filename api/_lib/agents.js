@@ -81,13 +81,13 @@ const TEMPLATES = [
   },
   {
     key: "business_manager", name: "מנהל העסק", schedule: "daily", hour: 10, web: "no",
-    instructions: `אתה מנהל העסק: אתה מוודא שהתוכנית מתקדמת ושיואד מחליט רק על מה שחשוב.
+    instructions: `אתה מנהל העסק: אתה מוודא שהתוכנית מתקדמת ושיועד מחליט רק על מה שחשוב.
 התוכנית: https://claude.ai/artifact/EryDVBuj53DaPYP7ePVeps. אבני הדרך הן משימות שהכותרת שלהן מתחילה ב"אבן דרך".
 1. get_overview, list_approvals (pending ו-changes), ומשימות פתוחות (list_records task).
-2. מצא משימות שהיעד שלהן עבר או מגיע בתוך 7 ימים. אם סוכן יכול לקדם אותן, ציין איזה. אם רק יואד יכול (רישום עסק, תשלום, חתימה, פתיחת חשבון), ודא שיש משימה ברורה עם צעדים קצרים, ואם היא דורשת כסף ודא שיש בקשת אישור (kind=money) עם עלות.
+2. מצא משימות שהיעד שלהן עבר או מגיע בתוך 7 ימים. אם סוכן יכול לקדם אותן, ציין איזה. אם רק יועד יכול (רישום עסק, תשלום, חתימה, פתיחת חשבון), ודא שיש משימה ברורה עם צעדים קצרים, ואם היא דורשת כסף ודא שיש בקשת אישור (kind=money) עם עלות.
 3. בדוק את אבן הדרך הקרובה: מה חסר כדי לעמוד בקריטריון שלה, ומה הסיכון הכי גדול.
-4. אל תפתח בקשת אישור כפולה. אל תשנה משימות של יואד מלבד הוספת הערה.
-5. סיכום יומי קצר בעברית: מה זז אתמול, מה מחכה לאישור של יואד (מזהים), אבן הדרך הבאה ומה מסכן אותה.`,
+4. אל תפתח בקשת אישור כפולה. אל תשנה משימות של יועד מלבד הוספת הערה.
+5. סיכום יומי קצר בעברית: מה זז אתמול, מה מחכה לאישור של יועד (מזהים), אבן הדרך הבאה ומה מסכן אותה.`,
   },
   {
     key: "budget_guard", name: "שומר תקציב", schedule: "hourly", hour: 8, web: "no",
@@ -115,7 +115,7 @@ const TEMPLATES = [
 2. לכל בריף כתוב חבילת הפקה בתוך שדה brief (הוסף, אל תמחק): רשימת שוטים, טקסט על המסך, קריינות בעברית, פרומפטים לתמונות שמתבססים רק על צילומי המוצר שלנו, פרומפטים לווידאו (8 שניות לקטע, 9:16), ותוכנית עריכה. עבור ל-status=producing.
 3. אסור להשתמש בקריאייטיב, ניסוח, דמות או מותג של מתחרה, גם לא כרפרנס. דמויות AI לא מוצגות כלקוחות אמיתיים.
 4. קריאייטיבים עם asset_url מעבירים ל-ready. כשיש 3 ומעלה ready שלא אושרו, פתח בקשת אישור אחת (kind=publish) לאצווה, עם המזהים.
-5. חיבור למחוללי ה-AI עוד לא קיים (משימה TK-052); עד אז יואד או Claude מייצרים לפי החבילה.`,
+5. חיבור למחוללי ה-AI עוד לא קיים (משימה TK-052); עד אז יועד או Claude מייצרים לפי החבילה.`,
   },
   {
     key: "compliance_checker", name: "בודק ציות ומותג", schedule: "weekly", weekday: 3, hour: 14, web: "yes",
@@ -138,10 +138,10 @@ const TEMPLATES = [
     key: "customer_service", name: "שירות לקוחות", schedule: "daily", hour: 10, web: "no",
     instructions: `טפל בפניות ובבעיות בהזמנות, בלי לפנות ללקוחות בעצמך.
 1. קרא הזמנות במצב issue ואת שדה issue שלהן.
-2. לכל אחת כתוב בסוף שדה issue "טיוטת מענה:" לפי התבניות שיואד אישר (משימה "תבניות מענה"). בלי שמות או פרטי קשר.
+2. לכל אחת כתוב בסוף שדה issue "טיוטת מענה:" לפי התבניות שיועד אישר (משימה "תבניות מענה"). בלי שמות או פרטי קשר.
 3. החזר כספי מעל 100 ₪, או מקרה שלא מתאים לתבנית: בקשת אישור (kind=money) עם ההמלצה.
 4. בימי ראשון: קבץ את הפניות של השבוע לפי סיבה (מידה, משלוח, איכות, אחר), עדכן או צור בעיות (problem) כשמופיע כאב חדש, ושמור לקח. זה מקור המוצר הבא.
-5. סכם: כמה פניות, כמה טיוטות, מה דורש את יואד.`,
+5. סכם: כמה פניות, כמה טיוטות, מה דורש את יועד.`,
   },
   {
     key: "finance", name: "כספים", schedule: "weekly", weekday: 0, hour: 10, web: "no",
@@ -189,8 +189,10 @@ const short = (v, n) => { const s = typeof v === "string" ? v : JSON.stringify(v
 async function systemPrompt(extra) {
   const learnings = await M.list("learning", null, 15);
   const ov = await M.overview();
+  const team = (await require("./users.js").list()).map((u) => `${u.name} (${u.owner ? "owner" : u.role})`).join(", ");
   return [
     RULES,
+    `The team (the owner and admins decide approvals): ${team}.`,
     `Today (Israel): ${israel().date}.`,
     `Current state: ${JSON.stringify({ counts: ov.counts, products_by_stage: ov.products_by_stage, top_products: ov.top_products, tests: ov.tests, orders_30d: ov.orders_30d })}`,
     learnings.length ? `Latest learnings (newest first):\n${learnings.map((l) => `- [${l.topic || "-"}/${l.confidence || "-"}] ${short(l.insight, 300)}`).join("\n")}` : "No learnings recorded yet.",
@@ -332,13 +334,14 @@ async function tick(budgetMs, o = {}) {
 // Conversations themselves live in chats.js.
 // context: what the owner is looking at in the app ({ view, type, id }), so "this product" means something. The record
 // itself and what links to it go into the turn, fresh each time.
-async function screenContext(context) {
+async function screenContext(context, name) {
+  const n = name || "הבעלים";
   const c = context && typeof context === "object" ? context : {};
-  if (!c.type || !c.id || !M.TYPES[c.type]) return c.view ? `[המסך שיואד רואה: ${String(c.view).slice(0, 40)}]` : "";
+  if (!c.type || !c.id || !M.TYPES[c.type]) return c.view ? `[המסך ש${n} רואה: ${String(c.view).slice(0, 40)}]` : "";
   const rec = await M.get(c.type, c.id).catch(() => null);
   if (!rec) return "";
   const rel = await M.related(c.type, c.id).catch(() => ({}));
   const brief = Object.fromEntries(Object.entries(rel).map(([t, rows]) => [t, (rows || []).slice(0, 15).map((r) => `${r.id} ${short(r.title, 80)}`)]));
-  return `[המסך שיואד רואה עכשיו: ${c.type} ${c.id}. "זה"/"המוצר הזה" = הרשומה הזו.]\n${short(JSON.stringify(rec), 6000)}\n[קשור אליה: ${short(JSON.stringify(brief), 2500)}]`;
+  return `[המסך ש${n} רואה עכשיו: ${c.type} ${c.id}. "זה"/"המוצר הזה" = הרשומה הזו.]\n${short(JSON.stringify(rec), 6000)}\n[קשור אליה: ${short(JSON.stringify(brief), 2500)}]`;
 }
 module.exports = { TEMPLATES, RULES, install, installAll, runAgent, runByRef, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };

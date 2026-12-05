@@ -39,7 +39,7 @@ async function handle(msg, who, req) {
   if (!validId(msg.id)) return err(null, -32600, "Invalid id.");
   const id = msg.id;
   const p = isObj(msg.params) ? msg.params : {};
-  const ctx = { via: "mcp", by: "claude" };
+  const ctx = { via: "mcp", by: "claude", name: who && who.name, admin: who ? who.admin : true };
   switch (msg.method) {
     case "server/discover": return ok(id, { supportedVersions: SUPPORTED, capabilities: capabilities(), instructions: INSTRUCTIONS });
     case "initialize": {
