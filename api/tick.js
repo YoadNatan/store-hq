@@ -13,8 +13,9 @@ module.exports = async (req, res) => {
   try {
     const t0 = Date.now();
     await require("./_lib/seed.js").ensureSeed();
+    const follow_ups = (await require("./_lib/actions.js").followUps("app").catch((e) => { console.error("follow-ups:", e && e.message); return []; })).length;
     const r = await AG.tick(250000, { frequent: H.query(req).mode === "frequent" });
-    return H.send(res, 200, { ok: true, ...r, ms: Date.now() - t0 });
+    return H.send(res, 200, { ok: true, ...r, follow_ups, ms: Date.now() - t0 });
   } catch (e) {
     console.error("tick:", e && e.message);
     return H.send(res, 500, { ok: false, error: e && e.message ? e.message.slice(0, 200) : "error" });

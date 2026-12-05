@@ -29,6 +29,7 @@ npm test
 | `SHOPIFY_WEBHOOK_SECRET` | the app's secret, to verify webhooks sent to `/api/shopify` | optional |
 | `AGENT_MODEL`, `AGENT_EFFORT` | default `claude-opus-5-5`, `medium` | optional |
 | `CRON_MODE` | `frequent` when cron runs more than daily (Pro plan) | optional |
+| `USD_ILS` | dollar rate used when a supplier's reply quotes USD (default 3.7, marked as an assumption) | optional |
 | `MCP_TOKEN` | 32+ chars; a fixed bearer token for Claude Code or scripts | optional |
 
 4. Connect Claude: Settings → Connectors → Add custom connector → `https://<your-domain>/api/mcp`. Sign in (email and password, or the owner's passcode) and allow. Each person connects their own Claude.
@@ -43,5 +44,6 @@ npm test
 - `api/_lib/tools.js` the tools shared by MCP, agents and the in-app chat
 - `api/_lib/agents.js` agent templates, the Claude tool loop, schedules, Ask Claude
 - `api/_lib/oauth.js`, `api/mcp.js` Claude's connector
+- `api/_lib/actions.js` prepared actions ("מוכן לביצוע"): supplier outreach (draft → one approval → one-tap send → follow-ups → reply read into the supplier), `fetch_page`
 - `api/_lib/integrations.js` Apify, Shopify
 - `public/` the page (Hebrew, RTL)

@@ -35,13 +35,15 @@ const LABELS = {
   factory: "מפעל", sourcing_agent: "סוכן רכש", wholesale_1688: "1688 / סיטונאי סיני", dropship_platform: "פלטפורמת דרופשיפינג", marketplace: "מרקטפלייס",
   local_wholesaler: "סיטונאי בישראל", candidate: "מועמד", contacted: "פנינו", quoted: "התקבלה הצעה", sample: "דוגמה בדרך", chosen: "נבחר",
   failed: "נכשל", refused: "סירב",
+  outreach: "פנייה החוצה", form: "טופס", signup: "הרשמה", purchase: "רכישה", setup: "הגדרה", check: "בדיקה",
+  needs_approval: "מחכה לאישור", waiting_reply: "מחכה לתשובה", skipped: "דולג", whatsapp: "וואטסאפ", platform: "דרך הפלטפורמה", phone: "טלפון", none: "—",
 };
 const label = (v) => LABELS[v] || v;
 const TONE = {
   bad: ["killed", "loser", "rejected", "issue", "cancelled", "failed", "refused", "refunded", "voided"],
   good: ["winner", "scaling", "validated", "done", "delivered", "live", "approved", "chosen", "paid", "ours", "high"],
-  warn: ["pending", "changes", "waiting", "running", "issue", "testing", "sample", "quoted", "medium", "maybe"],
-  info: ["doing", "research", "sourcing", "producing", "brief", "contacted", "shipped", "ordered_from_supplier", "active", "new"],
+  warn: ["needs_approval", "pending", "changes", "waiting", "running", "issue", "testing", "sample", "quoted", "medium", "maybe"],
+  info: ["waiting_reply", "doing", "research", "sourcing", "producing", "brief", "contacted", "shipped", "ordered_from_supplier", "active", "new"],
 };
 const toneOf = (v) => (TONE.bad.includes(v) ? "bad" : TONE.good.includes(v) ? "good" : TONE.warn.includes(v) ? "warn" : TONE.info.includes(v) ? "info" : "");
 
@@ -155,7 +157,7 @@ const T = (type) => SCHEMA.types[type];
 const titleOf = (type, r) => (r ? r[T(type).list[0]] ?? r.id : "");
 
 // ---------- text with links: a small, safe markdown (bold, lists, tables, headings, code), URLs and record ids ----------
-const ID_PREFIX = { PR: "problem", PD: "product", HK: "hook", CR: "creative", EX: "experiment", CP: "campaign", OR: "order", LN: "learning", TK: "task", AP: "approval", FN: "finance", AG: "agent", RN: "run", SP: "supplier" };
+const ID_PREFIX = { PR: "problem", PD: "product", HK: "hook", CR: "creative", EX: "experiment", CP: "campaign", OR: "order", LN: "learning", TK: "task", AP: "approval", FN: "finance", AG: "agent", RN: "run", SP: "supplier", AC: "action" };
 function inline(text) {
   const out = [];
   const re = /(\*\*([^*]+)\*\*)|(`([^`]+)`)|(https?:\/\/[^\s)\]，,]+)|\b(PR|PD|HK|CR|EX|CP|OR|LN|TK|AP|FN|AG|RN|SP)-(\d{3,})\b/g;
@@ -328,7 +330,7 @@ async function showInvite(token) {
 
 // ---------- navigation ----------
 const NAV = [
-  { items: [["overview", "היום", "home"], ["approval", "אישורים", "checkc"], ["task", "משימות", "list"], ["ask", "העוזר", "spark"]] },
+  { items: [["overview", "היום", "home"], ["approval", "אישורים", "checkc"], ["action", "מוכן לביצוע", "send"], ["task", "משימות", "list"], ["ask", "העוזר", "spark"]] },
   { group: "מחקר ומוצר", items: [["problem", "בעיות וכאבים", "target"], ["product", "מוצרים", "box"], ["supplier", "ספקים", "factory"], ["hook", "ספריית הוקים", "hook"]] },
   { group: "שיווק", items: [["creative", "קריאייטיב", "image"], ["experiment", "ניסויים", "flask"], ["campaign", "קמפיינים", "mega"]] },
   { group: "תפעול וכסף", items: [["order", "הזמנות", "truck"], ["finance", "כספים", "wallet"]] },
@@ -464,8 +466,18 @@ async function viewOverview() {
   const approvals = h("section", { "aria-labelledby": "h-appr" },
     h("div", { class: "section-title" }, h("h2", { id: "h-appr" }, "ממתין לאישורך"), h("span", { class: `count ${PENDING ? "" : "zero"}` }, PENDING), h("a", { class: "more", href: "#approval" }, "כל הבקשות")),
     PENDING ? h("div", { class: "stack" }, o.approvals_pending.map((a) => approvalCard(a)))
-      : h("div", { class: "card empty good" }, icon("checkc"), h("b", {}, "אין החלטות שמחכות לך"), h("span", { class: "small" }, "הסוכנים מעבירים לכאן רק כסף, פרסום, משפט ומותג. תקבל התראה כשיגיע משהו."),
+      : h("div", { class: "card empty good" }, icon("checkc"), h("b", {}, "אין החלטות שמחכות לך"), h("span", { class: "small" }, "הסוכנים מעבירים לכאן רק כסף, פרסום, משפט, מותג ופניות החוצה. תקבל התראה כשיגיע משהו."),
         o.approvals_changes ? h("p", { class: "small mt" }, `${o.approvals_changes} בקשות הוחזרו לתיקון ומחכות לסוכנים.`) : null));
+
+  // 1b. prepared steps: what only the owner can do, ready to tap
+  const ready = o.actions_ready || [];
+  const mins = ready.reduce((a, x) => a + (x.minutes || 0), 0);
+  const prepared = ready.length || o.actions_waiting_reply ? h("section", { "aria-labelledby": "h-act" },
+    h("div", { class: "section-title" }, h("h2", { id: "h-act" }, "מוכן לך בלחיצה"), h("span", { class: `count ${ready.length ? "" : "zero"}` }, ready.length), h("a", { class: "more", href: "#action" }, "הכל")),
+    h("div", { class: "card" }, h("div", { class: "card-body stack" },
+      ready.length ? h("p", { class: "small muted" }, `הכל מוכן: קישורים, ערכים להעתקה וטיוטות.${mins ? ` בסך הכל כ-${mins} דקות שלך.` : ""}`) : null,
+      ...ready.map(actionCard),
+      o.actions_waiting_reply ? h("a", { class: "small", href: "#action" }, `${o.actions_waiting_reply} פניות מחכות לתשובה`) : null))) : null;
 
   // 2. daily brief + what happened
   const briefEl = o.daily_brief ? (() => {
@@ -503,7 +515,7 @@ async function viewOverview() {
   return [
     h("div", { class: "page-head hello" }, h("div", {}, h("h1", {}, `${greeting()}, ${firstName(ME.name)}`), h("div", { class: "sub" }, today, PENDING ? ` · ${PENDING === 1 ? "החלטה אחת מחכה לך" : `${PENDING} החלטות מחכות לך`}` : " · אין החלטות פתוחות"))),
     h("div", { class: "home-grid" },
-      h("div", { class: "stack-lg" }, approvals, briefEl || null, activity, kpis),
+      h("div", { class: "stack-lg" }, approvals, prepared, briefEl || null, activity, kpis),
       h("div", { class: "stack-lg" }, suggestions, products, tasks, learnings)),
   ];
 }
@@ -543,13 +555,14 @@ const ROW = {
   learning: { status: "confidence", meta: ["topic", "source"], filter: "topic", clamp: true },
   task: { status: "status", meta: ["area"], filter: "status", check: true },
   approval: { status: "status", meta: ["kind"], stats: [["cost", "עלות", money]], filter: "status" },
+  action: { status: "status", meta: ["kind", "channel", "supplier", "due"], stats: [["minutes", "דקות", fmt]], filter: "status" },
   finance: { meta: [], stats: [["revenue", "הכנסות", money], ["ad_spend", "פרסום", money], ["profit", "רווח", money]] },
   run: { status: "status", meta: ["agent", "trigger"], stats: [] },
 };
 function recRow(type, r, after) {
   const cfg = ROW[type] || { meta: [], stats: [] };
   const F = T(type).fields;
-  const meta = cfg.meta.filter((k) => r[k] != null && r[k] !== "").map((k) => F[k] && F[k].type === "select" ? h("span", { class: "tag" }, label(r[k])) : k === "veto" ? pill("killed", r[k]) : F[k] && F[k].type === "ref" ? h("span", { class: "tag ltr" }, r[k]) : F[k] && F[k].type === "date" ? h("span", { class: "tag" }, stamp(r[k]).split(",")[0]) : h("span", { class: "tag", dir: "auto" }, String(r[k]).slice(0, 40)));
+  const meta = cfg.meta.filter((k) => r[k] != null && r[k] !== "" && r[k] !== "none").map((k) => F[k] && F[k].type === "select" ? h("span", { class: "tag" }, label(r[k])) : k === "veto" ? pill("killed", r[k]) : F[k] && F[k].type === "ref" ? h("span", { class: "tag ltr" }, r[k]) : F[k] && F[k].type === "date" ? h("span", { class: "tag" }, stamp(r[k]).split(",")[0]) : h("span", { class: "tag", dir: "auto" }, String(r[k]).slice(0, 40)));
   const d = type === "task" ? dueInfo(r.due) : null;
   const stats = (cfg.stats || []).filter(([k]) => r[k] != null && r[k] !== "").map(([k, lbl, f]) => h("div", { class: "stat" }, h("div", { class: "v" }, f(r[k])), h("div", { class: "k" }, lbl)));
   return h("a", { class: `rec-row ${type === "task" && r.status === "done" ? "done" : ""}`, href: `#${type}/${r.id}`, onclick: (e) => { e.preventDefault(); openRecord(type, r); } },
@@ -563,7 +576,7 @@ function taskCheck(t, after) {
   const b = taskLine(t, after).firstChild;
   return b;
 }
-const STATUS_ORDER = { task: ["doing", "waiting", "todo", "done"], approval: ["pending", "changes", "approved", "rejected"] };
+const STATUS_ORDER = { task: ["doing", "waiting", "todo", "done"], approval: ["pending", "changes", "approved", "rejected"], action: ["ready", "needs_approval", "waiting_reply", "done", "skipped"] };
 async function viewList(type, openId) {
   const TT = T(type);
   const cfg = ROW[type] || {};
@@ -571,7 +584,7 @@ async function viewList(type, openId) {
   COUNTS[type] = records.length;
   const fk = cfg.filter;
   const opts = fk && TT.fields[fk] && TT.fields[fk].options ? TT.fields[fk].options.filter((o) => records.some((r) => r[fk] === o)) : [];
-  const defaultFilter = type === "task" ? "open" : type === "approval" && records.some((r) => r.status === "pending") ? "pending" : "";
+  const defaultFilter = type === "task" || type === "action" ? "open" : type === "approval" && records.some((r) => r.status === "pending") ? "pending" : "";
   let filter = sessionStorage.getItem(`f:${type}`) ?? defaultFilter;
   if (filter && filter !== "open" && !opts.includes(filter)) filter = defaultFilter;
   let q = "";
@@ -579,12 +592,13 @@ async function viewList(type, openId) {
   const chipsEl = h("div", { class: "chips", role: "tablist" });
   const draw = () => {
     const ql = q.toLowerCase();
-    let rows = records.filter((r) => (!filter || (filter === "open" ? r.status !== "done" : r[fk] === filter)) && (!ql || JSON.stringify(r).toLowerCase().includes(ql)));
+    const closed = type === "action" ? ["done", "skipped"] : ["done"];
+    let rows = records.filter((r) => (!filter || (filter === "open" ? !closed.includes(r.status) : r[fk] === filter)) && (!ql || JSON.stringify(r).toLowerCase().includes(ql)));
     if (type === "product") rows.sort((a, b) => (b.stage === "killed" ? -1 : 0) - (a.stage === "killed" ? -1 : 0) || (b.score ?? 0) - (a.score ?? 0));
-    if (type === "task") rows.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
+    if (type === "task" || type === "action") rows.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
     const chip = (val, text, n) => h("button", { class: `chip ${filter === val ? "on" : ""}`, role: "tab", "aria-selected": filter === val ? "true" : "false", onclick: () => { filter = val; sessionStorage.setItem(`f:${type}`, val); draw(); } }, text, h("span", { class: "n" }, n));
-    chipsEl.replaceChildren(...(opts.length > 1 || type === "task" ? [
-      type === "task" ? chip("open", "פתוחות", records.filter((r) => r.status !== "done").length) : null,
+    chipsEl.replaceChildren(...(opts.length > 1 || type === "task" || type === "action" ? [
+      type === "task" || type === "action" ? chip("open", "פתוחות", records.filter((r) => !closed.includes(r.status)).length) : null,
       chip("", "הכל", records.length), ...opts.map((o) => chip(o, label(o), records.filter((r) => r[fk] === o).length))] : []).filter(Boolean));
     const order = STATUS_ORDER[type];
     if (order && (filter === "open" || !filter)) {
@@ -598,7 +612,7 @@ async function viewList(type, openId) {
   return [
     h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, TT.label), h("div", { class: "sub" }, subtitle(type, records))),
       TT.readOnly ? null : h("button", { class: "btn primary", onclick: () => openRecord(type, null) }, icon("plus", "sm"), `${TT.one} חדש/ה`)),
-    TT.note ? h("div", { class: "banner info" }, icon("info"), h("p", {}, TT.note)) : null,
+    type === "action" ? h("div", { class: "banner info" }, icon("info"), h("p", {}, "כל צעד שרק את/ה יכול/ה לעשות, מוכן מראש: קישור ישיר לדף הנכון, ערכים להעתקה, טיוטת הודעה והנחיה ל-Claude בדפדפן. פניות החוצה נשלחות רק אחרי אישור, ורק בלחיצה שלך.")) : TT.note ? h("div", { class: "banner info" }, icon("info"), h("p", {}, TT.note)) : null,
     h("div", { class: "toolbar" }, search, chipsEl), rowsEl,
   ];
 }
@@ -606,6 +620,7 @@ function subtitle(type, records) {
   if (type === "product") return `מדורגים לפי ציון המודל (גרסה ${SCHEMA.weights.version || 1}). ציון 1 במרווח או ברגולציה פוסל.`;
   if (type === "task") { const open = records.filter((r) => r.status !== "done").length; const late = records.filter((r) => r.status !== "done" && r.due && dueInfo(r.due).cls === "late").length; return `${open} פתוחות${late ? ` · ${late} באיחור` : ""}`; }
   if (type === "approval") { const p = records.filter((r) => r.status === "pending").length; return p ? `${p} ממתינות להחלטה שלך` : "אין בקשות פתוחות"; }
+  if (type === "action") { const ready = records.filter((r) => r.status === "ready"); const mins = ready.reduce((a, r) => a + (r.minutes || 0), 0); const wait = records.filter((r) => r.status === "waiting_reply").length; return `${ready.length} מוכנות לביצוע${mins ? ` · כ-${mins} דקות שלך` : ""}${wait ? ` · ${wait} מחכות לתשובה` : ""}`; }
   return `${records.length} ${records.length === 1 ? "רשומה" : "רשומות"}`;
 }
 
@@ -673,6 +688,7 @@ function readFoot(type, r, sh) {
   const out = [];
   if (type === "approval" && ["pending", "changes"].includes(r.status) && ME.admin) out.push(decisionButtons(r.id, () => { sh.changed = true; sh.close(true); route(); }));
   if (type === "agent") out.push(h("button", { class: "btn primary", onclick: (e) => runAgent(r, e.currentTarget) }, icon("play", "sm"), "להריץ עכשיו"));
+  if (type === "action") out.push(...actionFoot(r, sh));
   if (type === "task" && r.status !== "done") out.push(h("button", { class: "btn good", onclick: async () => { await tool("save_record", { type: "task", id: r.id, fields: { status: "done" } }); toast("סומנה כבוצעה"); sh.changed = true; sh.close(true); } }, icon("check", "sm"), "סימון כבוצעה"));
   return out;
 }
@@ -683,16 +699,19 @@ async function readView(type, r, ctx) {
   const parts = [];
   const shown = new Set([TT.list[0], "id", "created", "created_by", "updated", "updated_by"]);
   const statusKey = (ROW[type] || {}).status;
-  const head = h("div", { class: "row-flex" }, statusKey && r[statusKey] ? pill(r[statusKey]) : null, ...Object.entries(F).filter(([k, f]) => f.type === "select" && k !== statusKey && r[k] != null && k !== "regulated").slice(0, 4).map(([k]) => h("span", { class: "tag" }, `${F[k].label}: ${label(r[k])}`)));
+  const head = h("div", { class: "row-flex" }, statusKey && r[statusKey] ? pill(r[statusKey]) : null, ...Object.entries(F).filter(([k, f]) => f.type === "select" && k !== statusKey && r[k] != null && r[k] !== "none" && k !== "regulated").slice(0, 4).map(([k]) => h("span", { class: "tag" }, `${F[k].label}: ${label(r[k])}`)));
   if (statusKey) shown.add(statusKey);
   Object.entries(F).filter(([k, f]) => f.type === "select" && k !== statusKey && r[k] != null && k !== "regulated").slice(0, 4).forEach(([k]) => shown.add(k));
   parts.push(head);
 
   if (type === "product") parts.push(...(await productView(r, shown, ctx)));
+  else if (type === "action") { parts.push(...actionView(r, shown, ctx)); parts.push(...factsAndTexts(type, r, shown)); parts.push(await connections(type, r)); }
   else {
     if (type === "approval") {
       shown.add("recommendation"); shown.add("cost");
       parts.push(h("div", { class: "card pad stack" }, r.cost != null ? h("div", { class: "row-flex" }, h("span", { class: "muted" }, "עלות"), h("b", { class: "num" }, money(r.cost))) : null, h("div", { class: "block" }, h("h4", {}, "ההמלצה ולמה"), md(r.recommendation))));
+      const acIds = String(r.related || "").match(/\bAC-\d+/g) || [];
+      if (acIds.length) parts.push(await approvalActions(acIds));
       if (r.decision_note || r.decided_at) { shown.add("decision_note"); shown.add("decided_at"); parts.push(h("div", { class: `banner ${r.status === "rejected" ? "bad" : "info"}` }, icon("info"), h("p", {}, `${label(r.status)} ${stamp(r.decided_at)}${r.decision_note ? `: ${r.decision_note}` : ""}`))); }
     }
     if (type === "run") { parts.push(...runView(r)); ["summary", "steps", "usage"].forEach((k) => shown.add(k)); }
@@ -723,7 +742,7 @@ function factsAndTexts(type, r, shown) {
   }
   return [facts.length ? h("div", { class: "facts" }, facts) : null, ...texts];
 }
-const REL_LABEL = { problem: "בעיות", product: "מוצרים", supplier: "ספקים", hook: "הוקים", creative: "קריאייטיב", experiment: "ניסויים", campaign: "קמפיינים", order: "הזמנות", learning: "לקחים", task: "משימות", approval: "אישורים", finance: "כספים", run: "ריצות סוכנים" };
+const REL_LABEL = { action: "פעולות מוכנות", problem: "בעיות", product: "מוצרים", supplier: "ספקים", hook: "הוקים", creative: "קריאייטיב", experiment: "ניסויים", campaign: "קמפיינים", order: "הזמנות", learning: "לקחים", task: "משימות", approval: "אישורים", finance: "כספים", run: "ריצות סוכנים" };
 async function connections(type, r, rel) {
   rel = rel || (await get("related", { type, id: r.id }).catch(() => ({})));
   const groups = Object.entries(rel).filter(([t, rows]) => t !== "links" && rows && rows.length && !(type === "product" && t === "supplier"));
@@ -735,6 +754,101 @@ async function connections(type, r, rel) {
       h("summary", {}, `${REL_LABEL[t] || t} (${rows.length})`),
       h("div", { class: "stack" }, rows.map((x) => h("a", { href: `#${t === "run" ? "run" : t}/${x.id}`, class: "row-flex small", onclick: (e) => { e.preventDefault(); openRecordById(t, x.id); } },
         x.status || x.stage || x.outcome ? pill(x.status || x.stage || x.outcome) : null, h("span", { class: "grow", dir: "auto" }, t === "run" ? `${(OV && OV.agent_names && OV.agent_names[x.agent]) || x.agent} · ${stamp(x.started)}` : x.title), h("span", { class: "tag ltr" }, x.id))))))));
+}
+
+// ---------- prepared actions (מוכן לביצוע) ----------
+// A step only a person can do, prepared down to one tap: links, values to copy, the drafted message and a prompt for
+// Claude in the person's own browser. Messages to the outside open only after an approval, and the person sends them.
+const SENDS = ["outreach", "form"];
+const copyText = async (text, what) => { try { await navigator.clipboard.writeText(String(text || "")); toast(what ? `${what} הועתק` : "הועתק"); } catch { toast("לא הצלחתי להעתיק", { bad: true }); } };
+const pairs = (text, sep) => String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(sep); return i > 0 ? [l.slice(0, i).trim(), l.slice(i + sep.length).trim()] : [l, ""]; });
+function linkPairs(text) {
+  return String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    const m = /^(.*?)\s*\|\s*(https?:\/\/\S+)\s*$/.exec(l) || /^()(https?:\/\/\S+)$/.exec(l);
+    return m ? [m[1] || (() => { try { return new URL(m[2]).hostname.replace(/^www\./, ""); } catch { return m[2]; } })(), m[2]] : null;
+  }).filter(Boolean);
+}
+const extLink = (href, text, cls) => h("a", { class: cls || "btn", href, target: "_blank", rel: "noopener noreferrer" }, h("span", { dir: "auto" }, text), " ", icon("ext", "sm"));
+function sendButtons(a) {
+  const to = String(a.to || "").trim(), subj = a.subject || "", body = a.message || "";
+  const out = [];
+  if (a.channel === "email" && to) {
+    out.push(extLink(`https://mail.google.com/mail/u/0/?${new URLSearchParams({ tf: "cm", to, su: subj, body })}`, "לפתוח ב-Gmail מוכן לשליחה", "btn primary"));
+    out.push(h("a", { class: "btn", href: `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}` }, "באפליקציית המייל"));
+  }
+  if (a.channel === "whatsapp" && to) out.push(extLink(`https://wa.me/${to.replace(/[^\d]/g, "")}?text=${encodeURIComponent(body)}`, "לפתוח בוואטסאפ מוכן לשליחה", "btn primary"));
+  if (["platform", "form"].includes(a.channel) && /^https?:\/\//.test(to)) out.push(extLink(to, a.channel === "form" ? "לפתוח את הטופס" : "לפתוח את דף הספק", "btn primary"));
+  if (body) out.push(h("button", { class: "btn", type: "button", onclick: () => copyText(subj && a.channel !== "whatsapp" ? `${subj}\n\n${body}` : body, "ההודעה") }, icon("copy", "sm"), "להעתיק את ההודעה"));
+  return out;
+}
+function actionView(a, shown, ctx) {
+  ["why", "steps", "links", "prefill", "channel", "to", "subject", "message", "browser_prompt", "reply", "result", "minutes", "kind", "status", "approval"].forEach((k) => shown.add(k));
+  const out = [];
+  const needs = a.status === "needs_approval";
+  if (needs) out.push(h("div", { class: "banner warn" }, icon("alert"), h("p", {}, "ההודעה מחכה לאישור שלך. אחרי האישור יופיעו כאן כפתורי השליחה. ", a.approval ? h("a", { href: `#approval/${a.approval}`, onclick: (e) => { e.preventDefault(); openRecordById("approval", a.approval); } }, `לבקשה ${a.approval}`) : null)));
+  if (a.status === "waiting_reply") out.push(h("div", { class: "banner info" }, icon("info"), h("p", {}, `נשלח ${a.sent_at ? new Date(a.sent_at).toLocaleDateString("he-IL") : ""}. ${a.follow_up ? `אם לא תגיע תשובה, תזכורת תוכן לשליחה ב-${new Date(a.follow_up).toLocaleDateString("he-IL")}.` : ""} כשמגיעה תשובה, הדביקו אותה למטה.`)));
+  if (a.minutes) out.push(h("div", { class: "row-flex" }, h("span", { class: "tag" }, `כ-${fmt(a.minutes)} דקות שלך`)));
+  if (a.why) out.push(h("div", { class: "block" }, h("h4", {}, "למה ומה זה פותח"), h("div", { class: "card" }, md(a.why))));
+  const links = linkPairs(a.links);
+  if (links.length) out.push(h("div", { class: "block" }, h("h4", {}, "קישורים ישירים"), h("div", { class: "row-flex wrap" }, links.map(([t, u]) => extLink(u, t)))));
+  if (a.steps) out.push(h("div", { class: "block" }, h("h4", {}, "הצעדים"), h("div", { class: "card" }, md(a.steps))));
+  const pre = pairs(a.prefill, ":");
+  if (pre.length) out.push(h("div", { class: "block" }, h("h4", {}, "ערכים להעתקה"), h("div", { class: "card stack" }, pre.map(([k, v]) => h("div", { class: "copyline" }, h("span", { class: "muted small" }, k), h("code", { dir: "auto" }, v || k), h("button", { class: "btn sm", type: "button", onclick: () => copyText(v || k, k) }, icon("copy", "sm"), "העתקה"))))));
+  if (a.message) {
+    const can = !SENDS.includes(a.kind) || a.status === "ready";
+    out.push(h("div", { class: "block" }, h("h4", {}, a.status === "ready" && a.follow_ups ? `תזכורת ${a.follow_ups} (טיוטה)` : "ההודעה (טיוטה)"),
+      h("div", { class: "card stack" },
+        a.to ? h("div", { class: "small" }, h("span", { class: "muted" }, "אל: "), h("span", { class: "ltr" }, a.to)) : null,
+        a.subject ? h("div", { class: "small" }, h("span", { class: "muted" }, "נושא: "), h("span", { dir: "auto" }, a.subject)) : null,
+        h("pre", { class: "draft", dir: "auto" }, a.message),
+        can ? h("div", { class: "row-flex wrap" }, sendButtons(a)) : null)));
+  }
+  if (a.browser_prompt) out.push(h("div", { class: "block" }, h("h4", {}, "לתת ל-Claude לעשות את זה בדפדפן שלך"),
+    h("div", { class: "card stack" }, h("p", { class: "small muted" }, "מעתיקים ומדביקים ל-Claude בכרום (Claude in Chrome) או בדפדפן של אפליקציית Claude. הוא ממלא ועוצר לפני שליחה או תשלום, ואת/ה לוחצ/ת."),
+      h("pre", { class: "draft", dir: "auto" }, `${a.browser_prompt}${a.message ? `\n\nThe message:\n${a.subject ? `${a.subject}\n\n` : ""}${a.message}` : ""}`),
+      h("div", { class: "row-flex" }, h("button", { class: "btn", type: "button", onclick: () => copyText(`${a.browser_prompt}${a.message ? `\n\nThe message:\n${a.subject ? `${a.subject}\n\n` : ""}${a.message}` : ""}`, "ההנחיה") }, icon("copy", "sm"), "להעתיק את ההנחיה")))));
+  if (a.kind === "outreach" && (["waiting_reply", "done"].includes(a.status) || (a.status === "ready" && a.follow_ups))) {
+    const ta = h("textarea", { rows: 5, dir: "auto", placeholder: "הדביקו כאן את התשובה של הספק (מייל, צ׳אט). Claude יקרא אותה ויעדכן את רשומת הספק." }, a.reply || "");
+    const btn = h("button", { class: "btn primary", type: "button", onclick: async () => {
+      if (!ta.value.trim()) { toast("צריך להדביק את התשובה", { bad: true }); return; }
+      btn.disabled = true; btn.textContent = "קורא…";
+      try { const r = await tool("record_reply", { id: a.id, reply: ta.value.trim() }); toast(r.supplier ? `עודכן ${r.supplier}: ${label(r.supplier_status)}` : "התשובה נשמרה"); ctx.refresh(); }
+      catch (x) { toast(x.message, { bad: true }); btn.disabled = false; btn.textContent = "לקרוא את התשובה"; }
+    } }, "לקרוא את התשובה");
+    out.push(h("div", { class: "block" }, h("h4", {}, "התשובה"), h("div", { class: "card stack" }, ta, h("div", { class: "row-flex" }, btn))));
+  }
+  if (a.result) out.push(h("div", { class: "block" }, h("h4", {}, "התוצאה"), h("div", { class: "card" }, md(a.result))));
+  return out;
+}
+async function markAct(a, status, sh, note) {
+  try { await tool("mark_action", { id: a.id, status, note }); } catch (x) { toast(x.message, { bad: true }); return; }
+  toast(status === "sent" ? (SENDS.includes(a.kind) ? "נרשם כנשלח. אעקוב אחרי תשובה." : "סומן כבוצע") : status === "done" ? "סומן כבוצע" : status === "skipped" ? "דולג" : "נפתח מחדש");
+  sh.changed = true; sh.close(true);
+}
+function actionFoot(a, sh) {
+  if (["done", "skipped"].includes(a.status)) return [h("button", { class: "btn", onclick: () => markAct(a, "ready", sh) }, "לפתוח מחדש")];
+  const out = [];
+  if (a.status === "ready") out.push(h("button", { class: "btn good", onclick: () => markAct(a, SENDS.includes(a.kind) ? "sent" : "done", sh) }, icon("check", "sm"), SENDS.includes(a.kind) ? "שלחתי" : "בוצע"));
+  if (a.status === "waiting_reply") out.push(h("button", { class: "btn", onclick: async () => { const n = await ask({ title: "לסגור בלי תשובה", lead: "הפנייה תיסגר ולא תוכן תזכורת.", placeholder: "למה? (לא חובה)", ok: "לסגור" }); if (n !== null) markAct(a, "done", sh, n || "נסגר בלי תשובה"); } }, "לסגור בלי תשובה"));
+  out.push(h("button", { class: "btn ghost", onclick: async () => { const n = await ask({ title: "לדלג על הפעולה", lead: "הפעולה תסומן כ״דולג״. הסיבה עוזרת לסוכנים.", placeholder: "למה? (לא חובה)", ok: "לדלג" }); if (n !== null) markAct(a, "skipped", sh, n || undefined); } }, "לדלג"));
+  return out;
+}
+// On an outreach approval: the drafts it covers, so the owner reads exactly what will be sent.
+async function approvalActions(ids) {
+  const rows = (await Promise.all(ids.slice(0, 30).map((id) => get("get", { type: "action", id }).catch(() => null)))).filter(Boolean);
+  if (!rows.length) return null;
+  return h("div", { class: "block" }, h("h4", {}, `מה יישלח (${rows.length})`), h("div", { class: "stack" }, rows.map((a) => h("details", { class: "card" },
+    h("summary", {}, h("span", { dir: "auto" }, a.title), " ", a.channel ? h("span", { class: "tag" }, label(a.channel)) : null, " ", h("span", { class: "tag ltr" }, a.id)),
+    a.to ? h("div", { class: "small mt" }, h("span", { class: "muted" }, "אל: "), h("span", { class: "ltr" }, a.to)) : null,
+    a.subject ? h("div", { class: "small" }, h("span", { class: "muted" }, "נושא: "), h("span", { dir: "auto" }, a.subject)) : null,
+    h("pre", { class: "draft", dir: "auto" }, a.message || ""),
+    h("button", { class: "link-btn small", type: "button", onclick: () => openRecord("action", a, { edit: true }) }, "לערוך את ההודעה")))));
+}
+function actionCard(a) {
+  return h("a", { class: "row-flex action-line", href: `#action/${a.id}`, onclick: (e) => { e.preventDefault(); openRecordById("action", a.id); } },
+    h("span", { class: "avatar" }, icon(SENDS.includes(a.kind) ? "send" : a.kind === "purchase" ? "wallet" : a.kind === "check" ? "search" : "checkc")),
+    h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, a.title)), h("div", { class: "xs faint" }, [label(a.kind), a.follow_ups ? `תזכורת ${a.follow_ups}` : null, a.minutes ? `כ-${fmt(a.minutes)} דק׳` : null, a.due ? dueInfo(a.due)?.text : null].filter(Boolean).join(" · "))),
+    icon("chevron", "sm"));
 }
 
 // The product page: score, economics, suppliers, built-in automations, research, connections.

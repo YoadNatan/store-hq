@@ -536,3 +536,10 @@ details[open] > summary::before { transform: rotate(-90deg); }
 .composer-inline { width: 100%; }
 .composer-inline .box, .composer-inline .ctx-row { align-self: stretch; margin: 0; }
 .ask-head { flex-wrap: nowrap; } .ask-head .grow { min-width: 0; } .ask-head .chat-title { display: block; }
+
+/* prepared actions */
+pre.draft { direction: auto; unicode-bidi: plaintext; text-align: start; font-family: inherit; font-size: .85rem; max-height: 420px; }
+.action-line { padding: 6px 0; border-bottom: 1px solid var(--line, rgba(0,0,0,.06)); }
+.action-line:last-of-type { border-bottom: 0; }
+.copyline .muted.small { flex: 0 0 auto; max-width: 40%; }
+.copyline code[dir=auto] { direction: auto; unicode-bidi: plaintext; text-align: start; font-family: inherit; }

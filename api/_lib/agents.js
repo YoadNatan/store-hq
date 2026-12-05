@@ -27,7 +27,11 @@ Standing rules from the owner:
 - Prefer updating an existing record to creating a duplicate: look first (search, list_records).
 - Every stage should learn: read get_learnings before deciding, and when a run teaches something durable, save it as a learning with its evidence.
 - You can't spend money, publish, change ads or message customers. The owner decides only money, publishing, legal and brand: for those, open an approval request (save_record type approval: title, kind money|publish|legal|brand, recommendation with the reason, alternatives, cost in NIS, evidence, related record ids). Check list_approvals first and don't open a second request for the same thing. A request in status "changes" carries the owner's note: revise it (update the same record) instead of opening a new one. Everything else you just do, and report it in your summary.
-- Never put customer names or contact details in records.`;
+- Never put customer names or contact details in records.
+- Minimal manual work for the owner: any step only a person can do (sign-ups, forms, payments, messages to suppliers or businesses, checks in a signed-in account) becomes a prepared action (save_record type action, linked to its task): the exact steps, direct links (links: "label | https://…" per line), the values to copy (prefill: "label: value" per line, only business facts we have, never passwords, ID numbers, card or bank numbers), a drafted message (to/subject/message) and a browser_prompt for Claude in the owner's own browser that stops before anything is submitted or paid. Look for an existing action first and update it.
+- Nothing leaves the business without the owner's approval. Supplier messages: prepare_outreach (it opens one approval, kind outreach). Other outgoing messages or forms: an action with kind outreach or form plus an approval (kind outreach, related = the action ids). You never send, submit, sign up or pay yourself, and never mark an action as sent.
+- Suppliers: only no-MOQ, automated per-order dropshipping. A supplier that needs a minimum order is rejected with the reason.
+- The web: web_search to find, web_fetch or fetch_page to read a page (fetch_page also reads links stored in records). If a site blocks reading, say so and prepare a browser task instead of guessing.`;
 
 const TEMPLATES = [
   {
@@ -105,8 +109,19 @@ const TEMPLATES = [
 2. חשב unit_economics עם העלות הריאלית (מוצר + משלוח) במחיר המכירה של המוצר.
 3. שמור כל ספק כרשומת supplier (product=מזהה המוצר, kind, platform, url, unit_cost, shipping_il, shipping_days, moq, rating, branding, contact ו-contact_channel עסקיים בלבד, evidence עם קישורים). עדכן ספק קיים לפי שם, בלי כפילויות. חפש גם מעבר ל-AliExpress: מפעלים (Alibaba, Made-in-China, Global Sources), סוכני רכש ו-1688, ספקים סיטונאיים בישראל.
 4. עדכן את המוצר (cost, shipping_cost, shipping_days, supplier_url) לפי הספק המוביל, רק מנתונים שמצאת, וכתוב בהערות מה נמדד ומה הוערך.
-5. אם כדאי להזמין דוגמאות, פתח בקשת אישור (kind=money) עם הספקים, הכמויות, המידות והעלות הכוללת בש״ח.
+5. פסול ספק שדורש מינימום הזמנה (moq>1) או שלא שולח הזמנה בודדת, עם הסיבה. לספקים המועמדים בלי תשובה עדיין, הרץ prepare_outreach למוצר (טיוטות פנייה עם כל השאלות ובקשת אישור אחת). אל תשלח בעצמך.
+5א. אם כדאי להזמין דוגמאות, פתח בקשת אישור (kind=money) עם הספקים, הכמויות, המידות והעלות הכוללת בש״ח, והכן פעולה (action, kind=purchase) עם קישור ישיר לכל דוגמה, המידה לבחור, והנחיה ל-Claude בדפדפן להוסיף לסל ולעצור לפני תשלום.
 6. שמור לקח אם למדת משהו עמיד (למשל זמני משלוח אמיתיים לישראל).`,
+  },
+  {
+    key: "ops_preparer", name: "מכין פעולות", schedule: "daily", hour: 7, web: "yes",
+    instructions: `אתה דואג שליועד יישאר רק לאשר וללחוץ. כל צעד שרק אדם יכול לעשות מקבל "פעולה מוכנה" (action).
+1. קרא משימות פתוחות (list_records task), בקשות שאושרו (list_approvals approved) ואת הפעולות הקיימות (list_records action). אל תיצור כפילות: עדכן פעולה קיימת לפי task או כותרת.
+2. לכל משימה שדורשת את יועד (הרשמה, פתיחת חשבון, טופס, תשלום שאושר, הזמנת דוגמה, בדיקה בחשבון מחובר, פנייה לעסק) הכן או רענן פעולה: kind (signup/form/purchase/setup/check/outreach), task, due, minutes (הערכה כנה), why, steps ממוספרים וקצרים, links ישירים לדף המדויק (בדוק כל קישור עם web_fetch או fetch_page; אם לא נפתח, כתוב זאת), prefill רק מעובדות עסקיות שיש לנו (שם העסק, תחום, כתובת אתר, מחירים, מזהי רשומות), טיוטת הודעה אם צריך, ו-browser_prompt ל-Claude בדפדפן של יועד שעוצר לפני שליחה, תשלום או אישור תנאים. בלי סיסמאות, ת״ז, מספרי כרטיס או חשבון בנק.
+3. פנייה החוצה (מייל, וואטסאפ, טופס של ספק או עסק): kind=outreach או form ובקשת אישור אחת (kind=outreach, related=מזהי הפעולות). לספקי מוצרים השתמש ב-prepare_outreach.
+4. פנייה שמחכה לתשובה: אם התשובה הודבקה או שמורה (reply) ולא נקראה, הרץ record_reply. תזכורות לספקים נוצרות לבד בשעון.
+5. פעולה שהמשימה שלה בוצעה: סמן done (mark_action) עם הערה. אל תסמן sent.
+6. סכם: כמה פעולות מוכנות ליועד, כמה דקות זה ייקח לו בסך הכל, ומה הכי דחוף.`,
   },
   {
     key: "creative_producer", name: "מפיק קריאייטיב", schedule: "weekly", weekday: 3, hour: 9, web: "no",
@@ -207,7 +222,7 @@ const stripThinking = (messages, upto) => { for (let i = 0; i < upto; i++) { con
 async function loop({ messages, system, ctx, web, budgetMs, model, effort }) {
   const c = anthropic();
   const tools = [...T.claudeList(ctx)];
-  if (web) tools.push({ type: "web_search_20260318", name: "web_search", max_uses: 8 });
+  if (web) tools.push({ type: "web_search_20260318", name: "web_search", max_uses: 8 }, { type: "web_fetch_20260318", name: "web_fetch", max_uses: 10, max_content_tokens: 30000 });
   const t0 = Date.now();
   const steps = [];
   const usage = { input: 0, output: 0, cache_read: 0 };
