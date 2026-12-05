@@ -301,3 +301,53 @@ test("push: key, subscribe validation, and an approval with a dead device doesn'
   assert.equal(off.json.devices, 0);
   assert.equal((await req("/api/app", { method: "POST", body: JSON.stringify({ op: "push_key" }) })).status, 401, "signed-in owner only");
 });
+
+test("assistant conversations: old chats recovered, kept, listed, renamed, model/effort set, deleted", async () => {
+  const { createRequire } = await import("node:module");
+  const S = createRequire(import.meta.url)("../api/_lib/store.js");
+  // a chat saved by the old version (a day's expiry, no index), found on the first open after the update
+  await S.hdel("cfg", "chats_recovered");
+  await S.setJSON("chat:oldchat123", [
+    { role: "user", content: "[המסך שיואד רואה עכשיו: product PD-001.]\n{}\n\nמה הצעד הבא?" },
+    { role: "assistant", content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "tool_use", id: "t1", name: "get_record", input: {} }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "{}" }] },
+    { role: "assistant", content: [{ type: "text", text: "להזמין דוגמה.\n→ לפתוח בקשת אישור" }] },
+  ], 86400);
+  const get = (q) => req(`/api/app?${new URLSearchParams(q)}`, { headers: { cookie } });
+  const list = await get({ op: "chats" });
+  assert.equal(list.status, 200);
+  const old = list.json.chats.find((c) => c.id === "oldchat123");
+  assert.ok(old, "recovered into the list");
+  assert.equal(old.title, "מה הצעד הבא?");
+  assert.ok(list.json.models.some((m) => m.id === "claude-opus-5-5") && list.json.efforts.length === 5);
+  const one = await get({ op: "chat", id: "oldchat123" });
+  assert.deepEqual(one.json.items.map((i) => [i.role, i.text]), [["me", "מה הצעד הבא?"], ["claude", "להזמין דוגמה.\n→ לפתוח בקשת אישור"]]);
+  assert.deepEqual(one.json.items[1].steps, [{ tool: "get_record" }]);
+
+  // new conversation with its own model and effort; a turn without an API key leaves a clear error, history intact
+  const n = await app({ op: "chat_new", model: "claude-sonnet-5-5", effort: "high" });
+  assert.equal(n.json.model, "claude-sonnet-5-5"); assert.equal(n.json.effort, "high");
+  const turn = await app({ op: "chat", id: n.json.id, text: "שלום" });
+  assert.equal(turn.status, 200);
+  assert.match(turn.json.item.error, /ANTHROPIC_API_KEY/);
+  const after = await get({ op: "chat", id: n.json.id });
+  assert.equal(after.json.items[0].text, "שלום");
+  assert.equal(after.json.items.length, 2);
+  // the old conversation is untouched by the new one
+  assert.equal((await get({ op: "chat", id: "oldchat123" })).json.items.length, 2);
+
+  const up = await app({ op: "chat_update", id: n.json.id, title: "  ספקים למוצר  ", model: "claude-haiku-5-5", effort: "nope" });
+  assert.equal(up.json.title, "ספקים למוצר"); assert.equal(up.json.model, "claude-haiku-5-5"); assert.equal(up.json.effort, "high");
+  const ids = (await get({ op: "chats" })).json.chats.map((c) => c.id);
+  assert.equal(ids[0], n.json.id, "newest first");
+  assert.ok(ids.includes("oldchat123"));
+  assert.equal((await app({ op: "chat", text: "  " })).status, 400);
+  // a screen from the old version sending on an old chat id continues that chat
+  await S.setJSON("chat:olderchat99", [{ role: "user", content: "ישן" }, { role: "assistant", content: [{ type: "text", text: "כן" }] }], 86400);
+  const cont = await app({ op: "chat", id: "olderchat99", text: "עוד" });
+  assert.equal(cont.json.id, "olderchat99");
+  assert.deepEqual((await get({ op: "chat", id: "olderchat99" })).json.items.map((i) => i.text || "").slice(0, 3), ["ישן", "כן", "עוד"]);
+  await app({ op: "chat_delete", id: n.json.id });
+  assert.equal((await get({ op: "chat", id: n.json.id })).status, 404);
+  assert.ok(!(await get({ op: "chats" })).json.chats.some((c) => c.id === n.json.id));
+});

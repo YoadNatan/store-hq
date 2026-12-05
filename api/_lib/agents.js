@@ -199,7 +199,10 @@ async function systemPrompt(extra) {
 }
 
 // Runs the loop on `messages` (mutated: every response is appended unchanged). Returns { text, steps, usage, stop }.
-async function loop({ messages, system, ctx, web, budgetMs }) {
+// model/effort: per call (the chat lets the owner pick), else AGENT_MODEL/AGENT_EFFORT.
+const NO_FALLBACK = new Set(["claude-haiku-5-5"]);
+const stripThinking = (messages, upto) => { for (let i = 0; i < upto; i++) { const m = messages[i]; if (m.role === "assistant" && Array.isArray(m.content)) m.content = m.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking"); } };
+async function loop({ messages, system, ctx, web, budgetMs, model, effort }) {
   const c = anthropic();
   const tools = [...T.claudeList(ctx)];
   if (web) tools.push({ type: "web_search_20260318", name: "web_search", max_uses: 8 });
@@ -207,14 +210,24 @@ async function loop({ messages, system, ctx, web, budgetMs }) {
   const steps = [];
   const usage = { input: 0, output: 0, cache_read: 0 };
   let container, text = "", stop = "";
+  const m = model || MODEL();
+  const firstNew = messages.length - 1;
+  let stripped = false;
   for (let i = 0; i < 30; i++) {
     if (Date.now() - t0 > (budgetMs || 240000)) { stop = "time_budget"; break; }
-    const res = await c.beta.messages.create({
-      model: MODEL(), max_tokens: 16000, system, tools, messages,
-      thinking: { type: "adaptive" }, output_config: { effort: EFFORT() },
-      betas: ["server-side-fallback-2026-07-01"], fallbacks: "default",
+    const req = {
+      model: m, max_tokens: 16000, system, tools, messages,
+      thinking: { type: "adaptive" }, output_config: { effort: effort || EFFORT() },
+      ...(NO_FALLBACK.has(m) ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }),
       ...(container ? { container } : {}),
-    });
+    };
+    let res;
+    try { res = await c.beta.messages.create(req); } catch (e) {
+      // Earlier turns' reasoning can be refused after the context changed (another model, a new system prompt): drop
+      // it from the finished turns once and go on. The turn in progress keeps its own.
+      if (stripped || e?.status !== 400 || !/thinking|signature/i.test(String(e?.message))) throw e;
+      stripped = true; stripThinking(messages, firstNew); i--; continue;
+    }
     usage.input += res.usage?.input_tokens || 0; usage.output += res.usage?.output_tokens || 0; usage.cache_read += res.usage?.cache_read_input_tokens || 0;
     if (res.container?.id) container = res.container.id;
     stop = res.stop_reason;
@@ -316,7 +329,7 @@ async function tick(budgetMs, o = {}) {
 }
 
 // ---------- Ask Claude (in the app) ----------
-// The conversation lives in the store (chat:<id>, a day) so every response goes back unchanged.
+// Conversations themselves live in chats.js.
 // context: what the owner is looking at in the app ({ view, type, id }), so "this product" means something. The record
 // itself and what links to it go into the turn, fresh each time.
 async function screenContext(context) {
@@ -328,18 +341,4 @@ async function screenContext(context) {
   const brief = Object.fromEntries(Object.entries(rel).map(([t, rows]) => [t, (rows || []).slice(0, 15).map((r) => `${r.id} ${short(r.title, 80)}`)]));
   return `[המסך שיואד רואה עכשיו: ${c.type} ${c.id}. "זה"/"המוצר הזה" = הרשומה הזו.]\n${short(JSON.stringify(rec), 6000)}\n[קשור אליה: ${short(JSON.stringify(brief), 2500)}]`;
 }
-async function chat(id, text, context) {
-  const cid = /^[\w-]{8,64}$/.test(String(id || "")) ? id : require("crypto").randomBytes(9).toString("base64url");
-  const messages = (await S.getJSON(`chat:${cid}`)) || [];
-  const ctx = await screenContext(context);
-  messages.push({ role: "user", content: `${ctx ? `${ctx}\n\n` : ""}${String(text || "").slice(0, 20000)}` });
-  const system = await systemPrompt(`You are Yoad's personal assistant inside Store HQ, always at hand on every screen. Answer briefly in Hebrew.
-- Act for him: when he asks, do it with the tools (save or update records, score, run an agent with a note, open an approval request) and say what you changed with record ids. Don't change records he didn't ask about.
-- Be proactive: end every answer with up to 3 next steps you suggest, each on its own line starting with "→ ", short and concrete (e.g. "→ להריץ את צייד הספקים על PD-001"). He can tap one to ask you to do it.
-- Money, publishing, legal and brand decisions stay his: propose them as approval requests.`);
-  const r = await loop({ messages, system, ctx: { via: "app", by: "claude" }, web: true, budgetMs: 200000 });
-  await S.setJSON(`chat:${cid}`, messages, 86400);
-  return { id: cid, text: r.text, steps: r.steps, stop: r.stop };
-}
-
-module.exports = { TEMPLATES, RULES, install, installAll, runAgent, runByRef, due, tick, chat, israel, loop };
+module.exports = { TEMPLATES, RULES, install, installAll, runAgent, runByRef, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };

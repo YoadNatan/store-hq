@@ -104,7 +104,7 @@ async function api(path, opts) {
   const r = await fetch(path, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...opts });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && path.startsWith("/api/app")) { showLogin(); throw new Error("signed_out"); }
-  if (!r.ok) throw new Error(j.message || j.error || `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(j.message || j.error || `HTTP ${r.status}`), { status: r.status });
   return j;
 }
 const get = (op, params) => api(`/api/app?${new URLSearchParams({ op, ...(params || {}) })}`);
@@ -904,10 +904,34 @@ function editForm(type, rec) {
 }
 
 // ---------- the assistant ----------
-// One conversation that follows you between screens. It is told what you're looking at, can act with the tools, and
-// ends with suggested next steps you can tap.
-let CHAT = { id: null, items: [] };
-let ASSIST = null;
+// Conversations are kept on the server for good: a list with automatic names, new chats, switching, renaming,
+// deleting, and a model + effort per conversation. The open conversation is remembered on this device, so a reload or
+// the next visit picks it up. It is told what you're looking at, can act with the tools, and ends with suggested next
+// steps you can tap.
+const CHATS = { list: null, models: [], efforts: [], defaults: { model: "claude-opus-5-5", effort: "medium" }, cache: {}, inflight: {}, subs: new Set() };
+const CUR_KEY = "shq:chat", PREF_KEY = "shq:chatPrefs";
+const curChat = { get: () => localStorage.getItem(CUR_KEY) || null, set: (id) => (id ? localStorage.setItem(CUR_KEY, id) : localStorage.removeItem(CUR_KEY)) };
+function chatPrefs() { try { return { ...CHATS.defaults, ...JSON.parse(localStorage.getItem(PREF_KEY) || "{}") }; } catch { return { ...CHATS.defaults }; } }
+const modelLabel = (m) => (CHATS.models.find((x) => x.id === m) || { label: m || "" }).label;
+const effortLabel = (e) => (CHATS.efforts.find((x) => x.id === e) || { label: e || "" }).label;
+function chatsChanged() { for (const f of [...CHATS.subs]) { if (!f.alive()) CHATS.subs.delete(f); else f(); } }
+async function loadChats() {
+  const r = await get("chats");
+  Object.assign(CHATS, { list: r.chats, models: r.models, efforts: r.efforts, defaults: r.defaults });
+  chatsChanged();
+  return r.chats;
+}
+function putMeta(meta) {
+  if (!meta) return;
+  CHATS.list = [meta, ...(CHATS.list || []).filter((x) => x.id !== meta.id)].sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
+  if (CHATS.cache[meta.id]) CHATS.cache[meta.id].meta = meta;
+}
+async function fetchChat(id) {
+  const r = await get("chat", { id });
+  if (!CHATS.inflight[id]) CHATS.cache[id] = r;
+  putMeta(r.meta);
+  return r;
+}
 function ctxLabel(c) {
   if (!c || !c.type || !c.id) return null;
   return `${T(c.type) ? T(c.type).one : c.type} ${c.id}`;
@@ -919,64 +943,248 @@ function contextSuggestions(c) {
   if (c && c.type === "approval") return ["מה הסיכון אם אאשר?", "מה החלופה הזולה?"];
   return ["מה המצב היום ומה הכי חשוב?", "מה מחכה לי?", "תסכם את הלקחים האחרונים", "איזה מוצר הכי קרוב לניסוי ראשון?"];
 }
-function chatView(opts = {}) {
-  const ctx = opts.ctx !== undefined ? opts.ctx : CURRENT.type && CURRENT.id ? { type: CURRENT.type, id: CURRENT.id } : null;
-  let context = ctx;
+function dayGroup(iso) {
+  const t = Date.parse(iso) || 0, today = new Date(); today.setHours(0, 0, 0, 0);
+  const d = Math.floor((today.getTime() - t) / DAY) + (t >= today.getTime() ? -1 : 0);
+  return d < 0 ? "היום" : d === 0 ? "אתמול" : d < 7 ? "השבוע" : d < 31 ? "החודש" : "קודם";
+}
+
+// Model and effort for a conversation (or for the next new one). Resolves { model, effort } or null.
+function pickModel(cur) {
+  return new Promise((resolve) => {
+    let model = cur.model, effort = cur.effort, done = false;
+    const models = h("div", { class: "pick-list", role: "radiogroup", "aria-label": "מודל" });
+    const efforts = h("div", { class: "seg", role: "radiogroup", "aria-label": "מאמץ" });
+    const draw = () => {
+      models.replaceChildren(...CHATS.models.map((m) => h("button", { class: `pick ${m.id === model ? "on" : ""}`, role: "radio", "aria-checked": m.id === model ? "true" : "false", onclick: () => { model = m.id; draw(); } },
+        h("span", { class: "radio", "aria-hidden": "true" }), h("span", { class: "grow" }, h("b", {}, m.label), h("span", { class: "small muted" }, m.note)))));
+      efforts.replaceChildren(...CHATS.efforts.map((e) => h("button", { class: `seg-btn ${e.id === effort ? "on" : ""}`, role: "radio", "aria-checked": e.id === effort ? "true" : "false", title: e.note, onclick: () => { effort = e.id; draw(); } }, e.label)));
+      note.textContent = (CHATS.efforts.find((e) => e.id === effort) || {}).note || "";
+    };
+    const note = h("p", { class: "small muted" });
+    const finish = (v) => { done = true; resolve(v); d.close(true); };
+    const d = sheet({ cls: "dialog", title: "מודל ומאמץ",
+      body: [h("p", { class: "lead" }, "חל מההודעה הבאה בשיחה הזו, ונשמר כברירת מחדל לשיחות חדשות."), h("div", { class: "label" }, "מודל"), models, h("div", { class: "label" }, "מאמץ חשיבה"), efforts, note],
+      foot: [h("button", { class: "btn ghost", onclick: () => finish(null) }, "ביטול"), h("button", { class: "btn primary", onclick: () => finish({ model, effort }) }, "שמירה")],
+      onClose: () => { if (!done) resolve(null); return true; } });
+    draw();
+  });
+}
+
+// One conversation surface: the sheet (from any screen) and the Ask page both use it.
+// opts: ctx (record in view, or null), prompt (send at once in a new chat), fresh (start a new chat), wide (list column)
+function chatPanel(opts = {}) {
+  let id = opts.fresh || opts.prompt ? null : curChat.get();
+  let mode = "chat";
+  let draft = chatPrefs();
+  let context = opts.ctx !== undefined ? opts.ctx : CURRENT.type && CURRENT.id ? { type: CURRENT.type, id: CURRENT.id } : null;
+  let pollTimer = null;
+  const meta = () => (id ? (CHATS.cache[id] && CHATS.cache[id].meta) || (CHATS.list || []).find((x) => x.id === id) || null : null);
+  const items = () => (id && CHATS.cache[id] ? CHATS.cache[id].items : []);
+  const setting = () => { const m = meta(); return m ? { model: m.model, effort: m.effort } : draft; };
+
+  const titleEl = h("button", { class: "chat-title", dir: "auto", title: "שינוי שם", onclick: () => rename(meta()) });
+  const modelBtn = h("button", { class: "chip model-chip", title: "מודל ומאמץ", onclick: () => chooseModel() });
+  const listBtn = h("button", { class: "btn ghost sm list-toggle", "aria-pressed": "false", onclick: () => { mode = mode === "list" ? "chat" : "list"; draw(); if (mode === "list") filter.focus(); } }, icon("list", "sm"), h("span", {}, "שיחות"));
+  const newBtn = h("button", { class: "btn ghost sm", onclick: () => newChat() }, icon("plus", "sm"), h("span", {}, "חדשה"));
   const log = h("div", { class: "chat", "aria-live": "polite" });
+  const filter = h("input", { type: "search", placeholder: "חיפוש בשיחות…", dir: "auto", "aria-label": "חיפוש בשיחות", oninput: () => drawLists() });
+  const listBody = h("div", { class: "chat-list-rows" });
+  const listEl = h("div", { class: "chat-list" }, h("div", { class: "chat-list-head" }, filter), listBody);
+  const side = opts.wide ? h("aside", { class: "chat-side" }, h("button", { class: "btn primary block", onclick: () => newChat() }, icon("plus", "sm"), "שיחה חדשה"), h("div", { class: "chat-list" }, h("div", { class: "chat-list-head" }, filter), listBody)) : null;
+  const body = h("div", { class: "chat-body" });
+
   const ta = h("textarea", { placeholder: "לבקש, לשאול, להורות…", rows: 1, dir: "auto", "aria-label": "הודעה לעוזר",
     oninput: () => { ta.style.height = "auto"; ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`; },
     onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } });
   const btn = h("button", { class: "btn primary icon", "aria-label": "שליחה", onclick: () => send() }, icon("send"));
-  const ctxChip = h("div", { class: "row-flex small" });
-  const drawCtx = () => ctxChip.replaceChildren(...(context ? [h("span", { class: "muted" }, "מדבר על:"), h("span", { class: "chip on" }, ctxLabel(context), h("button", { class: "link-btn", "aria-label": "בלי הקשר", onclick: () => { context = null; drawCtx(); draw(); } }, "×"))] : []));
-  const draw = () => {
-    const items = CHAT.items.map((m) => {
-      if (m.me) return h("div", { class: "bubble me" }, m.text);
-      if (m.typing) return h("div", { class: "bubble ai typing" }, h("span", { class: "spin" }), " העוזר עובד על זה…");
-      const { body, suggestions } = splitSuggestions(m.text);
-      return h("div", { class: "bubble ai" }, md(body), m.steps && m.steps.length ? h("div", { class: "steps" }, `פעולות: ${[...new Set(m.steps.map((x) => x.tool).filter(Boolean))].join(" · ")}`) : null,
-        suggestions.length ? h("div", { class: "suggest" }, suggestions.map((x) => h("button", { class: "chip", onclick: () => send(x) }, x))) : null);
-    });
-    if (!CHAT.items.length) items.push(h("div", { class: "empty" }, icon("spark", "lg"), h("b", {}, "העוזר שלך"), h("p", { class: "small" }, context ? `רואה איתך את ${ctxLabel(context)}, יכול לעדכן רשומות, להריץ סוכנים ולהציע צעדים.` : "יודע הכל על העסק, יכול לעדכן רשומות, להריץ סוכנים ולפתוח בקשות אישור."),
-      h("div", { class: "suggest" }, contextSuggestions(context).map((x) => h("button", { class: "chip", onclick: () => send(x) }, x)))));
-    log.replaceChildren(...items);
-    const sc = log.closest(".sheet-body") || document.scrollingElement;
-    requestAnimationFrame(() => { sc.scrollTop = sc.scrollHeight; });
-  };
-  async function send(text) {
-    text = (text || ta.value).trim(); if (!text || btn.disabled) return;
-    CHAT.items.push({ me: true, text }); ta.value = ""; ta.style.height = "auto";
-    CHAT.items.push({ typing: true }); btn.disabled = true; draw();
-    try {
-      const r = await post({ op: "chat", id: CHAT.id, text, context: context || { view: CURRENT.view } });
-      CHAT.id = r.id; CHAT.items.pop(); CHAT.items.push({ text: r.text || "(אין תשובה)", steps: r.steps });
-      if ((r.steps || []).some((x) => /save|score|import|run_agent|decide/.test(x.tool || ""))) { ASSIST_CHANGED = true; }
-    } catch (e) { CHAT.items.pop(); CHAT.items.push({ text: `לא הצלחתי: ${e.message}` }); }
-    btn.disabled = false; draw(); ta.focus();
-  }
-  drawCtx(); draw();
-  if (opts.prompt) setTimeout(() => send(opts.prompt), 50);
+  const ctxChip = h("div", { class: "row-flex small ctx-row" });
   const composer = h("div", { class: "composer-inline stack" }, ctxChip, h("div", { class: "box row-flex" }, ta, btn));
-  return { log, composer, focus: () => ta.focus(), newChat: () => { CHAT = { id: null, items: [] }; draw(); } };
+
+  const drawCtx = () => ctxChip.replaceChildren(...[
+    context ? h("span", { class: "chip on" }, h("span", { class: "muted" }, "מדבר על: "), ctxLabel(context), h("button", { class: "link-btn", "aria-label": "בלי הקשר", onclick: () => { context = null; drawCtx(); draw(); } }, "×")) : null,
+    h("span", { class: "grow" }), modelBtn,
+  ].filter(Boolean));
+
+  function bubble(m, last) {
+    if (m.role === "me") return h("div", { class: "msg me" }, m.context ? h("div", { class: "tiny faint" }, `על ${m.context}`) : null, h("div", { class: "bubble me" }, m.text));
+    if (m.pending) return h("div", { class: "bubble ai typing" }, h("span", { class: "spin" }), ` ${modelLabel(m.model)} עובד על זה…`);
+    if (m.error) return h("div", { class: "bubble ai err" }, icon("alert", "sm"), " ", m.error);
+    const { body: text, suggestions } = splitSuggestions(m.text || "");
+    const tools = [...new Set((m.steps || []).map((x) => x.tool).filter(Boolean))];
+    const copy = h("button", { class: "link-btn", onclick: async () => { try { await navigator.clipboard.writeText(m.text || ""); toast("הועתק"); } catch { toast("לא הצלחתי להעתיק", { bad: true }); } } }, "העתקה");
+    return h("div", { class: "bubble ai" }, md(text || "(אין תשובה)"),
+      tools.length ? h("div", { class: "steps" }, `פעולות: ${tools.join(" · ")}`) : null,
+      last && suggestions.length ? h("div", { class: "suggest" }, suggestions.map((x) => h("button", { class: "chip", onclick: () => send(x) }, x))) : null,
+      h("div", { class: "msg-meta" }, [m.model ? `${modelLabel(m.model)} · ${effortLabel(m.effort)}` : null, m.at ? stamp(m.at) : null, ""].filter((x) => x !== null).join(" · "), copy));
+  }
+  function drawLog() {
+    const list = items();
+    const lastAi = list.map((x) => x.role).lastIndexOf("claude");
+    const out = list.map((m, i) => bubble(m, i === lastAi));
+    if (id && !CHATS.cache[id]) out.push(h("div", { class: "empty" }, h("span", { class: "spin" }), " טוען את השיחה…"));
+    else if (!list.length) out.push(h("div", { class: "empty" }, icon("spark", "lg"), h("b", {}, "שיחה חדשה"), h("p", { class: "small" }, context ? `רואה איתך את ${ctxLabel(context)}, יכול לעדכן רשומות, להריץ סוכנים ולהציע צעדים.` : "יודע הכל על העסק, יכול לעדכן רשומות, להריץ סוכנים ולפתוח בקשות אישור."),
+      h("div", { class: "suggest" }, contextSuggestions(context).map((x) => h("button", { class: "chip", onclick: () => send(x) }, x))),
+      (CHATS.list || []).length && !opts.wide ? h("button", { class: "link-btn", onclick: () => { mode = "list"; draw(); } }, `או לחזור לשיחה קודמת (${CHATS.list.length})`) : null));
+    log.replaceChildren(...out);
+    const sc = log.closest(".sheet-body") || document.scrollingElement;
+    requestAnimationFrame(() => { if (sc) sc.scrollTop = sc.scrollHeight; });
+  }
+  function drawLists() {
+    const q = filter.value.trim().toLowerCase();
+    const rows = (CHATS.list || []).filter((x) => !q || `${x.title} ${x.preview}`.toLowerCase().includes(q));
+    const out = [];
+    if (CHATS.list === null) out.push(h("div", { class: "empty small" }, h("span", { class: "spin" }), " טוען שיחות…"));
+    else if (!rows.length) out.push(h("div", { class: "empty small" }, q ? "לא נמצאה שיחה." : "עוד אין שיחות. כל שיחה נשמרת כאן אוטומטית."));
+    let group = null;
+    for (const x of rows) {
+      const g = dayGroup(x.updated);
+      if (g !== group) { group = g; out.push(h("div", { class: "chat-group" }, g)); }
+      out.push(h("div", { class: `chat-row ${x.id === id ? "on" : ""}` },
+        h("button", { class: "chat-open", onclick: () => open(x.id) },
+          h("b", { dir: "auto" }, CHATS.inflight[x.id] ? h("span", { class: "spin" }) : null, x.title || "שיחה"),
+          x.preview ? h("span", { class: "small muted", dir: "auto" }, x.preview) : null,
+          h("span", { class: "tiny faint" }, `${ago(x.updated)} · ${modelLabel(x.model)}`)),
+        h("div", { class: "chat-row-acts" },
+          h("button", { class: "btn ghost icon sm", "aria-label": "שינוי שם", title: "שינוי שם", onclick: () => rename(x) }, icon("edit", "sm")),
+          h("button", { class: "btn ghost icon sm", "aria-label": "מחיקת השיחה", title: "מחיקה", onclick: () => remove(x) }, icon("trash", "sm")))));
+    }
+    listBody.replaceChildren(...out);
+  }
+  function draw() {
+    const m = meta(), s = setting();
+    titleEl.textContent = m ? m.title : "שיחה חדשה";
+    titleEl.disabled = !m;
+    modelBtn.replaceChildren(icon("spark", "sm"), `${modelLabel(s.model) || "Opus 5.5"} · ${effortLabel(s.effort) || "בינוני"}`);
+    listBtn.setAttribute("aria-pressed", mode === "list" ? "true" : "false");
+    listBtn.classList.toggle("on", mode === "list");
+    drawCtx(); drawLists();
+    if (opts.wide) {
+      // Ask page: the list is a column on a wide screen; on a phone "שיחות" swaps it in for the conversation.
+      if (!log.isConnected) body.replaceChildren(log);
+      drawLog();
+      side.classList.toggle("open", mode === "list");
+      body.classList.toggle("hide-narrow", mode === "list");
+      composer.classList.toggle("hide-narrow", mode === "list");
+    } else if (mode === "list") { body.replaceChildren(listEl); composer.classList.add("hide"); }
+    else { body.replaceChildren(log); composer.classList.remove("hide"); drawLog(); }
+    btn.disabled = !!(id && CHATS.inflight[id]);
+    if (panel.onTitle) panel.onTitle(m ? m.title : "שיחה חדשה");
+    schedulePoll();
+  }
+  // The server keeps answering when the screen moves away; a turn still running is checked every few seconds.
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    if (!id || CHATS.inflight[id] || !items().some((x) => x.pending)) return;
+    const want = id;
+    pollTimer = setTimeout(async () => { if (!alive() || id !== want) return; try { await fetchChat(want); } catch {} if (alive() && id === want) draw(); }, 5000);
+  }
+  const alive = () => (log.isConnected || listEl.isConnected || (side && side.isConnected));
+  draw.alive = alive;
+  CHATS.subs.add(draw);
+
+  async function open(cid) {
+    id = cid; curChat.set(cid); mode = "chat"; draw();
+    if (!CHATS.inflight[cid]) { try { await fetchChat(cid); } catch (e) { toast(e.message, { bad: true }); if (e.status === 404) { CHATS.list = (CHATS.list || []).filter((x) => x.id !== cid); id = null; curChat.set(null); } } }
+    if (id === cid) draw();
+    ta.focus();
+  }
+  function newChat() {
+    id = null; curChat.set(null); mode = "chat"; draft = chatPrefs(); draw(); ta.focus();
+  }
+  async function rename(x) {
+    if (!x) return;
+    const v = await ask({ title: "שם לשיחה", value: x.title, placeholder: "שם קצר", ok: "שמירה", required: "צריך שם" });
+    if (!v) return;
+    try { putMeta(await post({ op: "chat_update", id: x.id, title: v })); chatsChanged(); } catch (e) { toast(e.message, { bad: true }); }
+  }
+  async function remove(x) {
+    if (!(await confirmDialog("למחוק את השיחה?", `"${x.title}" תימחק לגמרי. אי אפשר לבטל.`, "מחיקה", true))) return;
+    try {
+      await post({ op: "chat_delete", id: x.id });
+      CHATS.list = (CHATS.list || []).filter((y) => y.id !== x.id); delete CHATS.cache[x.id];
+      if (curChat.get() === x.id) curChat.set(null);
+      if (id === x.id) id = null;
+      chatsChanged(); toast("השיחה נמחקה");
+    } catch (e) { toast(e.message, { bad: true }); }
+  }
+  async function chooseModel() {
+    const v = await pickModel(setting());
+    if (!v) return;
+    localStorage.setItem(PREF_KEY, JSON.stringify(v));
+    if (!id) { draft = v; draw(); return; }
+    try { putMeta(await post({ op: "chat_update", id, ...v })); chatsChanged(); toast(`מעכשיו: ${modelLabel(v.model)} · מאמץ ${effortLabel(v.effort)}`); } catch (e) { toast(e.message, { bad: true }); }
+  }
+  async function send(text) {
+    text = (text || ta.value).trim(); if (!text) return;
+    if (id && CHATS.inflight[id]) { toast("העוזר עוד עונה בשיחה הזו. אפשר לפתוח שיחה חדשה בינתיים."); return; }
+    ta.value = ""; ta.style.height = "auto";
+    let cid = id;
+    try {
+      if (!cid) {
+        const m = await post({ op: "chat_new", ...draft });
+        cid = m.id; CHATS.cache[cid] = { meta: m, items: [] }; putMeta(m);
+        if (id === null) { id = cid; curChat.set(cid); }
+      } else if (!CHATS.cache[cid]) await fetchChat(cid);
+    } catch (e) { ta.value = text; toast(e.message, { bad: true }); return; }
+    const s = { model: CHATS.cache[cid].meta.model, effort: CHATS.cache[cid].meta.effort };
+    const list = CHATS.cache[cid].items;
+    const mine = { role: "me", text, at: new Date().toISOString(), context: ctxLabel(context) || undefined };
+    const wait = { role: "claude", pending: true, ...s };
+    list.push(mine, wait);
+    CHATS.inflight[cid] = true; chatsChanged();
+    try {
+      const r = await post({ op: "chat", id: cid, text, context: context ? { ...context, label: ctxLabel(context) } : { view: CURRENT.view } });
+      list.splice(list.indexOf(mine), 2, r.mine, r.item);
+      putMeta(r.meta);
+      if ((r.item.steps || []).some((x) => /save|score|import|run_agent|decide/.test(x.tool || ""))) ASSIST_CHANGED = true;
+      delete CHATS.inflight[cid];
+    } catch (e) {
+      delete CHATS.inflight[cid];
+      if (e.status && e.status < 500 && e.status !== 409) { list.splice(list.indexOf(mine), 2); ta.value = text; toast(e.message, { bad: true }); }
+      // The connection dropped but the server may still be answering: show what it has saved, and keep checking.
+      else { try { await fetchChat(cid); } catch { Object.assign(wait, { pending: false, error: `לא הצלחתי: ${e.message}` }); } }
+    }
+    chatsChanged();
+    if (id === cid) ta.focus();
+  }
+
+  const panel = { side, body, composer, titleEl, modelBtn, listBtn, newBtn, focus: () => ta.focus(), newChat, onTitle: null, draw };
+  // first paint, then fill from the server
+  draw();
+  (async () => {
+    try { if (CHATS.list === null || !CHATS.models.length) await loadChats(); } catch (e) { toast(e.message, { bad: true }); CHATS.list = CHATS.list || []; }
+    if (id && !(CHATS.list || []).some((x) => x.id === id)) { id = null; curChat.set(null); }
+    if (id && !CHATS.inflight[id]) { try { await fetchChat(id); } catch { id = null; curChat.set(null); } }
+    draft = chatPrefs();
+    if (alive()) draw();
+    if (opts.prompt) send(opts.prompt);
+  })();
+  return panel;
 }
+let ASSIST = null;
 let ASSIST_CHANGED = false;
+// From any screen: the last conversation, unless asked about a specific thing (a record or a ready question), which
+// starts a new one. The list is one tap away.
 function openAssistant(opts = {}) {
   if (!SCHEMA.integrations.anthropic) { toast("העוזר צריך מפתח Claude API בהגדרות Vercel.", { bad: true }); return; }
   if (ASSIST) ASSIST.close(true);
-  const c = chatView(opts);
+  const fresh = !!(opts.prompt || opts.ctx);
+  const c = chatPanel({ ...opts, fresh });
   ASSIST_CHANGED = false;
-  ASSIST = sheet({ kicker: [icon("spark", "sm"), "העוזר"], title: "במה לעזור?", body: c.log, foot: c.composer, cls: "assistant",
-    actions: [h("button", { class: "btn ghost sm", onclick: () => c.newChat() }, "שיחה חדשה")],
+  ASSIST = sheet({ kicker: [icon("spark", "sm"), "העוזר"], title: c.titleEl, body: c.body, foot: c.composer, cls: "assistant",
+    actions: [c.listBtn, c.newBtn],
     onClose: () => { ASSIST = null; if (ASSIST_CHANGED) { ASSIST_CHANGED = false; route(); } return true; } });
   ASSIST.el.querySelector(".sheet-foot").classList.add("assist-foot");
+  c.draw();
   setTimeout(() => c.focus(), 280);
 }
 function viewAsk() {
   CURRENT = { view: "ask" };
-  const c = chatView({ ctx: null });
-  return [h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "העוזר"), h("div", { class: "sub" }, "שאל, בקש פעולה או תן לו להציע. הוא זמין גם מכל מסך בכפתור ✦.")), h("button", { class: "btn", onclick: () => { c.newChat(); } }, "שיחה חדשה")),
+  const c = chatPanel({ ctx: null, wide: true });
+  return [h("div", { class: "page-head ask-head" }, h("div", { class: "grow" }, h("div", { class: "kicker" }, icon("spark", "sm"), "העוזר"), h("h1", {}, c.titleEl)), c.listBtn, c.newBtn),
     !SCHEMA.integrations.anthropic ? h("div", { class: "banner" }, icon("alert"), h("p", {}, "צריך ANTHROPIC_API_KEY בהגדרות Vercel. בינתיים אפשר לעבוד עם Claude דרך החיבור (הגדרות).")) : null,
-    c.log, h("div", { class: "composer" }, h("div", { class: "box-wrap" }, c.composer))];
+    h("div", { class: "ask-layout" }, c.side, h("div", { class: "ask-main" }, c.body)), h("div", { class: "composer" }, h("div", { class: "box-wrap" }, c.composer))];
 }
 
 // ---------- agents ----------
