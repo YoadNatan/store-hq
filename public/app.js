@@ -1964,14 +1964,14 @@ async function competitorView(c, shown, ctx) {
     k("איום", c.threat ? `${c.threat}/5` : "–")));
   out.push(h("div", { class: "row-flex wrap" }, FLAG_FIELDS.map(([f, l]) => h("span", { class: `tag ${c[f] === "yes" || c[f] === "free" || c[f] === "interactive" ? "good" : ""}` }, `${l}: ${label(c[f] || "unknown")}`)),
     c.free_shipping_over != null ? h("span", { class: "tag" }, `משלוח חינם מעל ${money(c.free_shipping_over)}`) : null));
-  ["ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "intel_status", "fb_page", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count"].forEach((f) => shown.add(f));
+  ["ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "intel_status", "fb_page", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count", "store_reviews"].forEach((f) => shown.add(f));
   const intelK = [
     k("הזמנות בחודש (הערכה)", c.est_orders_month != null ? `~${fmt(c.est_orders_month)}` : "–"),
     k("מכירות בחודש (הערכה)", c.est_revenue_month != null ? `~${money(c.est_revenue_month)}` : "–"),
     k("מודעות פעילות", c.ads_active != null ? fmt(c.ads_active) : "–"),
     k("הוותיקה רצה", c.ads_longest_days != null ? `${fmt(c.ads_longest_days)} ימים` : "–"),
     k("חדשות ב-30 יום", c.ads_new_30d != null ? fmt(c.ads_new_30d) : "–"),
-    k("ביקורות", c.reviews_count != null ? fmt(c.reviews_count) : "–"),
+    k("ביקורות (רלוונטיים / בחנות)", c.reviews_count != null || c.store_reviews != null ? `${c.reviews_count != null ? fmt(c.reviews_count) : "–"} / ${c.store_reviews != null ? fmt(c.store_reviews) : "–"}` : "–"),
     k("ביקורים בחודש", c.traffic_visits != null ? fmt(c.traffic_visits) : "–"),
     k("דירוג תנועה", c.traffic_rank || "–"),
   ];
