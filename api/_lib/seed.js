@@ -242,7 +242,8 @@ async function ensureSeed() {
   try {
     // Only the batches this deployment doesn't have yet, so older items don't overwrite later changes.
     const have = done ? Number(done.version) || 0 : 0;
-    const items = [...(have < 2 ? ITEMS : []), ...(have < 3 ? V3 : [])];
+    // V3 links to tasks by title; on a fresh store some of them don't exist, so those links stay empty.
+    const items = [...(have < 2 ? ITEMS : []), ...(have < 3 ? V3.map((it) => ({ ...it, optional_refs: true })) : [])];
     const r = await M.importRecords(items, "import");
     await S.hset("cfg", "seeded", { version: VERSION, at: new Date().toISOString(), created: r.created, updated: r.updated, errors: r.errors.length });
     if (r.errors.length) console.error("seed errors:", JSON.stringify(r.errors).slice(0, 500));

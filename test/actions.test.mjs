@@ -147,3 +147,12 @@ test("the opening data's prepared actions are well formed", async () => {
     assert.doesNotMatch(JSON.stringify(it.fields), /natanyoad|password\s*:/i);
   }
 });
+
+test("seed V3 imports on a fresh store: links to missing tasks stay empty instead of failing", async () => {
+  const { V3 } = req_("../api/_lib/seed.js");
+  const M = req_("../api/_lib/model.js");
+  const r = await M.importRecords(V3.map((it) => ({ ...it, optional_refs: true })), "import");
+  assert.deepEqual(r.errors, []);
+  const strict = await M.importRecords(V3.filter((it) => it.refs && it.refs.task).slice(0, 1), "import");
+  assert.match(strict.errors[0].error, /no task titled/);
+});
