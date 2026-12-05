@@ -187,7 +187,7 @@ test("reviews on product pages turn into an estimate of orders a month, with how
   assert.equal(CMP.reviewsIn("<html>nothing</html>"), null);
   const M = rq("../api/_lib/model.js");
   const S = rq("../api/_lib/store.js");
-  pageReviews[2] = 100; pageReviews[4] = 20;
+  pageReviews[2] = 100; pageReviews[4] = 20; pageReviews[1] = 100; // h1 shares h2's review pool (variants)
   // the last check was 10 days ago and counted 80 + 10 reviews on the same pages
   const snap = await S.getJSON(`cmpsnap:${shop.id}`);
   snap.at = new Date(Date.now() - 10 * 864e5).toISOString();
