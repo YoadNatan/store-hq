@@ -12,8 +12,11 @@
 
 const P = "shq:";
 const env = (k) => (process.env[k] || "").trim();
-const url = () => env("KV_REST_API_URL") || env("UPSTASH_REDIS_REST_URL");
-const token = () => env("KV_REST_API_TOKEN") || env("UPSTASH_REDIS_REST_TOKEN");
+// The Vercel integration may add a prefix of the owner's choice (e.g. STORAGE_KV_REST_API_URL), so any
+// <PREFIX>_KV_REST_API_URL / _TOKEN pair is found too. Never the read-only token.
+const prefixed = (suffix) => { const k = Object.keys(process.env).sort().find((n) => n.endsWith(`_${suffix}`) && !n.includes("READ_ONLY")); return k ? env(k) : ""; };
+const url = () => env("KV_REST_API_URL") || env("UPSTASH_REDIS_REST_URL") || prefixed("KV_REST_API_URL");
+const token = () => env("KV_REST_API_TOKEN") || env("UPSTASH_REDIS_REST_TOKEN") || prefixed("KV_REST_API_TOKEN");
 const remote = () => !!(url() && token());
 
 // ---------- memory ----------
@@ -58,7 +61,11 @@ async function cmd(...args) {
   const a = args.map((x, i) => (i === 1 || i === 0 ? x : x));
   if (a[1] !== undefined && typeof a[1] === "string" && !a[1].startsWith(P)) a[1] = P + a[1];
   if (String(a[0]).toUpperCase() === "DEL") for (let i = 1; i < a.length; i++) if (!String(a[i]).startsWith(P)) a[i] = P + a[i];
-  if (!remote()) return memCmd(a);
+  if (!remote()) {
+    // On Vercel the memory store would lose everything between requests: refuse instead of pretending to save.
+    if (env("VERCEL") && env("SHQ_DEV") !== "1") throw Object.assign(new Error("The store isn't connected: add Upstash for Redis to the Vercel project."), { code: "store_missing", status: 503 });
+    return memCmd(a);
+  }
   const r = await fetch(url(), {
     method: "POST",
     headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" },
