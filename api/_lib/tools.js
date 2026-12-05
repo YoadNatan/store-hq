@@ -222,6 +222,24 @@ const TOOLS = [
     run: async (_c, a) => require("./competitors.js").compare(a.product),
   },
   {
+    name: "research_sources", title: "Research sources and recent runs", scope: "read",
+    description: "Every research and data source Store HQ can use (Google Trends Israel, Amazon reviews, TikTok top ads, TikTok trending hashtags, Meta Ad Library Israel by keyword, Similarweb traffic; Minea and Kalodata through a prepared browser check), whether each is connected, what it gives and costs, its input fields, its last run, the automatic sources (competitor checks), and the 20 latest research runs.",
+    input_schema: obj({}),
+    run: async () => require("./research.js").sources(),
+  },
+  {
+    name: "research_run", title: "Run a research source", scope: "external",
+    description: "Start one research source and save the result as a research record (RS-…). source: trends {terms: up to 5, comma separated; range: \"today 5-y\"|\"\"(12 months)|\"today 3-m\"}, amazon_reviews {url; critical: \"critical\" for 1-3 stars only}, tiktok_ads {country US|GB|IL; period 7|30|180}, tiktok_trends {country IL|US|GB; period 7|30|90; pets: \"yes\"|\"\"}, meta_ads {q: keyword}, traffic {domain}, minea|kalodata {q} (prepares a browser check). Apify runs take 1-3 minutes: the answer is the record id with status running; read it with research_poll (or the clock collects it). Uses the Apify quota. Only numbers, counts and our own paraphrases are saved (themes, hook types, product kinds named by Claude Haiku in memory): never review text, ad wording or pictures. Link product/problem so the result shows on their pages.",
+    input_schema: obj({ source: { type: "string", enum: ["trends", "amazon_reviews", "tiktok_ads", "tiktok_trends", "meta_ads", "traffic", "minea", "kalodata"] }, params: { type: "object", additionalProperties: true }, product: { type: "string", description: "Product id (PD-…) this research is for." }, problem: { type: "string", description: "Problem id (PR-…)." } }, ["source", "params"]),
+    run: async (c, a) => require("./research.js").start(a, c.by),
+  },
+  {
+    name: "research_poll", title: "Read a research run", scope: "write",
+    description: "Check a research run (RS-…) started with research_run: while Apify still runs it says running; when it finished it summarises the result into the record and returns the summary.",
+    input_schema: obj({ id: { type: "string" } }, ["id"]),
+    run: async (c, a) => require("./research.js").poll(a.id, c.by),
+  },
+  {
     name: "get_phases", title: "The plan, phase by phase", scope: "read",
     description: "The business plan's phases (p0 infrastructure … p9 300K NIS a month): dates, goal, milestone, what runs by itself (agents) and what waits for the owner, status (done, now, at_risk, late, next), task counts, open tasks and prepared actions waiting. A task belongs to a phase by its phase field (p0–p9); set it when you open a task.",
     input_schema: obj({}),
