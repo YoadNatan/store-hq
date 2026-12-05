@@ -119,7 +119,9 @@ function pageReviews(lists) {
   const pages = lists.filter((l) => l && l.length);
   const seen = new Map();
   for (const l of pages) for (const n of new Set(l)) seen.set(n, (seen.get(n) || 0) + 1);
-  const storeWide = pages.length >= 2 ? [...seen].filter(([n, k]) => n > 0 && k >= Math.max(2, Math.ceil(pages.length * 0.6))).map(([n]) => n) : [];
+  // The store's total: on most pages, and the largest number wherever it shows (a shared variant pool repeats too, but
+  // sits under the total).
+  const storeWide = pages.length >= 2 ? [...seen].filter(([n, k]) => n > 0 && k >= Math.max(2, Math.ceil(pages.length * 0.6)) && pages.every((l) => !l.includes(n) || n === Math.max(...l))).map(([n]) => n) : [];
   const store = storeWide.length ? Math.max(...storeWide) : null;
   const per = lists.map((l) => { if (!l || !l.length) return null; const own = l.filter((n) => !storeWide.includes(n)); return own.length ? Math.max(...own) : 0; });
   return { per, store };
@@ -246,6 +248,9 @@ async function check(id, o = {}, by) {
     const lists = await Promise.all(pages.map(async (i) => reviewCandidates((await getText(i.url)).text)));
     const pr = pageReviews(lists);
     pages.forEach((i, k) => { if (pr.per[k] != null) i.reviews = pr.per[k]; });
+    // Variants sold as separate products often share one review pool (same count on each page): count it once.
+    const seenCount = new Set();
+    for (const i of pages) if (i.reviews >= 10) { if (seenCount.has(i.reviews)) i.reviews = null; else seenCount.add(i.reviews); }
     if (pr.store != null) cat.store_reviews = pr.store;
   }
   const prices = focus.map((i) => i.price).filter((n) => n != null && n > 0);
