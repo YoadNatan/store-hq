@@ -1,4 +1,5 @@
-// Store HQ · the agents' clock. Vercel cron calls GET /api/tick (vercel.json) with Authorization: Bearer <CRON_SECRET>.
+// Store HQ · the agents' clock. Vercel cron calls GET /api/tick (vercel.json) daily, and GitHub Actions calls
+// GET /api/tick?mode=frequent hourly (.github/workflows/tick.yml), both with Authorization: Bearer <CRON_SECRET>.
 // Without CRON_SECRET it refuses, except on the dev server. The answer never includes record contents.
 "use strict";
 const H = require("./_lib/http.js");
@@ -12,7 +13,7 @@ module.exports = async (req, res) => {
   try {
     const t0 = Date.now();
     await require("./_lib/seed.js").ensureSeed();
-    const r = await AG.tick(250000);
+    const r = await AG.tick(250000, { frequent: H.query(req).mode === "frequent" });
     return H.send(res, 200, { ok: true, ...r, ms: Date.now() - t0 });
   } catch (e) {
     console.error("tick:", e && e.message);

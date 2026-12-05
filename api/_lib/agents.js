@@ -9,9 +9,9 @@
 // Before each run Claude gets the standing rules and the latest learnings, so the agents learn from what the business
 // has learned.
 //
-// Schedules are in Israel time. The clock (api/tick.js) is Vercel cron: once a day on the Hobby plan (vercel.json), so
-// a due agent runs at that tick whatever its hour; with CRON_MODE=frequent (Pro plan, cron every 10–60 minutes) each
-// agent waits for its hour.
+// Schedules are in Israel time. The clock (api/tick.js) is Vercel cron once a day (Hobby plan, vercel.json) plus an
+// hourly GitHub Actions workflow (.github/workflows/tick.yml). In frequent mode each agent waits for its hour; in daily
+// mode (no hourly clock lately) a due agent runs at the daily tick whatever its hour.
 "use strict";
 const S = require("./store.js");
 const M = require("./model.js");
@@ -277,9 +277,18 @@ async function runByRef(ref, opts) {
 // Which agents are due now. clock: cfg "clock" { <agentId>: last scheduled slot } (a date, or date + hour for hourly
 // agents). On the Hobby plan the clock ticks once a day, so an hourly agent runs once a day there.
 const slot = (a, t) => (a.schedule === "hourly" ? `${t.date}T${t.hour}` : t.date);
-async function due(now) {
+// A tick is "frequent" when CRON_MODE=frequent, when the caller says so (the hourly GitHub Actions clock sends
+// ?mode=frequent), or when a frequent tick came in the last 3 hours (so the daily Vercel tick then waits for each
+// agent's hour too, and still runs everything if the hourly clock stops).
+const FRESH_MS = 3 * 3600 * 1000;
+async function frequentNow(asked) {
+  if (H.env("CRON_MODE") === "frequent") return true;
+  if (asked) { await S.hset("cfg", "frequent_tick", Date.now()); return true; }
+  const last = Number(await S.hget("cfg", "frequent_tick")) || 0;
+  return Date.now() - last < FRESH_MS;
+}
+async function due(now, frequent) {
   const t = israel(now);
-  const frequent = H.env("CRON_MODE") === "frequent";
   const clock = (await S.hget("cfg", "clock")) || {};
   return (await M.list("agent")).filter((a) => {
     if (a.enabled === "no" || !["hourly", "daily", "weekly"].includes(a.schedule)) return false;
@@ -289,10 +298,11 @@ async function due(now) {
     return true;
   });
 }
-async function tick(budgetMs) {
+async function tick(budgetMs, o = {}) {
   const t0 = Date.now();
-  const list = await due();
-  const out = { due: list.length, ran: [], left: 0 };
+  const frequent = await frequentNow(!!o.frequent);
+  const list = await due(undefined, frequent);
+  const out = { mode: frequent ? "frequent" : "daily", due: list.length, ran: [], left: 0 };
   const clock = (await S.hget("cfg", "clock")) || {};
   for (const a of list) {
     if (Date.now() - t0 > (budgetMs || 30000)) { out.left++; continue; }
