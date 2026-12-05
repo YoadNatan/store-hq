@@ -464,10 +464,8 @@ async function save(type, input, id, by) {
   if (type === "approval" && existing && existing.status === "changes") r.status = "pending";
   await S.hset(`rec:${type}`, r.id, r);
   await S.push("log", { at: r.updated, by: r.updated_by, type, id: r.id, action: existing ? "update" : "create", title: titleOf(type, r) });
-  // The owner's phone hears about anything that now waits for them.
-  if (type === "approval" && r.status === "pending" && (!existing || existing.status !== "pending")) {
-    await require("./push.js").notify({ title: existing ? "בקשה עודכנה וממתינה לך" : "בקשה חדשה ממתינה לאישורך", body: `${r.title}${r.cost != null ? ` · ${r.cost} ₪` : ""}`, url: `/#approval/${r.id}`, tag: r.id });
-  }
+  // People hear about what waits for them (approvals, orders, supplier replies…): notify.js decides who and how.
+  await require("./notify.js").onSave(type, r, existing, by);
   // An experiment closed with a learning leaves a learning behind (once).
   if (type === "experiment" && r.learning && r.outcome && r.outcome !== "running" && !r.learning_id) {
     const ln = await save("learning", { insight: r.learning, topic: "campaign", source: r.id, evidence: `ROAS ${r.roas ?? "-"}, CPA ${r.cpa ?? "-"}, CTR ${r.ctr ?? "-"}%`, confidence: r.purchases >= 10 ? "high" : "medium" }, null, by);
@@ -525,6 +523,9 @@ async function decide(id, decision, note, by, name) {
   }
   await S.hset("rec:approval", id, r);
   await S.push("log", { at: r.updated, by: r.updated_by, type: "approval", id, action: decision, title: titleOf("approval", r) });
+  // The other deciders hear what was decided, so nobody opens a request that's already done.
+  const verb = { approved: "אישר/ה", rejected: "דחה/תה", changes: "החזיר/ה לתיקון" }[decision];
+  await require("./notify.js").emit("approval", { title: `${who} ${verb}: ${r.title}`, body: n || "", url: `/#approval/${id}`, tag: id, ref: id, by: by || "owner" });
   return r;
 }
 

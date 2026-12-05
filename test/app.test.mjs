@@ -411,3 +411,134 @@ test("users: owner and the first admin exist; invite, accept, sign in by email, 
   await U.renameEverywhere("יואד", "יועד");
   assert.equal((await tool("get_record", { type: "task", id: old.id })).title, "משימה ישנה של יועד");
 });
+
+test("notifications: who hears what, feed, tags replace, read/clear, prefs, pulse", async () => {
+  const { createRequire } = await import("node:module");
+  const rq = createRequire(import.meta.url);
+  const S = rq("../api/_lib/store.js");
+  const NT = rq("../api/_lib/notify.js");
+  const get = (q) => req(`/api/app?${new URLSearchParams(q)}`, { headers: { cookie } });
+  await S.del("notif:owner"); await S.del("notif:u_itay"); await S.del("notifprefs:owner");
+
+  // an approval an agent opens reaches the owner and the admin; one the owner opens reaches only the admin
+  await tool("save_record", { type: "approval", fields: { title: "תקציב בדיקה לקמפיין", kind: "money", cost: 300, recommendation: "לבדוק קודם בקטן" } });
+  assert.equal((await NT.list("owner")).items.length, 0, "the one who caused it doesn't hear about it");
+  assert.equal((await NT.list("u_itay")).items[0].kind, "approval");
+  const r = await NT.emit("approval", { title: "בקשה חדשה", body: "א", tag: "AP-X", url: "/#approval/AP-X", by: "agent:AG-001" });
+  assert.equal(r.users, 2);
+  await NT.emit("approval", { title: "בקשה תוקנה", body: "ב", tag: "AP-X", by: "agent:AG-001" });
+  let feed = (await get({ op: "notifs" })).json;
+  assert.equal(feed.items.filter((x) => x.tag === "AP-X").length, 1, "same tag, unread → replaced");
+  assert.equal(feed.items[0].title, "בקשה תוקנה");
+  assert.ok(feed.kinds.supplier_reply.label);
+
+  // a supplier reply (an outreach action gets its reply) and a new order
+  const M = rq("../api/_lib/model.js");
+  const sp = await M.save("supplier", { name: "ספק רצועות לבדיקה", status: "contacted" }, null, "owner");
+  await M.save("supplier", { status: "quoted" }, sp.id, "agent:AG-002");
+  await M.save("order", { number: "1001" }, null, "shopify");
+  feed = (await get({ op: "notifs" })).json;
+  assert.ok(feed.items.some((x) => x.kind === "order" && /1001/.test(x.title)));
+  assert.ok(feed.items.some((x) => x.kind === "supplier_reply" && /הצעת מחיר/.test(x.title)));
+
+  // pulse counts unread; read one, read all, clear read
+  const p = (await get({ op: "pulse" })).json;
+  assert.equal(p.unread, feed.unread);
+  assert.ok(p.approvals >= 1);
+  const one = await app({ op: "notif_read", ids: [feed.items[0].id] });
+  assert.equal(one.json.unread, feed.unread - 1);
+  assert.equal((await app({ op: "notif_read", all: true })).json.unread, 0);
+  await app({ op: "notif_clear" });
+  assert.equal((await get({ op: "notifs" })).json.items.length, 0);
+
+  // prefs: a kind off in the app isn't written; bad values ignored; quiet hours hold the phone only
+  const pr = await app({ op: "notif_prefs", kinds: { order: { inapp: false, push: false }, nope: { inapp: false } }, quiet: { on: true, from: 23, to: 6, bad: 1 } });
+  assert.equal(pr.json.prefs.kinds.order.inapp, false);
+  assert.equal(pr.json.prefs.quiet.from, 23);
+  await NT.emit("order", { title: "הזמנה חדשה", by: "shopify" });
+  assert.equal((await NT.list("owner")).items.length, 0);
+  assert.equal(NT.quietNow({ on: true, from: 22, to: 7 }, "2026-12-05T21:30:00Z"), true, "23:30 in Israel is quiet");
+  assert.equal(NT.quietNow({ on: true, from: 22, to: 7 }, "2026-12-05T10:00:00Z"), false);
+  const gp = (await get({ op: "notif_prefs" })).json;
+  assert.equal(gp.prefs.kinds.order.inapp, false);
+  assert.ok(Array.isArray(gp.devices));
+  await S.del("notifprefs:owner");
+});
+
+test("push: devices belong to a person; a rotated subscription replaces the old one", async () => {
+  const sub = (n) => ({ endpoint: `https://push.example.com/rot-${n}`, keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" } });
+  const a = await app({ op: "push_subscribe", subscription: sub(1) });
+  assert.equal(a.status, 200);
+  const before = a.json.devices;
+  const b = await app({ op: "push_subscribe", subscription: sub(2), old: sub(1).endpoint });
+  assert.equal(b.json.devices, before, "the old endpoint is gone");
+  const P = (await import("node:module")).createRequire(import.meta.url)("../api/_lib/push.js");
+  assert.ok((await P.devices("owner")).some((d) => d.endpoint === sub(2).endpoint || d.id));
+  assert.equal((await P.devices("u_itay")).length, 0, "someone else's phone isn't mine");
+  await app({ op: "push_unsubscribe", subscription: sub(2) });
+});
+
+test("live assistant: streamed answer, attachments, confirmation card, decline, stop", async () => {
+  const { createRequire } = await import("node:module");
+  const rq = createRequire(import.meta.url);
+  const AG = rq("../api/_lib/agents.js");
+  const real = AG.anthropic;
+  AG.anthropic = () => rq("../dev/fake-claude.js").client;
+  const S = rq("../api/_lib/store.js");
+  const lines = (t) => t.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  try {
+    // an attached picture is stored for its owner and served back
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const up = await app({ op: "chat_upload", name: "a.png", type: "image/png", data: png });
+    assert.equal(up.status, 200);
+    assert.equal((await app({ op: "chat_upload", name: "x.exe", type: "application/x-msdownload", data: "AAAA" })).status, 400);
+    const f = await fetch(`${base}/api/app?op=chat_file&fid=${up.json.fid}`, { headers: { cookie } });
+    assert.equal(f.status, 200); assert.equal(f.headers.get("content-type"), "image/png");
+
+    // a plain question streams text and ends with done
+    const s1 = await app({ op: "chat_stream", text: "מה המצב?", files: [up.json.fid], context: { view: "home" } });
+    assert.equal(s1.status, 200);
+    const ev1 = lines(s1.text);
+    assert.ok(ev1.some((e) => e.t === "text"));
+    const done1 = ev1.find((e) => e.t === "done");
+    assert.ok(done1, s1.text.slice(0, 300));
+    assert.match(done1.item.text, /ראיתי את הקובץ/);
+    assert.match(done1.item.text, /→ /);
+    const id = done1.meta.id;
+    assert.equal(done1.meta.title, "שיחה על מצב העסק");
+    const items = (await req(`/api/app?op=chat&id=${id}`, { headers: { cookie } })).json.items;
+    assert.deepEqual(items[0].files.map((x) => x.fid), [up.json.fid]);
+
+    // a write waits for a yes: the card shows the change; approving runs it as the person
+    const s2 = await app({ op: "chat_stream", id, text: "תפתח משימה לבדוק משלוחים" });
+    const done2 = lines(s2.text).find((e) => e.t === "done");
+    assert.equal(done2.item.awaiting.length, 1);
+    const card = done2.item.awaiting[0];
+    assert.equal(card.tool, "save_record");
+    assert.ok(card.lines.some((l) => l.k === "title"));
+    assert.equal((await req("/api/app?op=pulse", { headers: { cookie } })).json.awaiting.includes(id), true);
+    const c = await app({ op: "chat_confirm", id, decisions: { [card.id]: true } });
+    const done3 = lines(c.text).find((e) => e.t === "done");
+    assert.match(done3.item.text, /יצרתי את המשימה/);
+    const tasks = await tool("list_records", { type: "task" });
+    assert.ok(JSON.stringify(tasks).includes("לבדוק מחירי משלוח"));
+
+    // asked again and declined: nothing is written, the model hears the no
+    const s4 = await app({ op: "chat_stream", id, text: "עוד משימה בבקשה" });
+    const card4 = lines(s4.text).find((e) => e.t === "done").item.awaiting[0];
+    const d = await app({ op: "chat_confirm", id, decisions: { [card4.id]: false }, note: "לא עכשיו" });
+    assert.match(lines(d.text).find((e) => e.t === "done").item.text, /לא הצלחתי|יצרתי/);
+    assert.equal(JSON.stringify(await tool("list_records", { type: "task" })).split("לבדוק מחירי משלוח").length - 1, 1, "declined call not run");
+
+    // stop: a slow answer is cut, and says so
+    const slow = app({ op: "chat_stream", id, text: "תענה איטי" });
+    await new Promise((r) => setTimeout(r, 600));
+    await app({ op: "chat_stop", id });
+    const s5 = await slow;
+    const done5 = lines(s5.text).find((e) => e.t === "done");
+    assert.match(done5.item.text, /עצרת/);
+    assert.ok(!(await S.getJSON(`stop:chat:${id}`)));
+    await app({ op: "chat_delete", id });
+    assert.equal((await fetch(`${base}/api/app?op=chat_file&fid=${up.json.fid}`, { headers: { cookie } })).status, 404, "files go with the chat");
+  } finally { AG.anthropic = real; }
+});

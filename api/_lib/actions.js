@@ -243,7 +243,7 @@ async function followUps(by) {
     await M.save("action", { status: "ready", follow_ups: n, follow_up: null, subject: a.subject && !/^Re:/i.test(a.subject) ? `Re: ${a.subject}` : a.subject, message: FOLLOW_UP(a, n), result: `${a.result ? `${a.result}\n` : ""}${today()}: אין תשובה, הוכנה תזכורת ${n}.` }, a.id, by || "app");
     out.push(a.id);
   }
-  if (out.length) await require("./push.js").notify({ title: "תזכורות לספקים מוכנות", body: `${out.length} פניות בלי תשובה. התזכורת מוכנה לשליחה בלחיצה.`, url: "/#action", tag: "followups" });
+  if (out.length) await require("./notify.js").emit("supplier_reply", { title: "תזכורות לספקים מוכנות", body: `${out.length} פניות בלי תשובה. התזכורת מוכנה לשליחה בלחיצה.`, url: "/#action", tag: "followups" });
   return out;
 }
 

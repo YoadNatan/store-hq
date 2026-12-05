@@ -135,7 +135,7 @@ function orderFromWebhook(p, brand) {
 
 function status() {
   return {
-    anthropic: !!H.env("ANTHROPIC_API_KEY"),
+    anthropic: !!(H.env("ANTHROPIC_API_KEY") || process.env.SHQ_FAKE_CLAUDE),
     store: require("./store.js").remote(),
     apify: !!H.env("APIFY_TOKEN"),
     shopify: shopifyOn(),

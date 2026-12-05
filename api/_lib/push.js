@@ -1,6 +1,11 @@
-// Store HQ · phone notifications (Web Push). The owner's phones subscribe from the installed app (Settings →
-// Notifications); the app then pings them when something needs the owner: a new approval request, a request sent back
-// to them, or an agent run that failed.
+// Store HQ · phone notifications (Web Push), the delivery half of notify.js (which decides who hears about what).
+// Each person's phones subscribe from the installed app; a subscription belongs to the person who was signed in.
+// The app re-sends its subscription on every open (so a renewed or moved one is never lost), and the service worker
+// re-subscribes by itself when the browser rotates it (pushsubscriptionchange).
+//
+// The payload is Declarative Web Push (iOS/Safari 18.4+ show it even if the service worker is asleep or gone) with
+// our own fields beside it for the service worker everywhere else: { web_push: 8030, notification: { title, body,
+// navigate, lang, dir, app_badge, tag }, kind, url }.
 //
 // VAPID keys: VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY when set in Vercel, else generated once and kept in the store
 // (cfg "vapid"), so it works with no setup. Subscriptions live in cfg "push" { <endpoint hash>: { sub, ua, at } }; one
@@ -30,12 +35,13 @@ function okEndpoint(u) {
   try { const x = new URL(u); return x.protocol === "https:"; } catch { return false; }
 }
 
-async function subscribe(sub, ua) {
+async function subscribe(sub, ua, user, old) {
   if (!sub || !okEndpoint(sub.endpoint) || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) throw Object.assign(new Error("Bad subscription."), { status: 400 });
   const all = (await S.hget("cfg", "push")) || {};
-  all[idOf(sub.endpoint)] = { sub: { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } }, ua: String(ua || "").slice(0, 160), at: new Date().toISOString() };
+  if (old && okEndpoint(old)) delete all[idOf(old)]; // a rotated subscription replaces its old self
+  all[idOf(sub.endpoint)] = { sub: { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } }, user: user || "owner", ua: String(ua || "").slice(0, 160), at: new Date().toISOString() };
   const ids = Object.keys(all);
-  if (ids.length > 10) for (const id of ids.sort((a, b) => all[a].at.localeCompare(all[b].at)).slice(0, ids.length - 10)) delete all[id];
+  if (ids.length > 30) for (const id of ids.sort((a, b) => all[a].at.localeCompare(all[b].at)).slice(0, ids.length - 30)) delete all[id];
   await S.hset("cfg", "push", all);
   return { ok: true, devices: Object.keys(all).length };
 }
@@ -45,20 +51,31 @@ async function unsubscribe(endpoint) {
   await S.hset("cfg", "push", all);
   return { ok: true, devices: Object.keys(all).length };
 }
-async function devices() {
+const ownerOf = (d) => d.user || "owner";
+async function devices(user) {
   const all = (await S.hget("cfg", "push")) || {};
-  return Object.entries(all).map(([id, d]) => ({ id, ua: d.ua, at: d.at }));
+  return Object.entries(all).filter(([, d]) => !user || ownerOf(d) === user).map(([id, d]) => ({ id, ua: d.ua, at: d.at }));
 }
 
-// payload: { title, body, url, tag }
-async function notify(payload) {
+// The app's address, for the notification's link (declarative push wants an absolute one). Remembered from requests.
+async function site() { return H.env("APP_URL") || (await S.hget("cfg", "site")) || ""; }
+function payloadOf(p, base) {
+  const url = String(p.url || "/");
+  const title = String(p.title || "Store HQ").slice(0, 120), body = String(p.body || "").slice(0, 300), tag = p.tag ? String(p.tag).slice(0, 60) : undefined;
+  const out = { title, body, url, tag, kind: p.kind || null, badge: Number.isInteger(p.badge) ? p.badge : null };
+  if (base) out.web_push = 8030, out.notification = { title, body, navigate: new URL(url, base).href, lang: "he", dir: "rtl", ...(tag ? { tag } : {}), ...(Number.isInteger(p.badge) ? { app_badge: p.badge } : {}) };
+  return JSON.stringify(out);
+}
+
+// payload: { title, body, url, tag, kind?, badge? }. user: only that person's devices (none: every device).
+async function notify(payload, user) {
   try {
     const all = (await S.hget("cfg", "push")) || {};
-    const ids = Object.keys(all);
+    const ids = Object.keys(all).filter((id) => !user || ownerOf(all[id]) === user);
     if (!ids.length) return { sent: 0 };
     const k = await keys();
     const subject = H.env("VAPID_SUBJECT") || "https://store-hq.app";
-    const body = JSON.stringify({ title: String(payload.title || "Store HQ").slice(0, 120), body: String(payload.body || "").slice(0, 300), url: String(payload.url || "/"), tag: payload.tag ? String(payload.tag).slice(0, 60) : undefined });
+    const body = payloadOf(payload, await site());
     let sent = 0, gone = 0;
     await Promise.all(ids.map(async (id) => {
       try {
@@ -77,4 +94,4 @@ async function notify(payload) {
   }
 }
 
-module.exports = { keys, subscribe, unsubscribe, devices, notify };
+module.exports = { keys, subscribe, unsubscribe, devices, notify, payloadOf };
