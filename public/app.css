@@ -738,3 +738,22 @@ ul.plain { margin: 0; padding-inline-start: 1.1em; display: flex; flex-direction
 .market-score.s4, .market-score.s5 { background: var(--good-soft); color: var(--good); }
 .market-score.s3 { background: var(--warn-soft); color: var(--warn); }
 .market-score.s1, .market-score.s2 { background: var(--bad-soft); color: var(--bad); }
+
+/* home: status strip, compact market card, folded extras */
+.home-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: -4px 0 12px; }
+.strip-chip { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 8px 4px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line); color: inherit; min-width: 0; }
+.strip-chip .v { font-size: 1.2rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.strip-chip .k { font-size: .75rem; color: var(--muted); }
+.strip-chip .h { font-size: .68rem; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.strip-chip.zero .v { color: var(--faint); }
+.strip-chip.warn:not(.zero) { border-color: var(--warn); background: var(--warn-soft); }
+.strip-chip.bad:not(.zero) { border-color: var(--bad); background: var(--bad-soft); }
+.mini-table { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.mini-row { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); color: inherit; }
+.mini-row b { font-size: .9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brief.clamped.short .md { max-height: 7.5em; }
+.card.empty.compact { padding: 12px 14px; display: flex; align-items: center; gap: 10px; text-align: start; flex-wrap: wrap; }
+.card.empty.compact .ico { width: 22px; height: 22px; margin: 0; }
+.card.empty.compact b { margin: 0; }
+.chips.wrap { flex-wrap: wrap; overflow: visible; }
+.home-more { margin-top: 16px; }

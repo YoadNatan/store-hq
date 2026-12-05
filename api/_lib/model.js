@@ -754,6 +754,17 @@ async function overview() {
     open_tasks_count: tasks.length,
     open_tasks: tasks.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")).slice(0, 10).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due, area: t.area })),
     recent_learnings: (await list("learning", null, 5)).map((l) => ({ id: l.id, insight: l.insight, topic: l.topic })),
+    // Competition at a glance for the home screen: the lead product's market reading and the biggest competitors.
+    market: await (async () => {
+      const lead = products.find((p) => top[0] && p.id === top[0].id);
+      const comps = (await list("competitor")).filter((c) => c.status !== "dropped" && c.status !== "ignored")
+        .sort((a, b) => (b.threat || 0) - (a.threat || 0) || (b.est_orders_month || 0) - (a.est_orders_month || 0));
+      return {
+        product: lead ? { id: lead.id, name: lead.name, c_competition: lead.c_competition ?? null, note: lead.competition_note || "", orders_est: lead.market_orders_est ?? null } : null,
+        competitors_count: comps.length,
+        competitors: comps.slice(0, 3).map((c) => ({ id: c.id, name: c.name, threat: c.threat ?? null, est_orders_month: c.est_orders_month ?? null, est_revenue_month: c.est_revenue_month ?? null, ads_active: c.ads_active ?? null, traffic_visits: c.traffic_visits ?? null, price_min: c.price_min ?? null, price_max: c.price_max ?? null })),
+      };
+    })(),
     weights: (await weights()).values,
     recent_changes: await S.range("log", 15),
   };
