@@ -2441,6 +2441,93 @@ function researchSheetFilled(x, ctx, manual, params) {
   setTimeout(() => { for (const [k, v] of Object.entries(params || {})) { const el = document.querySelector(`.sheet form [name="${k}"]`); if (el) el.value = v; } }, 60);
 }
 
+// ---------- products ----------
+// The product list as a decision board: score, money (profit before ads, break-even CPA), competition, suppliers,
+// research and the next step on each card, sorted and filtered by stage. Killed products fold at the bottom.
+const STAGE_FLOW = ["idea", "research", "sourcing", "testing", "winner", "scaling"];
+function econOf(p, sup) {
+  const cost = p.cost != null ? p.cost : sup ? sup.unit_cost : null;
+  const ship = p.cost != null ? p.shipping_cost || 0 : sup ? sup.shipping_il || 0 : 0;
+  if (!p.price || cost == null) return null;
+  const net = p.price / 1.18, gross = net - net * 0.035 - cost - ship;
+  return { gross: Math.round(gross), pct: Math.round((100 * gross) / net), landed: Math.round((cost + ship) * 10) / 10, fromSupplier: p.cost == null };
+}
+async function viewProducts(openId) {
+  const [P, Sp, Cm, Rs] = await Promise.all(["product", "supplier", "competitor", "research"].map((t) => get("list", { type: t }).then((r) => r.records).catch(() => [])));
+  COUNTS.product = P.length;
+  const F = T("product").fields, W = SCHEMA.weights.values || {};
+  const crits = Object.keys(F).filter((k) => F[k].criterion);
+  const short = (k) => F[k].label.replace(/^ציון: /, "").replace(/ \(.*\)$/, "");
+  const rows = P.map((p) => {
+    const sups = Sp.filter((s) => s.product === p.id && s.status !== "rejected");
+    const sup = bestSupplier(sups);
+    const comps = Cm.filter((c) => (c.product === p.id || (p.problem && c.problem === p.problem)) && c.status !== "ignored");
+    const scored = crits.filter((c) => p[c] != null).map((c) => [c, p[c]]);
+    return { p, sups, sup, comps, research: Rs.filter((r) => r.product === p.id), econ: econOf(p, sup),
+      strong: scored.filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1] || (W[b[0]] || 0) - (W[a[0]] || 0)).slice(0, 2),
+      weak: scored.filter(([, v]) => v <= 2).sort((a, b) => a[1] - b[1] || (W[b[0]] || 0) - (W[a[0]] || 0)).slice(0, 2) };
+  });
+  let stage = sessionStorage.getItem("f:product") || "";
+  let sort = sessionStorage.getItem("s:product") || "score";
+  let q = "";
+  const listEl = h("div", { class: "pgrid" });
+  const killedEl = h("div");
+  const funnel = h("div", { class: "funnel", role: "tablist" });
+  const SORTS = { score: ["ציון", (a, b) => (b.p.score ?? 0) - (a.p.score ?? 0)], profit: ["רווח ליחידה", (a, b) => (b.econ ? b.econ.gross : -1e9) - (a.econ ? a.econ.gross : -1e9)], stage: ["שלב", (a, b) => STAGE_FLOW.indexOf(b.p.stage) - STAGE_FLOW.indexOf(a.p.stage) || (b.p.score ?? 0) - (a.p.score ?? 0)], updated: ["עודכן", (a, b) => String(b.p.updated || "").localeCompare(String(a.p.updated || ""))] };
+  const sortSel = h("select", { class: "sort", "aria-label": "מיון", onchange: (e) => { sort = e.target.value; sessionStorage.setItem("s:product", sort); draw(); } }, Object.entries(SORTS).map(([k, [t]]) => h("option", { value: k, selected: k === sort ? "true" : null }, `מיון: ${t}`)));
+  const metric = (k, v, hint, tone) => h("div", { class: `pm ${tone || ""}` }, h("div", { class: "v" }, v), h("div", { class: "k" }, k), hint ? h("div", { class: "h" }, hint) : null);
+  const card = (x) => {
+    const p = x.p, e = x.econ;
+    const open = (ev) => { if (ev) ev.preventDefault(); openRecord("product", p); };
+    const compOrders = x.comps.reduce((a, c) => a + (c.status === "direct" ? c.est_orders_month || 0 : 0), 0);
+    const next = p.cheapest_test ? ["הצעד הבא", p.cheapest_test] : p.main_risk ? ["הסיכון", p.main_risk] : !x.sups.length ? ["חסר", "ספק בלי מינימום עם מחיר עד הבית"] : !p.price ? ["חסר", "מחיר מכירה"] : null;
+    return h("article", { class: `card pcard ${p.veto ? "veto" : ""}` },
+      h("a", { class: "pc-head", href: `#product/${p.id}`, onclick: open },
+        scoreRing(p.score, { veto: !!p.veto }),
+        h("div", { class: "grow" }, h("h3", { dir: "auto" }, p.name), h("div", { class: "meta" }, pill(p.stage), h("span", { class: "id" }, p.id), p.updated ? h("span", { class: "faint" }, ago(p.updated)) : null)),
+        icon("chevron", "sm")),
+      x.strong.length || x.weak.length ? h("div", { class: "pc-sw" },
+        x.strong.length ? h("span", { class: "good" }, "חזק: ", x.strong.map(([c, v]) => `${short(c)} ${v}`).join(" · ")) : null,
+        x.weak.length ? h("span", { class: "bad" }, "חלש: ", x.weak.map(([c, v]) => `${short(c)} ${v}`).join(" · ")) : null) : null,
+      h("div", { class: "pc-metrics" },
+        metric("מחיר", p.price ? money(p.price) : "–", p.compare_at_price ? `לפני הנחה ${money(p.compare_at_price)}` : null),
+        metric("רווח לפני פרסום", e ? money(e.gross) : "–", e ? `${e.pct}%${e.fromSupplier ? " · לפי ספק" : ""}` : "חסרה עלות", e ? (e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad") : ""),
+        metric("CPA לאיזון", e ? money(e.gross) : "–", e && e.gross > 0 ? `ROAS ${fmt(Math.round((10 * p.price) / e.gross) / 10)}` : null),
+        metric("תחרות", p.c_competition != null ? `${p.c_competition}/5` : "–", compOrders ? `ישירים ~${fmt(compOrders)}/ח׳` : x.comps.length ? `${x.comps.length} מתחרים` : "לא נבדק", p.c_competition >= 4 ? "good" : p.c_competition != null && p.c_competition <= 2 ? "bad" : "")),
+      h("div", { class: "pc-facts" },
+        h("a", { href: `#product/${p.id}`, onclick: open }, icon("factory", "sm"), x.sups.length ? `${x.sups.length} ספקים${x.sup ? ` · הכי טוב ${money(x.sup.unit_cost + (x.sup.shipping_il || 0))} עד הבית` : ""}` : "אין ספקים עדיין"),
+        h("a", { href: "#competitor" }, icon("eye", "sm"), x.comps.length ? `${x.comps.length} מתחרים` : "אין מתחרים מקושרים"),
+        h("a", { href: "#research" }, icon("chart", "sm"), x.research.length ? `${x.research.length} הרצות מחקר` : "אין מחקר עדיין")),
+      next ? h("div", { class: "pc-next", dir: "auto" }, h("b", {}, `${next[0]}: `), next[1]) : null,
+      h("div", { class: "pc-actions" },
+        h("button", { class: "btn sm", onclick: (ev) => runOnRecord(PRODUCT_AUTOMATIONS[1], p, ev.currentTarget) }, icon("target", "sm"), "לנקד מחדש"),
+        h("button", { class: "btn sm", onclick: () => researchPicker({ product: p.id, problem: p.problem }) }, icon("chart", "sm"), "מחקר"),
+        !x.sups.length ? h("button", { class: "btn sm", onclick: (ev) => runOnRecord(PRODUCT_AUTOMATIONS[0], p, ev.currentTarget) }, icon("factory", "sm"), "למצוא ספקים") : null,
+        h("button", { class: "btn sm primary", onclick: () => openAssistant({ prompt: `מה הצעד הבא הכי חשוב עבור ${p.id}?`, ctx: { type: "product", id: p.id } }) }, icon("spark", "sm"), "מה הלאה?")));
+  };
+  const draw = () => {
+    const live = rows.filter((x) => x.p.stage !== "killed");
+    const ql = q.toLowerCase();
+    funnel.replaceChildren(
+      h("button", { class: `fstep ${stage === "" ? "on" : ""}`, onclick: () => { stage = ""; sessionStorage.setItem("f:product", ""); draw(); } }, h("b", {}, String(live.length)), h("span", {}, "הכל")),
+      ...STAGE_FLOW.map((st) => { const n = live.filter((x) => (x.p.stage || "idea") === st).length; return h("button", { class: `fstep ${stage === st ? "on" : ""} ${n ? "" : "zero"}`, onclick: () => { stage = st; sessionStorage.setItem("f:product", st); draw(); } }, h("b", {}, String(n)), h("span", {}, label(st))); }));
+    const shown = live.filter((x) => (!stage || (x.p.stage || "idea") === stage) && (!ql || JSON.stringify(x.p).toLowerCase().includes(ql))).sort(SORTS[sort][1]);
+    listEl.replaceChildren(...(shown.length ? shown.map(card) : [h("div", { class: "card empty" }, icon("box"), h("b", {}, live.length ? "אין מוצרים בשלב הזה" : "עוד אין מוצרים"), live.length ? "בחר שלב אחר." : "אפשר להוסיף, או לבקש מהעוזר להריץ את חוקר הכאבים ומנקד המוצרים.")]));
+    const killed = rows.filter((x) => x.p.stage === "killed");
+    killedEl.replaceChildren(killed.length ? h("details", { class: "killed" }, h("summary", {}, `נפסלו (${killed.length})`), h("div", { class: "stack mt" }, killed.map((x) => h("a", { class: "row-flex small", href: `#product/${x.p.id}`, onclick: (ev) => { ev.preventDefault(); openRecord("product", x.p); } }, pill("killed"), h("span", { class: "grow", dir: "auto" }, x.p.name), x.p.veto ? h("span", { class: "xs faint", dir: "auto" }, x.p.veto) : null)))) : "");
+  };
+  draw();
+  if (openId) { const r = P.find((x) => x.id === openId); setTimeout(() => (r ? openRecord("product", r) : openRecordById("product", openId))); }
+  const lead = rows.filter((x) => x.p.stage !== "killed" && x.p.score != null).sort((a, b) => b.p.score - a.p.score)[0];
+  return [
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "מוצרים"), h("div", { class: "sub" }, lead ? `המוביל: ${lead.p.name.split(":")[0]} (${fmt(lead.p.score)}). הציון לפי מודל גרסה ${SCHEMA.weights.version || 1}, שלומד מתוצאות.` : "כל מוצר עם הציון, הכסף, התחרות והצעד הבא.")),
+      h("button", { class: "btn primary", onclick: () => openRecord("product", null) }, icon("plus", "sm"), "מוצר חדש")),
+    funnel,
+    h("div", { class: "toolbar" }, h("div", { class: "search" }, icon("search", "sm"), h("input", { type: "search", placeholder: "חיפוש במוצרים…", dir: "auto", oninput: (e) => { q = e.target.value.trim(); draw(); } })), sortSel),
+    listEl, killedEl,
+  ];
+}
+
 async function route(o = {}) {
   const [view, id] = (location.hash.slice(1) || "overview").split("/");
   const n = ++ROUTING;
@@ -2461,6 +2548,7 @@ async function route(o = {}) {
     else if (view === "agents") content = await viewAgents();
     else if (view === "settings") content = await viewSettings();
     else if (view === "users") content = await viewUsers();
+    else if (view === "product") content = await viewProducts(id);
     else if (view === "research") { content = await viewResearch(); if (id) setTimeout(() => openRecordById("research", id)); }
     else if (view === "agent" || view === "run") { content = await viewAgents(); if (id) setTimeout(() => openRecordById(view, id)); }
     else if (SCHEMA.types[view]) content = await viewList(view, id);
