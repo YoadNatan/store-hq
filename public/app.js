@@ -567,64 +567,91 @@ async function viewOverview() {
   const stages = o.products_by_stage;
   const inPipe = Object.entries(stages).filter(([st]) => st !== "killed").reduce((a, [, n]) => a + n, 0);
 
-  // 1. approvals
-  const approvals = h("section", { "aria-labelledby": "h-appr" },
-    h("div", { class: "section-title" }, h("h2", { id: "h-appr" }, "ממתין לאישורך"), h("span", { class: `count ${PENDING ? "" : "zero"}` }, PENDING), h("a", { class: "more", href: "#approval" }, "כל הבקשות")),
-    PENDING ? h("div", { class: "stack" }, o.approvals_pending.map((a) => approvalCard(a)))
-      : h("div", { class: "card empty good" }, icon("checkc"), h("b", {}, "אין החלטות שמחכות לך"), h("span", { class: "small" }, "הסוכנים מעבירים לכאן רק כסף, פרסום, משפט, מותג ופניות החוצה. תקבל התראה כשיגיע משהו."),
-        o.approvals_changes ? h("p", { class: "small mt" }, `${o.approvals_changes} בקשות הוחזרו לתיקון ומחכות לסוכנים.`) : null));
-
-  // 1b. prepared steps: what only the owner can do, ready to tap
+  // The home screen answers, in this order: what waits for me, where the market stands, where the plan stands.
+  // Everything else (agent activity, numbers before launch, learnings) folds under "עוד" so the page stays short.
   const ready = o.actions_ready || [];
   const mins = ready.reduce((a, x) => a + (x.minutes || 0), 0);
-  const prepared = ready.length || o.actions_waiting_reply ? h("section", { "aria-labelledby": "h-act" },
-    h("div", { class: "section-title" }, h("h2", { id: "h-act" }, "מוכן לך בלחיצה"), h("span", { class: `count ${ready.length ? "" : "zero"}` }, ready.length), h("a", { class: "more", href: "#action" }, "הכל")),
-    h("div", { class: "card" }, h("div", { class: "card-body stack" },
-      ready.length ? h("p", { class: "small muted" }, `הכל מוכן: קישורים, ערכים להעתקה וטיוטות.${mins ? ` בסך הכל כ-${mins} דקות שלך.` : ""}`) : null,
-      ...ready.map(actionCard),
-      o.actions_waiting_reply ? h("a", { class: "small", href: "#action" }, `${o.actions_waiting_reply} פניות מחכות לתשובה`) : null))) : null;
+  const late = o.open_tasks.filter((t) => t.due && dueInfo(t.due).cls === "late");
+  const plan = await homePhase();
+  const cur = plan && plan.cur[0];
 
-  // 2. daily brief + what happened
+  // 1. status strip: four numbers, each a link
+  const chip = (lbl, v, href, hint, tone) => h("a", { class: `strip-chip ${tone || ""} ${!v ? "zero" : ""}`, href }, h("span", { class: "v" }, typeof v === "number" ? fmt(v) : v), h("span", { class: "k" }, lbl), hint ? h("span", { class: "h" }, hint) : null);
+  const strip = h("div", { class: "home-strip" },
+    chip("החלטות", PENDING, "#approval", "", PENDING ? "warn" : ""),
+    chip("מוכן לך", ready.length, "#action", mins ? `כ-${mins} דק׳` : ""),
+    chip("באיחור", late.length, "#task", "", late.length ? "bad" : ""),
+    cur ? chip(`שלב ${cur.n}`, `${cur.tasks.total ? Math.round((100 * cur.tasks.done) / cur.tasks.total) : 0}%`, "#phases", cur.name) : null);
+
+  // 2. now: what only I can do, at most four items
+  const nowItems = [...o.approvals_pending.slice(0, 2).map((a) => approvalCard(a)), ...ready.slice(0, Math.max(1, 4 - Math.min(2, PENDING))).map(actionCard)];
+  const moreN = PENDING + ready.length - nowItems.length;
+  const now = h("section", { "aria-labelledby": "h-now" },
+    h("div", { class: "section-title" }, h("h2", { id: "h-now" }, "עכשיו אצלך"), moreN > 0 ? h("a", { class: "more", href: PENDING > 2 ? "#approval" : "#action" }, `עוד ${moreN}`) : null),
+    nowItems.length ? h("div", { class: "stack" }, nowItems)
+      : h("div", { class: "card empty good compact" }, icon("checkc"), h("b", {}, "אין כרגע שום דבר שמחכה לך"), o.actions_waiting_reply ? h("span", { class: "small" }, `${o.actions_waiting_reply} פניות מחכות לתשובה`) : null));
+
+  // 3. market: the lead product's competition reading and the biggest competitors
+  const m = o.market || {};
+  const mp = m.product;
+  const market = mp || (m.competitors || []).length ? h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("span", { class: "avatar" }, icon("target")), h("h3", {}, "התחרות והשוק"), h("a", { class: "small", href: "#competitor" }, `כל המתחרים (${m.competitors_count || 0})`)),
+    h("div", { class: "card-body stack" },
+      mp ? h("a", { class: "row-flex", href: `#product/${mp.id}` },
+        h("span", { class: `market-score s${mp.c_competition || 0}` }, mp.c_competition == null ? "–" : `${mp.c_competition}/5`),
+        h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, mp.name.split(":")[0])), h("div", { class: "xs muted", dir: "auto" }, mp.note ? String(mp.note).split(/[.\n]/)[0] : "עוד לא נבדקה תחרות"))) : null,
+      (m.competitors || []).length ? h("div", { class: "mini-table" }, m.competitors.map((c) => h("a", { class: "mini-row", href: `#competitor/${c.id}` },
+        h("b", { class: "grow", dir: "auto" }, c.name),
+        h("span", { class: "xs" }, c.est_orders_month != null ? `~${fmt(c.est_orders_month)} הזמנות/ח׳` : "–"),
+        h("span", { class: "xs muted" }, c.ads_active != null ? `${fmt(c.ads_active)} מודעות` : c.price_min != null ? `${money(c.price_min)}–${money(c.price_max)}` : "")))) : null,
+      h("p", { class: "xs faint" }, "הזמנות הן הערכה מצמיחת ביקורות. הפירוט המלא בדף המוצר (\"התחרות על המוצר\") ובדף כל מתחרה."))) : null;
+
+  // 4. daily brief, short
   const briefEl = o.daily_brief ? (() => {
     const { body } = splitSuggestions(o.daily_brief.text);
-    const box = h("div", { class: "brief clamped" }, md(body));
+    const box = h("div", { class: "brief clamped short" }, md(body));
     const toggle = h("button", { class: "link-btn small", onclick: () => { box.classList.toggle("clamped"); toggle.textContent = box.classList.contains("clamped") ? "להמשך קריאה" : "לצמצם"; } }, "להמשך קריאה");
-    return h("div", { class: "card" }, h("div", { class: "card-head" }, h("span", { class: "avatar" }, icon("bot")), h("h3", {}, "הסיכום היומי של מנהל העסק"), h("span", { class: "xs faint" }, ago(o.daily_brief.at))), h("div", { class: "card-body" }, box, toggle));
+    return h("div", { class: "card" }, h("div", { class: "card-head" }, h("span", { class: "avatar" }, icon("bot")), h("h3", {}, "הסיכום היומי"), h("span", { class: "xs faint" }, ago(o.daily_brief.at))), h("div", { class: "card-body" }, box, toggle));
   })() : null;
-  const runs = o.recent_runs || [];
-  const activity = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "מה הסוכנים עשו ב-24 השעות האחרונות"), h("a", { class: "small", href: "#agents" }, "לכל הסוכנים")),
+
+  // 5. top products and next tasks, three each
+  const top = o.top_products.slice(0, 3);
+  const products = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "המוצרים המובילים"), h("a", { class: "small", href: "#product" }, "הכל")),
+    h("div", { class: "card-body" }, top.length ? h("div", { class: "stack" }, top.map((p) => h("a", { class: "row-flex", href: `#product/${p.id}` }, scoreRing(p.score), h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, p.name)), pill(p.stage))))) : h("p", { class: "muted small" }, "עוד אין מוצרים עם ציון.")));
+  const tasks = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "המשימות הבאות"), h("a", { class: "small", href: "#task" }, `הכל (${o.open_tasks_count})`)),
+    h("div", { class: "card-body" }, o.open_tasks.length ? h("div", { class: "stack" }, o.open_tasks.slice(0, 4).map((t) => taskLine(t, () => route()))) : h("p", { class: "muted small" }, "אין משימות פתוחות.")));
+
+  // 6. folded: suggestions, agent activity, numbers, learnings
+  const sugg = homeSuggestions(o).filter((x) => !x.href);
+  const suggestions = sugg.length ? h("div", { class: "chips wrap" }, sugg.map((x) => h("button", { class: "chip", onclick: () => openAssistant({ prompt: x.ask, ctx: x.ctx }) }, icon("spark", "sm"), x.text))) : null;
+  const runs = (o.recent_runs || []).slice(0, 5);
+  const activity = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "מה הסוכנים עשו ביממה"), h("a", { class: "small", href: "#agents" }, "לכל הסוכנים")),
     h("div", { class: "card-body" }, runs.length ? h("ul", { class: "timeline" }, runs.map((r) => h("li", {},
       h("span", { class: `avatar ${r.status === "failed" ? "bad" : ""}` }, icon(r.status === "failed" ? "alert" : "bot")),
       h("a", { href: `#run/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", r.id); } }, h("div", { class: "row-flex" }, h("span", { class: "who" }, r.agent_name), r.status !== "done" ? runPill(r.status) : null, h("span", { class: "xs faint" }, ago(r.started))),
-        h("div", { class: "what", dir: "auto" }, lastParagraph(r.summary)))))) : h("p", { class: "muted small" }, `לא היו ריצות ביממה האחרונה. ${o.agents_active || 0} סוכנים פעילים ורצים לפי התזמון שלהם.`)));
-
-  // 3. numbers
-  const kpis = h("section", {}, h("div", { class: "section-title" }, h("h2", {}, "המספרים")), h("div", { class: "kpis" },
+        h("div", { class: "what", dir: "auto" }, lastParagraph(r.summary)))))) : h("p", { class: "muted small" }, `לא היו ריצות ביממה האחרונה. ${o.agents_active || 0} סוכנים פעילים.`)));
+  const kpis = h("div", { class: "kpis" },
     k("מוצרים בצנרת", inPipe, "#product", Object.entries(stages).map(([st, n]) => `${label(st)} ${n}`).join(" · ")),
     k("ניסויים רצים", o.tests.running, "#experiment", o.tests.spend ? `הוצאה ${money(o.tests.spend)}` : "עוד לא התחילו"),
     k("הזמנות 30 יום", o.orders_30d.count, "#order", o.orders_30d.stuck_over_5_days ? `${o.orders_30d.stuck_over_5_days} תקועות` : o.orders_30d.count ? "" : "החנות עוד לא באוויר"),
-    k("הכנסות 30 יום", o.orders_30d.revenue ? money(o.orders_30d.revenue) : 0, "#finance", o.tests.roas ? `ROAS ניסויים ${fmt(o.tests.roas)}` : "")));
-
-  // 4. side column: suggestions, top product, tasks, learnings
-  const sugg = homeSuggestions(o);
-  const suggestions = sugg.length ? h("div", { class: "card" }, h("div", { class: "card-head" }, h("span", { class: "avatar" }, icon("spark")), h("h3", {}, "העוזר מציע")),
-    h("div", { class: "card-body stack" }, sugg.map((x) => x.href ? h("a", { class: "btn block", href: x.href }, x.text) : h("button", { class: "btn block", onclick: () => openAssistant({ prompt: x.ask, ctx: x.ctx }) }, icon("spark", "sm"), x.text)))) : null;
-  const top = o.top_products;
-  const products = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "המוצרים המובילים"), h("a", { class: "small", href: "#product" }, "לכל המוצרים")),
-    h("div", { class: "card-body" }, top.length ? h("div", { class: "stack" }, top.map((p) => h("a", { class: "row-flex", href: `#product/${p.id}` }, scoreRing(p.score), h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, p.name)), pill(p.stage))))) : h("p", { class: "muted small" }, "עוד אין מוצרים עם ציון.")));
-  const tasks = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "משימות קרובות"), h("a", { class: "small", href: "#task" }, "לכל המשימות")),
-    h("div", { class: "card-body" }, o.open_tasks.length ? h("div", { class: "stack" }, o.open_tasks.slice(0, 6).map((t) => taskLine(t, () => route()))) : h("p", { class: "muted small" }, "אין משימות פתוחות.")));
-  const learnings = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "לקחים אחרונים"), h("a", { class: "small", href: "#learning" }, "לכולם")),
-    h("div", { class: "card-body" }, o.recent_learnings.length ? h("ul", { class: "timeline" }, o.recent_learnings.slice(0, 3).map((l) => h("li", {}, h("span", { class: "avatar" }, icon("bulb")), h("a", { href: `#learning/${l.id}` }, h("div", { class: "what", dir: "auto" }, l.insight), h("div", { class: "xs faint" }, label(l.topic)))))) : h("p", { class: "muted small" }, "עוד אין לקחים.")));
+    k("הכנסות 30 יום", o.orders_30d.revenue ? money(o.orders_30d.revenue) : 0, "#finance", o.tests.roas ? `ROAS ניסויים ${fmt(o.tests.roas)}` : ""));
+  const learnings = o.recent_learnings.length ? h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "לקחים אחרונים"), h("a", { class: "small", href: "#learning" }, "לכולם")),
+    h("div", { class: "card-body" }, h("ul", { class: "timeline" }, o.recent_learnings.slice(0, 3).map((l) => h("li", {}, h("span", { class: "avatar" }, icon("bulb")), h("a", { href: `#learning/${l.id}` }, h("div", { class: "what", dir: "auto" }, l.insight), h("div", { class: "xs faint" }, label(l.topic)))))))) : null;
+  // Once the store sells, the numbers matter more than the activity: they come out of the fold.
+  const live = o.orders_30d.count > 0 || o.tests.running > 0;
+  const more = h("details", { class: "home-more" }, h("summary", {}, `עוד: פעילות הסוכנים${live ? "" : ", מספרים"} ולקחים`),
+    h("div", { class: "stack-lg mt" }, suggestions, activity, live ? null : kpis, learnings));
 
   const nudge = await homeNudge();
-  const plan = await homePhase();
   return [
     nudge,
-    h("div", { class: "page-head hello" }, h("div", {}, h("h1", {}, `${greeting()}, ${firstName(ME.name)}`), h("div", { class: "sub" }, today, PENDING ? ` · ${PENDING === 1 ? "החלטה אחת מחכה לך" : `${PENDING} החלטות מחכות לך`}` : " · אין החלטות פתוחות"))),
+    h("div", { class: "page-head hello" }, h("div", {}, h("h1", {}, `${greeting()}, ${firstName(ME.name)}`), h("div", { class: "sub" }, today))),
+    strip,
+    live ? kpis : null,
     h("div", { class: "home-grid" },
-      h("div", { class: "stack-lg" }, approvals, prepared, briefEl || null, activity, kpis),
-      h("div", { class: "stack-lg" }, plan, suggestions, products, tasks, learnings)),
+      h("div", { class: "stack-lg" }, now, market, briefEl),
+      h("div", { class: "stack-lg" }, plan && plan.el, products, tasks)),
+    more,
   ];
 }
 // One card on the home screen when this phone could get notifications but doesn't yet (dismissable for a week).
@@ -2029,9 +2056,10 @@ async function homePhase() {
   if (!d) return null;
   const cur = d.phases.filter((p) => d.current.includes(p.key));
   const next = d.phases.find((p) => p.key === d.next);
-  return h("div", { class: "card" }, h("div", { class: "card-head" }, h("span", { class: "avatar" }, icon("flag")), h("h3", {}, "איפה אנחנו בתוכנית"), h("a", { class: "small", href: "#phases" }, "כל השלבים")),
+  const el = h("div", { class: "card" }, h("div", { class: "card-head" }, h("span", { class: "avatar" }, icon("flag")), h("h3", {}, "איפה אנחנו בתוכנית"), h("a", { class: "small", href: "#phases" }, "כל השלבים")),
     h("div", { class: "card-body stack" }, cur.map((p) => h("a", { class: "phase-mini", href: "#phases" }, h("div", { class: "row-flex" }, h("span", { class: "phase-n" }, String(p.n)), h("b", { class: "grow" }, p.name), pill(p.status)), phaseProgress(p))),
       next ? h("p", { class: "xs muted" }, `הבא: ${next.name} (${dRange(next)})`) : null));
+  return { el, cur };
 }
 
 async function viewInbox() {
