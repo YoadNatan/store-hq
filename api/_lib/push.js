@@ -16,13 +16,14 @@ const S = require("./store.js");
 const H = require("./http.js");
 
 let lib = null;
-const wp = () => (lib = lib || require("web-push"));
+// web-push 4 is an ES module: require() of it fails on Node 20 (Vercel), so it is imported.
+const wp = async () => (lib = lib || (await import("web-push")));
 
 async function keys() {
   if (H.env("VAPID_PUBLIC_KEY") && H.env("VAPID_PRIVATE_KEY")) return { publicKey: H.env("VAPID_PUBLIC_KEY"), privateKey: H.env("VAPID_PRIVATE_KEY") };
   let k = await S.hget("cfg", "vapid");
   if (!k || !k.publicKey) {
-    const gen = wp().generateVAPIDKeys();
+    const gen = (await wp()).generateVAPIDKeys();
     k = { publicKey: gen.publicKey, privateKey: gen.privateKey, at: new Date().toISOString() };
     if (!(await S.claim("lock:vapid", 1, 30))) { await new Promise((r) => setTimeout(r, 500)); return keys(); }
     const again = await S.hget("cfg", "vapid");
@@ -79,7 +80,7 @@ async function notify(payload, user) {
     let sent = 0, gone = 0;
     await Promise.all(ids.map(async (id) => {
       try {
-        await wp().sendNotification(all[id].sub, body, { vapidDetails: { subject, publicKey: k.publicKey, privateKey: k.privateKey }, TTL: 86400, urgency: "high" });
+        await (await wp()).sendNotification(all[id].sub, body, { vapidDetails: { subject, publicKey: k.publicKey, privateKey: k.privateKey }, TTL: 86400, urgency: "high" });
         sent++;
       } catch (e) {
         if (e && (e.statusCode === 404 || e.statusCode === 410)) { delete all[id]; gone++; }
