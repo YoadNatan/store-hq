@@ -40,6 +40,7 @@ module.exports = async (req, res) => {
           const r = await M.get(q.type, q.id);
           return r ? H.send(res, 200, r) : H.send(res, 404, { error: "not_found" });
         }
+        case "related": return H.send(res, 200, await M.related(String(q.type), String(q.id)));
         case "search": return H.send(res, 200, { results: await M.search(q.q) });
         default: return H.send(res, 400, { error: "bad_op" });
       }
@@ -51,7 +52,7 @@ module.exports = async (req, res) => {
         const r = await T.call({ via: "app", by: "owner" }, String(b.name), b.args || {});
         return H.send(res, r.ok ? 200 : 400, r.ok ? { result: r.result } : { error: r.error });
       }
-      case "chat": return H.send(res, 200, await AG.chat(b.id, b.text));
+      case "chat": return H.send(res, 200, await AG.chat(b.id, b.text, b.context));
       case "disconnect": await O.revoke(String(b.grant)); return H.send(res, 200, { ok: true });
       // Phone notifications (push.js)
       case "push_key": return H.send(res, 200, { publicKey: (await P.keys()).publicKey, devices: await P.devices() });
