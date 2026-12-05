@@ -6,13 +6,14 @@
 const ROUND1 = "https://claude.ai/artifact/1BNhEmbNgmTn7XfaiKFtzF";
 const TOOLS_DOC = "https://claude.ai/artifact/DFgew5DKT27tv3DWU5fysC";
 const SRC = "סבב מחקר 1, 5.12.2026";
+const SRC2 = "סבב מחקר 2 (כיוון הליכה רגועה), 5.12.2026";
 
 const P_LEASH = "כלב מושך ברצועה / הליכה לא רגועה";
 const P_LITTER = "ניקיון ארגז חול וריח";
 const P_SHED = "נשירת שיער בבית";
 const P_FLEAS = "פרעושים וקרציות";
 
-const VERSION = 1;
+const VERSION = 2;
 const ITEMS = [
   {
     type: "problem", fields: {
@@ -51,11 +52,12 @@ const ITEMS = [
   },
   {
     type: "product", refs: { problem: P_LEASH }, fields: {
-      name: "ערכת הליכה רגועה: רתמה עם שתי נקודות חיבור + מדריך מידות", stage: "research",
-      c_pain: 4, c_spend: 5, c_demand_il: 4, c_margin: 3, c_brand: 4, c_gap: 3, c_regulatory: 5, c_shipping: 5,
-      evidence: `סבב מחקר 1 (${ROUND1}): 186K דירוגים לרתמה מובילה; 7/40 מודעות TikTok מובילות; אילוף כלבים 20 בישראל. פער תחרותי 3 כברירת מחדל: עוד לא נבדקו מתחרים ישראלים. מרווח 3: עוד אין הצעת מחיר מספק.`,
-      main_risk: "מרווח לא ידוע עד הצעת מחיר; תחרות ישראלית לא נבדקה.",
-      cheapest_test: "בדיקת מתחרים ישראלים (Minea + ספריית המודעות של Meta), הצעת מחיר מספק, ואז ניסוי מודעות קטן לדף נחיתה.",
+      name: "ערכת הליכה רגועה: רתמה עם שתי נקודות חיבור + מדריך מידות", stage: "research", price: 169,
+      c_pain: 4, c_spend: 5, c_demand_il: 4, c_margin: 4, c_brand: 4, c_gap: 4, c_regulatory: 5, c_shipping: 4,
+      evidence: `סבב 1 (${ROUND1}): 186K דירוגים לרתמה מובילה; 7/40 מודעות TikTok מובילות; אילוף כלבים 20 בישראל.\nסבב 2: בישראל רתמות נגד משיכה בשוק ההמוני 40–80 ₪ (Zap: Ferplast, DOCO, Easy Leader) ופרימיום 179–375 ₪ (FASS-K9, Julius-K9 IDC 279 ₪). אף מוכר ישראלי לא מצרף תוכנית אימון, ו-FASS-K9 עצמם כותבים שהרתמה לבדה לא עוצרת משיכה → פער 4. ספק: רתמות ב-AliExpress ב-3.3–6.3$ עם אלפי מכירות. כלכלה גסה לערכה ב-169 ₪: כ-88 ₪ להזמנה לפני פרסום → מרווח 4. משלוח 4 (במקום 5): סיכון החלפות מידה בדרופשיפינג.`,
+      main_risk: "החלפות מידה בדרופשיפינג; CPA לא נבדק (ההנחה של 60 ₪ להזמנה היא השערה).",
+      cheapest_test: "בדיקת מודעות ישראליות של מוכרי רתמות (Minea), דוגמאות מספקים ובדיקת זמן משלוח, ושאלון מידות; אחר כך ניסוי מודעות קטן לדף נחיתה ב-169 ₪.",
+      notes: "ערכה מוצעת: רתמה + רצועה + מדריך מידות בעברית + סרטון אימון קצר שלנו. לפי סבב 2: כ-28 ₪ רווח להזמנה אחרי CPA משוער של 60 ₪ (לא נבדק).",
     },
   },
   {
@@ -89,6 +91,15 @@ const ITEMS = [
   { type: "learning", fields: { topic: "research", confidence: "high", source: SRC, evidence: TOOLS_DOC, insight: "בתוכנית החינמית של Apify, actor הביקורות של Amazon מוגבל ל-10 ביקורות למוצר בהרצה. כריית כאבים רחבה (5–10 מוצרים לכיוון) דורשת מסלול Starter (19$)." } },
   { type: "learning", fields: { topic: "research", confidence: "high", source: "החלטת כלי מחקר, 5.12.2026", evidence: TOOLS_DOC, insight: "תנאי השימוש של Meta (3.2.3) אוסרים איסוף אוטומטי בלי רשות, ו-Ad Library API מחזיר מודעות מסחריות רק אם הגיעו לאיחוד האירופי (מודעות ישראליות בלבד חסרות). לא סורקים את Meta מחשבון המודעות." } },
   { type: "learning", fields: { topic: "product", confidence: "medium", source: "החלטת כלי מחקר, 5.12.2026", evidence: TOOLS_DOC, insight: "רגולציה בישראל: קוסמטיקה דורשת הודעה למשרד הבריאות ורישום עוסק (קשה בדרופשיפינג טהור); טענות בריאות מפוקחות; אביזרים לחיות מחמד הם הקטגוריה הכי פחות מוסדרת." } },
+  { type: "hook", refs: { pain: P_LEASH }, fields: { template: "עדות חרטה: \"אם הייתי יודע על [פתרון] קודם…\" ואז לפני/אחרי של [הבעיה]", hook_type: "social_proof", proof: "testimonial", source: "competitor", notes: `${SRC2}. מבנה בלבד, מכותרות של מודעות מובילות בארה״ב (אין תמלולים).` } },
+  { type: "hook", refs: { pain: P_LEASH }, fields: { template: "זהות: \"שדרג את הציוד של הכלב שלך\" ואז הצגת [המוצר] כחלק מאורח חיים", hook_type: "bold_claim", proof: "demo", source: "competitor", notes: `${SRC2}. מבנה בלבד.` } },
+  { type: "hook", refs: { pain: P_LEASH }, fields: { template: "ניפוץ מיתוס: \"[אמונה נפוצה] לא נכונה\" ואז הסבר קצר של [המנגנון] והפתרון", hook_type: "curiosity_gap", proof: "expert", source: "competitor", notes: `${SRC2}. מבנה בלבד. מתאים לזווית \"הרתמה לבדה לא מספיקה\".` } },
+  { type: "learning", fields: { topic: "product", confidence: "medium", source: SRC2, insight: "שוק הרתמות בישראל מחולק להמוני (40–80 ₪) ולפרימיום (179–375 ₪), ואף מוכר לא מצרף תוכנית אימון. ערכה ב-169 ₪ עם מדריך מידות ואימון בעברית יושבת בפער שבין השניים." } },
+  { type: "learning", fields: { topic: "research", confidence: "high", source: SRC2, insight: "ב-actor של TikTok Creative Center ‏(codebyte), הסינון לפי search_query מחזיר תוצאות לא רלוונטיות, ושדות analytics ו-voice_over חוזרים ריקים. אפשר לחלץ ממנו רק כותרות ומדדי חשיפה, לא תמלולים." } },
+  { type: "learning", fields: { topic: "ops", confidence: "medium", source: SRC2, insight: "בדרופשיפינג של רתמות, הסיכון התפעולי העיקרי הוא החלפות מידה. שאלון מידות טוב ומדריך בעברית הם גם הפתרון התפעולי וגם חלק מההבטחה השיווקית." } },
+  { type: "task", fields: { title: "בדיקת מודעות Meta ישראליות של מוכרי רתמות (Minea)", area: "research", status: "todo", notes: SRC2 } },
+  { type: "task", fields: { title: "הזמנת דוגמאות מספקי רתמות ובדיקת זמן משלוח לישראל", area: "product", status: "todo", notes: `${SRC2}. AliExpress 3.3–6.3$.` } },
+  { type: "task", fields: { title: "עיצוב שאלון מידות לרתמה", area: "store", status: "todo", notes: `${SRC2}. מוריד החלפות מידה.` } },
   { type: "task", fields: { title: "בדיקת מתחרים ישראלים בשלושת הכיוונים (מי מפרסם, מחירים, כמה זמן המודעות רצות)", area: "research", status: "todo", notes: "Minea וספריית המודעות של Meta (צפייה ידנית בלבד). מעדכן את ציון הפער התחרותי." } },
   { type: "task", fields: { title: "להרחיב כריית כאבים ל-5–10 מוצרים לכל כיוון", area: "research", status: "waiting", notes: "דורש שדרוג Apify ל-Starter (19$) בגלל מגבלת 10 הביקורות." } },
   { type: "task", fields: { title: "בדיקת ספקים, עלויות משלוח לישראל וזמני אספקה לערכת ההליכה הרגועה", area: "product", status: "todo" } },
