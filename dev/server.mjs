@@ -17,7 +17,7 @@ export function start(port) {
     let u = new URL(req.url, "http://x");
     const rw = vercel.rewrites.find((r) => r.source === u.pathname);
     if (rw) { const d = new URL(rw.destination, "http://x"); for (const [k, v] of u.searchParams) d.searchParams.set(k, v); u = d; req.url = d.pathname + d.search; }
-    for (const h of vercel.headers) for (const { key, value } of h.headers) res.setHeader(key, value);
+    for (const h of vercel.headers) if (h.source === "/(.*)" || h.source === u.pathname) for (const { key, value } of h.headers) res.setHeader(key, value);
     const m = /^\/api\/([\w-]+)$/.exec(u.pathname);
     if (m) {
       const file = path.join(root, "api", `${m[1]}.js`);

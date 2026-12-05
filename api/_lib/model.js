@@ -358,6 +358,10 @@ async function save(type, input, id, by) {
   if (type === "approval" && existing && existing.status === "changes") r.status = "pending";
   await S.hset(`rec:${type}`, r.id, r);
   await S.push("log", { at: r.updated, by: r.updated_by, type, id: r.id, action: existing ? "update" : "create", title: titleOf(type, r) });
+  // The owner's phone hears about anything that now waits for them.
+  if (type === "approval" && r.status === "pending" && (!existing || existing.status !== "pending")) {
+    await require("./push.js").notify({ title: existing ? "בקשה עודכנה וממתינה לך" : "בקשה חדשה ממתינה לאישורך", body: `${r.title}${r.cost != null ? ` · ${r.cost} ₪` : ""}`, url: `/#approval/${r.id}`, tag: r.id });
+  }
   // An experiment closed with a learning leaves a learning behind (once).
   if (type === "experiment" && r.learning && r.outcome && r.outcome !== "running" && !r.learning_id) {
     const ln = await save("learning", { insight: r.learning, topic: "campaign", source: r.id, evidence: `ROAS ${r.roas ?? "-"}, CPA ${r.cpa ?? "-"}, CTR ${r.ctr ?? "-"}%`, confidence: r.purchases >= 10 ? "high" : "medium" }, null, by);

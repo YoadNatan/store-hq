@@ -3,12 +3,15 @@
   "private": true,
   "version": "0.1.0",
   "description": "Store HQ: management app for the dropshipping brand, with Claude agents and an MCP connector",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "node dev/server.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0"
+    "@anthropic-ai/sdk": "^1.17.0",
+    "web-push": "^4.0.0"
   }
 }
