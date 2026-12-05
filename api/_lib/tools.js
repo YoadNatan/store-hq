@@ -144,9 +144,21 @@ const TOOLS = [
   },
   {
     name: "fetch_page", title: "Read a web page", scope: "read",
-    description: "Read a public web page as plain text (title + text, up to 60,000 characters): supplier and product pages, platform help pages, government service pages, any link stored in a record. Many marketplaces block automated reading (AliExpress, Alibaba): then say so and prepare a browser task (an action with browser_prompt) for the owner instead of guessing. Keep only facts with their link; never store competitor wording or review text.",
+    description: "Read a public web page as plain text (title + text, up to 60,000 characters): supplier and product pages, platform help pages, government service pages, any link stored in a record. Many marketplaces block automated reading (AliExpress, Alibaba, CJ): for supplier prices and shipping use supplier_search / supplier_quote (official APIs); otherwise say so and prepare a browser task (an action with browser_prompt) for the owner instead of guessing. Keep only facts with their link; never store competitor wording or review text.",
     input_schema: obj({ url: { type: "string" }, max_chars: { type: "integer", minimum: 1000, maximum: 60000 } }, ["url"]),
     run: async (_c, a) => AC.fetchPage(a.url, a.max_chars),
+  },
+  {
+    name: "supplier_search", title: "Search suppliers through the marketplaces' APIs", scope: "external",
+    description: "Search per-order (MOQ 1) supplier listings through official APIs instead of reading blocked pages: CJdropshipping (price, inventory, and for the top results weight, variants and the cheapest shipping to Israel with days and carrier, landed cost in ILS) and AliExpress (products that ship to Israel, the price an Israeli buyer sees, rating, orders in 30 days). source cj|aliexpress|all; query in English works best; max_price in USD. Each source works once its keys are set (CJ_API_KEY; ALIEXPRESS_APP_KEY + ALIEXPRESS_APP_SECRET) and says how to connect otherwise. Use supplier_quote to save a listing as a supplier. USD→ILS is an assumption (USD_ILS).",
+    input_schema: obj({ query: { type: "string" }, source: { type: "string", enum: ["cj", "aliexpress", "all"] }, max_price: { type: "number" }, size: { type: "integer", minimum: 1, maximum: 50 }, freight: { type: "integer", minimum: 0, maximum: 5, description: "How many top CJ results get a shipping quote to Israel (default 3)." } }, ["query"]),
+    run: async (_c, a) => require("./sourcing.js").search(a),
+  },
+  {
+    name: "supplier_quote", title: "Quote one supplier listing to Israel", scope: "external",
+    description: "One CJ or AliExpress listing in depth through the official API: variants with price and weight, and (CJ) the shipping options to Israel per variant with cost and days; best = the cheapest landed cost in ILS. save with product (PD-…) saves it as a supplier candidate (per-order, MOQ 1, platform, link, unit cost and shipping in ILS, evidence with date and source; never pictures); with supplier (SP-…) it updates that record's numbers.",
+    input_schema: obj({ source: { type: "string", enum: ["cj", "aliexpress"] }, id: { type: "string", description: "CJ pid or AliExpress product id." }, product: { type: "string" }, supplier: { type: "string" }, variants: { type: "integer", minimum: 1, maximum: 6 }, save: { type: "boolean" } }, ["source", "id"]),
+    run: async (c, a) => require("./sourcing.js").quote({ ...a, by: c.by }),
   },
   {
     name: "research_apify", title: "Run an Apify scraper", scope: "external",

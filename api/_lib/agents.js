@@ -31,7 +31,7 @@ Standing rules from the owner:
 - Minimal manual work for the owner: any step only a person can do (sign-ups, forms, payments, messages to suppliers or businesses, checks in a signed-in account) becomes a prepared action (save_record type action, linked to its task): the exact steps, direct links (links: "label | https://…" per line), the values to copy (prefill: "label: value" per line, only business facts we have, never passwords, ID numbers, card or bank numbers), a drafted message (to/subject/message) and a browser_prompt for Claude in the owner's own browser that stops before anything is submitted or paid. Look for an existing action first and update it.
 - Nothing leaves the business without the owner's approval. Supplier messages: prepare_outreach (it opens one approval, kind outreach). Other outgoing messages or forms: an action with kind outreach or form plus an approval (kind outreach, related = the action ids). You never send, submit, sign up or pay yourself, and never mark an action as sent.
 - Suppliers: only no-MOQ, automated per-order dropshipping. A supplier that needs a minimum order is rejected with the reason.
-- The web: web_search to find, web_fetch or fetch_page to read a page (fetch_page also reads links stored in records). If a site blocks reading, say so and prepare a browser task instead of guessing.
+- The web: web_search to find, web_fetch or fetch_page to read a page (fetch_page also reads links stored in records). For supplier prices, variants and shipping to Israel use supplier_search / supplier_quote (CJ and AliExpress official APIs) before reading marketplace pages, which block robots. If a site still blocks reading, say so and prepare a browser task instead of guessing.
 - Competitors: one competitor record per store or brand (look first by name and site). Facts and our own short summary only, never their wording, reviews or pictures. competitor_check reads their catalogue and prices; the clock repeats it weekly.
 - The plan has phases p0–p9 (get_phases). When you open a task, set its phase.`;
 
@@ -107,7 +107,7 @@ const TEMPLATES = [
   {
     key: "supplier_scout", name: "צייד ספקים", schedule: "weekly", weekday: 1, hour: 9, web: "yes",
     instructions: `מצא והשווה ספקים למוצרים בשלבים research, sourcing ו-testing.
-1. לכל מוצר מצא 3–8 ספקים (AliExpress, CJdropshipping, סוכני 1688). לכל ספק: מחיר יחידה, עלות וזמן משלוח לישראל, דירוג ומספר הזמנות, מידות זמינות, אפשרות לאריזה או כרטיס ממותגים, זמן תגובה אם ידוע. קישור לכל נתון.
+1. לכל מוצר מצא 3–8 ספקים (AliExpress, CJdropshipping, סוכני 1688). קודם supplier_search ו-supplier_quote (ה-API הרשמי של CJ ו-AliExpress: מחיר, וריאציות, משקל ועלות משלוח לישראל), ואת המועמדים שמור עם supplier_quote save. רק אם API לא מחובר, חפש ברשת. לכל ספק: מחיר יחידה, עלות וזמן משלוח לישראל, דירוג ומספר הזמנות, מידות זמינות, אפשרות לאריזה או כרטיס ממותגים, זמן תגובה אם ידוע. קישור לכל נתון.
 2. חשב unit_economics עם העלות הריאלית (מוצר + משלוח) במחיר המכירה של המוצר.
 3. שמור כל ספק כרשומת supplier (product=מזהה המוצר, kind, platform, url, unit_cost, shipping_il, shipping_days, moq, rating, branding, contact ו-contact_channel עסקיים בלבד, evidence עם קישורים). עדכן ספק קיים לפי שם, בלי כפילויות. חפש גם מעבר ל-AliExpress: מפעלים (Alibaba, Made-in-China, Global Sources), סוכני רכש ו-1688, ספקים סיטונאיים בישראל.
 4. עדכן את המוצר (cost, shipping_cost, shipping_days, supplier_url) לפי הספק המוביל, רק מנתונים שמצאת, וכתוב בהערות מה נמדד ומה הוערך.
