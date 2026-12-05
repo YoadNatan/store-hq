@@ -68,6 +68,18 @@ const TOOLS = [
     run: async (c, a) => ({ deleted: await M.remove(a.type, a.id, c.by) }),
   },
   {
+    name: "list_approvals", title: "Approvals waiting", scope: "read",
+    description: "The owner's approval queue: requests about money, publishing, legal or brand, with their status (pending, changes = sent back with a note, approved, rejected). Agents create requests with save_record type approval (title, kind, recommendation, alternatives, cost, evidence, related) and never decide them.",
+    input_schema: obj({ status: { type: "string", enum: ["pending", "changes", "approved", "rejected"] } }),
+    run: async (_c, a) => ({ approvals: await M.list("approval", a.status ? { status: a.status } : null, 100) }),
+  },
+  {
+    name: "decide_approval", title: "Decide an approval request", scope: "write", agents: false,
+    description: "Record the owner's decision on an approval request: approved (creates a task to carry it out), rejected (needs the reason; saved as a learning) or changes (sent back to the agents with the note). Through the connector, only when the owner said so in their own words.",
+    input_schema: obj({ id: { type: "string" }, decision: { type: "string", enum: ["approved", "rejected", "changes"] }, note: { type: "string" } }, ["id", "decision"]),
+    run: async (c, a) => M.decide(a.id, a.decision, a.note, c.by),
+  },
+  {
     name: "score_product", title: "Score a product", scope: "write",
     description: "Set a product's scorer criteria (1–5 each) with the evidence, and get its weighted score and vetoes back. Criteria: c_pain (pain severity/frequency), c_spend (proven spend: ads running 30+ days, sales, prices paid), c_demand_il (Israeli demand: Hebrew search volume/trend), c_margin (gross margin at a realistic NIS price incl. shipping and VAT), c_brand (room for a range around one problem, repeat purchase), c_gap (competition gap in Israel), c_regulatory (regulatory simplicity in Israel), c_shipping (shipping/returns risk; 5 = low risk). A 1 on margin or regulation is a veto. Score only from evidence; leave a criterion out rather than guess.",
     input_schema: obj({
@@ -136,6 +148,12 @@ const TOOLS = [
     description: () => `Add one of the ready agents: ${require("./agents.js").TEMPLATES.map((t) => `${t.key} (${t.name})`).join(", ")}.`,
     input_schema: obj({ template: { type: "string" } }, ["template"]),
     run: async (c, a) => require("./agents.js").install(a.template, c.by),
+  },
+  {
+    name: "install_all_agents", title: "Add every ready agent", scope: "write", agents: false,
+    description: "Install every agent template that isn't installed yet (each runs on its own schedule and spends the owner's Claude API budget). Only when the owner asked for it.",
+    input_schema: obj({}),
+    run: async (c) => require("./agents.js").installAll(c.by),
   },
 ];
 

@@ -109,6 +109,48 @@ test("agents: templates install once; running without an API key fails cleanly",
   assert.match(run.summary, /ANTHROPIC_API_KEY/);
 });
 
+test("approvals: agents ask, only the owner decides; approve makes a task, reject a learning", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const T = require("../api/_lib/tools.js");
+  const agent = { via: "agent", by: "agent:AG-TEST" };
+  const made = await T.call(agent, "save_record", { type: "approval", fields: { title: "דוגמאות מ-3 ספקים", kind: "money", recommendation: "להזמין 6 רתמות", cost: 300, status: "approved" } });
+  assert.ok(made.ok, made.error);
+  assert.equal(made.result.status, "pending", "status can't be set by a save");
+  assert.equal((await T.call(agent, "decide_approval", { id: made.result.id, decision: "approved" })).ok, false, "agents can't decide");
+  const ov = await tool("get_overview", {});
+  assert.ok(ov.approvals_pending.some((a) => a.id === made.result.id));
+  await assert.rejects(tool("decide_approval", { id: made.result.id, decision: "rejected" }), /reason/);
+  const back = await tool("decide_approval", { id: made.result.id, decision: "changes", note: "רק 2 ספקים" });
+  assert.equal(back.status, "changes");
+  const revised = await T.call(agent, "save_record", { type: "approval", id: made.result.id, fields: { cost: 200 } });
+  assert.equal(revised.result.status, "pending", "a revision goes back to the owner");
+  const ok = await tool("decide_approval", { id: made.result.id, decision: "approved" });
+  assert.equal(ok.status, "approved");
+  const task = await tool("get_record", { type: "task", id: ok.task });
+  assert.match(task.title, /אושר/);
+  await assert.rejects(tool("decide_approval", { id: made.result.id, decision: "rejected", note: "x" }), /already decided/);
+  const two = await tool("save_record", { type: "approval", fields: { title: "שם מותג", kind: "brand", recommendation: "שם א" } });
+  await tool("decide_approval", { id: two.id, decision: "rejected", note: "לא מתאים לקהל" });
+  const { learnings } = await tool("get_learnings", { topic: "ops" });
+  assert.ok(learnings.some((l) => l.source === two.id && /לא מתאים לקהל/.test(l.insight)));
+});
+
+test("finance snapshot computes VAT reserve and profit", async () => {
+  const f = await tool("save_record", { type: "finance", fields: { period: "2027-W05", revenue: 1180, cogs: 200, shipping: 100, fees: 35, ad_spend: 400, tools: 50 } });
+  assert.equal(f.vat_reserve, 180);
+  assert.equal(f.profit, 215);
+});
+
+test("all templates install at once; hourly agents get one slot per hour", async () => {
+  const r = await tool("install_all_agents", {});
+  assert.equal(r.agents.length, 14);
+  const { createRequire } = await import("node:module");
+  const AG = createRequire(import.meta.url)("../api/_lib/agents.js");
+  const due = (await AG.due(new Date("2026-12-06T10:00:00Z"))).map((a) => a.name);
+  assert.ok(due.includes("שומר תקציב"));
+});
+
 test("tick needs the cron secret outside dev", async () => {
   process.env.CRON_SECRET = "s3cret";
   assert.equal((await req("/api/tick")).status, 401);
