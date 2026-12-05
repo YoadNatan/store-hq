@@ -278,13 +278,17 @@ async function sources() {
   const last = (k) => all.filter((r) => r.source === k).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0] || null;
   const brief = (r) => (r ? { id: r.id, title: r.title, status: r.status, created: r.created, headline: r.headline || "" } : null);
   return {
-    apify: apifyOn(), claude: !!process.env.ANTHROPIC_API_KEY, radar: !!process.env.CLOUDFLARE_API_TOKEN,
+    sourcing: require("./sourcing.js").status(), apify: apifyOn(), claude: !!process.env.ANTHROPIC_API_KEY, radar: !!process.env.CLOUDFLARE_API_TOKEN,
     sources: SOURCES.map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: s.cost, fields: s.fields, on: apifyOn(), last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
     manual: MANUAL.map((s) => ({ ...s, last: brief(last(s.key)) })),
     auto: [
       { name: "מתחרים: קטלוג ומחירים", how: "כל מתחרה נבדק לבד לפי התדירות שלו", href: "#competitor" },
       { name: "מתחרים: מודעות ותנועה", how: apifyOn() ? "נאסף אוטומטית דרך Apify בכל בדיקה" : "בדיקה שבועית מוכנה בדפדפן (אין APIFY_TOKEN)", href: "#competitor" },
       { name: "דירוג תנועה Cloudflare Radar", how: process.env.CLOUDFLARE_API_TOKEN ? "פעיל בכל בדיקת מתחרה" : "כבוי: חסר CLOUDFLARE_API_TOKEN", href: "#competitor" },
+      ...(() => { const st = require("./sourcing.js").status(); return [
+        { name: "ספקים ומשלוח לישראל: CJdropshipping API", how: st.cj.connected ? "פעיל: חיפוש, וריאציות ועלות משלוח לישראל (supplier_search, supplier_quote)" : "כבוי: חסר CJ_API_KEY", href: "#supplier" },
+        { name: "ספקים: AliExpress Open Platform", how: st.aliexpress.connected ? "פעיל: מוצרים שנשלחים לישראל ומחיר לקונה ישראלי" : "כבוי: חסרים ALIEXPRESS_APP_KEY ו-ALIEXPRESS_APP_SECRET", href: "#supplier" },
+      ]; })(),
       { name: "קריאת דפים באינטרנט", how: "הסוכנים והעוזר קוראים כל דף (fetch_page, web_fetch)", href: "#agents" },
     ],
     recent: all.sort((a, b) => String(b.created || "").localeCompare(String(a.created || ""))).slice(0, 20).map((r) => ({ id: r.id, title: r.title, source: r.source, status: r.status, created: r.created, headline: r.headline || "", product: r.product || null, problem: r.problem || null })),
