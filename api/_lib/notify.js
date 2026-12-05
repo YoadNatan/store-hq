@@ -17,7 +17,7 @@ const S = require("./store.js");
 
 const KINDS = {
   approval: { label: "בקשות אישור", note: "בקשה חדשה או מתוקנת שמחכה להחלטה, והחלטות של מנהלים אחרים", inapp: true, push: true, admins: true },
-  supplier_reply: { label: "תשובות מספקים", note: "ספק ענה לפנייה, או שינה מצב (הצעת מחיר, סירוב)", inapp: true, push: true },
+  supplier_reply: { label: "ספקים", note: "ספק ענה לפנייה או שינה מצב (הצעת מחיר, סירוב), ותזכורות מוכנות לשליחה", inapp: true, push: true },
   order: { label: "הזמנות", note: "הזמנה חדשה, הזמנה עם בעיה או שבוטלה", inapp: true, push: true },
   agent_failed: { label: "סוכן נכשל", note: "ריצה מתוזמנת שנכשלה או נעצרה", inapp: true, push: true },
   agent_result: { label: "תוצאות סוכנים", note: "סוכן סיים ריצה, עם השורה החשובה מהסיכום", inapp: true, push: false },

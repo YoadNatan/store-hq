@@ -144,7 +144,7 @@ test("finance snapshot computes VAT reserve and profit", async () => {
 
 test("all templates install at once; hourly agents get one slot per hour", async () => {
   const r = await tool("install_all_agents", {});
-  assert.equal(r.agents.length, 14);
+  assert.equal(r.agents.length, 15);
   const { createRequire } = await import("node:module");
   const AG = createRequire(import.meta.url)("../api/_lib/agents.js");
   const due = (await AG.due(new Date("2026-12-06T10:00:00Z"))).map((a) => a.name);
