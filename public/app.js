@@ -24,7 +24,7 @@ const LABELS = {
   running: "רץ", loser: "מפסיד", inconclusive: "לא חד", draft: "טיוטה", active: "פעיל", paused: "מושהה", ended: "הסתיים",
   new: "חדשה", ordered_from_supplier: "הוזמנה מהספק", shipped: "נשלחה", delivered: "נמסרה", issue: "בעיה", cancelled: "בוטלה",
   pending: "ממתין לך", paid: "שולם", refunded: "הוחזר", partially_refunded: "הוחזר חלקית", voided: "בוטל",
-  partial: "נעצרה באמצע", refused: "נדחתה",
+  partial: "נעצרה באמצע", refused: "נדחתה", rendering: "בהכנה", voice: "קריינות", ad_video: "מודעת וידאו",
   todo: "לעשות", doing: "בעבודה", waiting: "ממתין", done: "בוצע", manual: "ידני", daily: "יומי", weekly: "שבועי", hourly: "כל שעה",
   low: "נמוך", medium: "בינוני", high: "גבוה",
   approved: "אושר", changes: "הוחזר לתיקון", money: "כסף", publish: "פרסום", legal: "משפטי", brand: "מותג",
@@ -2684,7 +2684,15 @@ const pic = (url, alt, cls) => h("img", { src: imgSrc(url), alt: alt || "", load
 // A description that holds HTML (some were written that way) as readable text, without running anything.
 const htmlText = (t) => (/<\/?(p|ul|li|h\d|br|strong)\b/i.test(t || "") ? new DOMParser().parseFromString(String(t).replace(/<\/(p|h\d|li|ul)>|<br\s*\/?>/gi, "\n").replace(/<li>/gi, "• "), "text/html").body.textContent.replace(/\n{3,}/g, "\n\n").trim() : t);
 const isCj = (sp) => /cjdropshipping\.com/.test(sp.url || "") || /^CJ /.test(sp.name || "");
-const KIND_HE = { product: "מוצר", lifestyle: "לייפסטייל", ad: "מודעה", story: "סטורי", banner: "באנר", other: "אחר" };
+const KIND_HE = { product: "מוצר", lifestyle: "לייפסטייל", ad: "מודעה", story: "סטורי", banner: "באנר", other: "אחר", video: "קליפ", voice: "קריינות", ad_video: "מודעת וידאו" };
+const isVid = (a) => a.kind === "video" || a.kind === "ad_video";
+const isMedia = (a) => isVid(a) || a.kind === "voice";
+// A clip or an ad as a quiet preview (no sound, first frame), a voice-over as a sound tile, a running job as a spinner.
+const mediaThumb = (a) => a.status === "rendering" ? h("span", { class: "ph rendering" }, h("span", { class: "spin" }), h("small", {}, "בהכנה…"))
+  : a.status === "failed" ? h("span", { class: "ph" }, icon("alert"), h("small", {}, "נכשל"))
+  : isVid(a) ? h("video", { src: imgSrc(a.url), muted: "", playsinline: "", preload: "metadata" })
+  : a.kind === "voice" ? h("span", { class: "ph voice" }, icon("mega", "lg"), h("small", {}, a.seconds ? `${fmt(a.seconds)} שנ׳` : "קריינות"))
+  : pic(a.url, a.title);
 const STUDIO_KINDS = [["product", "תמונת מוצר", "1:1", "box"], ["lifestyle", "לייפסטייל", "4:5", "home"], ["ad", "מודעה", "4:5", "mega"], ["story", "סטורי / ריל", "9:16", "phone"], ["banner", "באנר לחנות", "16:9", "store"]];
 
 // The evidence text split per criterion: lines that start with the criterion's key (c_pain 4: …) go to that criterion.
@@ -2726,16 +2734,19 @@ function lightbox(a, opts = {}) {
     cls: "wide", kicker: [icon("image", "sm"), ours ? (a.source === "ours" ? "תמונה שלנו" : "נוצרה בסטודיו") : "תמונת ספק · פנימי בלבד", a.id ? h("span", { class: "ltr" }, a.id) : null],
     title: a.title || "תמונה",
     body: h("div", { class: "stack" },
-      h("div", { class: "lb-img" }, pic(a.url, a.title)),
+      h("div", { class: "lb-img" }, isVid(a) && a.status !== "rendering" ? h("video", { src: imgSrc(a.url), controls: "", playsinline: "", preload: "metadata" }) : a.kind === "voice" ? h("audio", { src: imgSrc(a.url), controls: "", preload: "metadata" }) : isMedia(a) ? mediaThumb(a) : pic(a.url, a.title)),
+      a.kind === "voice" && a.prompt ? h("p", { class: "small pre", dir: "rtl" }, a.prompt) : null,
+      a.kind === "ad_video" ? h("p", { class: "xs faint" }, "מסומנת \"נוצר בעזרת AI\". כשמעלים לטיקטוק או למטא מסמנים גם שם שהתוכן נוצר ב-AI.") : null,
+      a.status === "failed" && a.notes ? h("div", { class: "banner bad" }, icon("alert"), h("p", { class: "small" }, a.notes)) : null,
       ours ? null : h("div", { class: "banner" }, icon("alert"), h("p", {}, "זו תמונה של הספק. היא כאן רק כדי לראות ולהשוות: לא עולה לחנות, לא למודעות ולא משמשת כרפרנס ליצירה.")),
       a.direction ? kv("הכיוון", a.direction) : null,
       a.prompt ? h("details", {}, h("summary", { class: "small" }, "הפרומפט שנשלח למודל"), h("p", { class: "small ltr", dir: "ltr" }, a.prompt)) : null,
       a.cost_usd != null ? h("p", { class: "xs faint" }, `${a.model || ""} · כ-${money(a.cost_usd * 3.7)} · ${stamp(a.created)}`) : null),
     foot: ours && a.id ? [
-      opts.product ? h("button", { class: `btn ${inStore ? "" : "primary"}`, onclick: () => act(() => tool("asset_to_store", { asset: a.id, remove: inStore })) }, icon("store", "sm"), inStore ? "להוריד מעמוד המוצר" : "לעמוד המוצר בחנות") : null,
+      opts.product && !isMedia(a) ? h("button", { class: `btn ${inStore ? "" : "primary"}`, onclick: () => act(() => tool("asset_to_store", { asset: a.id, remove: inStore })) }, icon("store", "sm"), inStore ? "להוריד מעמוד המוצר" : "לעמוד המוצר בחנות") : null,
       a.status !== "approved" ? h("button", { class: "btn", onclick: () => act(() => tool("save_record", { type: "asset", id: a.id, fields: { status: "approved" } }), "סומנה כטובה") }, icon("check", "sm"), "טובה") : null,
       a.status !== "rejected" ? h("button", { class: "btn ghost", onclick: () => act(() => tool("save_record", { type: "asset", id: a.id, fields: { status: "rejected" } }), "הוסתרה") }, icon("x", "sm"), "לא טובה") : null,
-      h("a", { class: "btn ghost", href: imgSrc(a.url), download: `${a.id || "image"}.png`, target: "_blank", rel: "noopener" }, icon("share", "sm"), "הורדה"),
+      h("a", { class: "btn ghost", href: imgSrc(a.url), download: `${a.id || "file"}.${isVid(a) ? "mp4" : a.kind === "voice" ? "mp3" : "png"}`, target: "_blank", rel: "noopener" }, icon("share", "sm"), "הורדה"),
     ] : null,
   });
 }
@@ -2787,6 +2798,106 @@ async function studioSheet(p, opts = {}) {
       results),
     foot: [costEl, go],
   });
+}
+// Video: a clip from one of our pictures (Google's video model), a Hebrew voice-over (ElevenLabs) and the finished ad
+// (Creatomate: clips + voice + Hebrew captions + end card). Each step saves an asset; jobs that take longer are polled.
+async function videoSheet(p, opts = {}) {
+  const [st0, assets0] = await Promise.all([tool("media_status", { voices: true }).catch(() => null), get("list", { type: "asset", product: p.id }).then((r) => r.records).catch(() => [])]);
+  let st = st0, assets = assets0;
+  const ours = () => assets.filter((a) => (a.source === "ours" || a.source === "generated") && !["rejected", "failed", "rendering"].includes(a.status));
+  const results = h("div", { class: "gallery" });
+  const shown = new Map();
+  const showResult = (a) => { shown.set(a.id, a); results.replaceChildren(...[...shown.values()].map((x) => h("button", { class: `tile a${String(x.aspect || "1:1").replace(":", "x")}`, onclick: async () => lightbox(await get("get", { type: "asset", id: x.id }), { product: p, refresh: opts.refresh }) }, mediaThumb(x), h("span", { class: "tile-meta" }, h("span", {}, KIND_HE[x.kind] || ""))))); };
+  const reload = async () => { assets = await get("list", { type: "asset", product: p.id }).then((r) => r.records).catch(() => assets); drawPickers(); if (opts.refresh) opts.refresh(); };
+  // a pending job: poll every 5 s for up to ~4 minutes
+  const follow = async (id) => {
+    for (let i = 0; i < 48; i++) {
+      await new Promise((ok) => setTimeout(ok, 5000));
+      if (!document.body.contains(results)) return;
+      const r = await tool("media_poll", { asset: id }).catch((x) => ({ ok: false, note: x.message }));
+      if (r.pending) continue;
+      if (r.ok) { toast("מוכן"); showResult(await get("get", { type: "asset", id })); await reload(); } else toast(r.note || "נכשל", { bad: true, ms: 8000 });
+      return;
+    }
+  };
+  const run = async (btn, label_, fn) => {
+    const old = [...btn.childNodes]; btn.disabled = true; btn.replaceChildren(h("span", { class: "spin" }), label_);
+    try {
+      const r = await fn();
+      if (r.ok) {
+        const a = await get("get", { type: "asset", id: r.asset });
+        showResult(a);
+        toast(r.pending ? r.note : `נוצר ${KIND_HE[a.kind] || ""}${r.cost_ils != null ? ` · ${money(r.cost_ils)}` : ""}`, { ms: 6000 });
+        if (r.note && !r.pending) toast(r.note, { ms: 8000 });
+        if (r.pending) follow(r.asset); else await reload();
+      } else if (r.approval) { toast(`נפתחה בקשת אישור תקציב ${r.approval}. אחרי האישור לוחצים שוב.`, { ms: 8000 }); sh.close(true); openRecordById("approval", r.approval); }
+      else toast(r.note || "לא נוצר", { bad: true, ms: 9000 });
+    } catch (x) { toast(x.message, { bad: true, ms: 9000 }); }
+    btn.disabled = false; btn.replaceChildren(...old);
+  };
+  const chips = (vals, cur, set) => { const box = h("div", { class: "chips" }); const draw = () => box.replaceChildren(...vals.map(([k, t]) => h("button", { type: "button", class: `chip${cur() === k ? " on" : ""}`, onclick: () => { set(k); draw(); } }, t))); draw(); return box; };
+
+  // 1 · the clip
+  let from = null, scene = false, vAspect = "9:16";
+  const fromGrid = h("div", { class: "ref-grid" });
+  const vDir = h("textarea", { rows: 2, dir: "auto", placeholder: "מה קורה בשוט. למשל: יד מלבישה את הרתמה על כלב בינוני בסלון, המצלמה מתקרבת לאבזם." });
+  const sceneBox = h("input", { type: "checkbox", onchange: (e) => { scene = e.target.checked; fromGrid.classList.toggle("off", scene); } });
+  const vGo = h("button", { class: "btn primary", onclick: (e) => { if (!from && !scene) return toast("בוחרים תמונה שלנו של המוצר, או סצנה בלי המוצר", { bad: true }); run(e.currentTarget, "יוצר קליפ… (עד דקה-שתיים)", () => tool("video_generate", { product: p.id, from: scene ? undefined : from, scene: scene || undefined, direction: vDir.value.trim() || undefined, aspect: vAspect })); } }, icon("play", "sm"), "ליצור קליפ");
+  // 2 · the voice-over
+  const vText = h("textarea", { rows: 4, dir: "rtl", placeholder: "הטקסט שלנו לקריינות: משפט פתיחה חזק, הבעיה, מה המוצר עושה, הזמנה לפעולה. בלי הבטחות רפואיות." });
+  const vCount = h("span", { class: "xs faint" });
+  vText.addEventListener("input", () => { const n = vText.value.trim().length; vCount.textContent = n ? `${n} תווים · כ-${Math.round(n / 15)} שניות · כ-${money((n / 100) * ((st && st.voice.ils_per_100_chars) || 0.3))}` : ""; });
+  const voiceSel = h("select", { "aria-label": "קול" }, (st && Array.isArray(st.voices) ? st.voices : []).map((v) => h("option", { value: v.id, selected: st.voice.voice === v.id ? "true" : null }, `${v.name}${v.labels ? ` · ${v.labels}` : ""}`)));
+  const sGo = h("button", { class: "btn primary", onclick: (e) => { if (vText.value.trim().length < 4) return toast("כותבים את הטקסט לקריינות", { bad: true }); run(e.currentTarget, "מקליט…", () => tool("voice_generate", { product: p.id, text: vText.value.trim(), voice: voiceSel.value || undefined })); } }, icon("mega", "sm"), "להקליט קריינות");
+  // 3 · the ad
+  const picked = [];
+  let voicePick = "", aAspect = "9:16";
+  const clipGrid = h("div", { class: "ref-grid" });
+  const voiceList = h("div", { class: "chips" });
+  const caps = h("textarea", { rows: 4, dir: "rtl", placeholder: "כתוביות, שורה לכל קטע (מופיעות לפי הסדר)" });
+  const head = h("input", { type: "text", dir: "rtl", placeholder: "כותרת לסיום, למשל: טיול רגוע מהיום" });
+  const cta = h("input", { type: "text", dir: "rtl", placeholder: "להזמנה באתר" });
+  const aGo = h("button", { class: "btn primary", onclick: (e) => { if (!picked.length) return toast("בוחרים קליפים או תמונות לפי הסדר", { bad: true }); run(e.currentTarget, "מרכיב מודעה…", () => tool("ad_compose", { product: p.id, clips: picked, voice: voicePick || undefined, captions: caps.value.split(/\n/).map((x) => x.trim()).filter(Boolean), headline: head.value.trim() || undefined, cta: cta.value.trim() || undefined, aspect: aAspect })); } }, icon("spark", "sm"), "להרכיב מודעה");
+
+  function drawPickers() {
+    const mine = ours();
+    const imgs = mine.filter((a) => !isMedia(a));
+    fromGrid.replaceChildren(...(imgs.length ? imgs.slice(0, 16).map((a) => h("button", { type: "button", class: `ref${from === a.id ? " on" : ""}`, title: a.title, onclick: () => { from = from === a.id ? null : a.id; drawPickers(); } }, pic(a.url, a.title), a.source === "ours" ? h("span", { class: "badge-ours" }, "שלנו") : null))
+      : [h("p", { class: "xs faint" }, "עוד אין תמונות שלנו. יוצרים תמונת מוצר בסטודיו או מעלים צילום של הדוגמה.")]));
+    const usable = mine.filter((a) => a.kind !== "voice" && a.kind !== "ad_video");
+    clipGrid.replaceChildren(...(usable.length ? usable.slice(0, 24).map((a) => { const n = picked.indexOf(a.id); return h("button", { type: "button", class: `ref${n >= 0 ? " on num" : ""}`, title: a.title, "data-n": n >= 0 ? String(n + 1) : null, onclick: () => { if (n >= 0) picked.splice(n, 1); else if (picked.length < 8) picked.push(a.id); drawPickers(); } }, isVid(a) ? mediaThumb(a) : pic(a.url, a.title), isVid(a) ? h("span", { class: "badge-ours" }, `${fmt(a.seconds || 8)} שנ׳`) : null); })
+      : [h("p", { class: "xs faint" }, "עוד אין קליפים או תמונות. מתחילים בשלב 1.")]));
+    const vs = mine.filter((a) => a.kind === "voice");
+    voiceList.replaceChildren(h("button", { type: "button", class: `chip${!voicePick ? " on" : ""}`, onclick: () => { voicePick = ""; drawPickers(); } }, "בלי קריינות"), ...vs.slice(0, 8).map((a) => h("button", { type: "button", class: `chip${voicePick === a.id ? " on" : ""}`, title: a.prompt || "", onclick: () => { voicePick = a.id; drawPickers(); } }, `${a.id} · ${fmt(a.seconds || 0)} שנ׳`)));
+  }
+  drawPickers();
+
+  const ready = (k) => st && st[k] && st[k].connected;
+  const banner = !st ? null : st.how.length ? h("div", { class: "banner" }, icon("alert"), h("div", {}, h("b", { class: "small" }, "מה עוד חסר לחבר:"), h("ul", { class: "plain small" }, st.how.map((x) => h("li", {}, x)))))
+    : null;
+  const money_ = !st ? null : !st.approval ? h("div", { class: "banner info" }, icon("wallet"), h("p", {}, st.waiting ? `מחכה לאישור התקציב החודשי לוידאו וקול (${st.waiting}).` : "אין עדיין תקציב חודשי מאושר לוידאו וקול. הלחיצה הראשונה תפתח בקשת אישור, ואחרי האישור יוצרים."))
+    : h("div", { class: "budget" }, h("div", { class: "row-flex small" }, h("span", { class: "grow" }, `וידאו וקול החודש: ${money(st.spent_ils)} מתוך ${money(st.monthly_ils)}`), h("span", { class: "faint" }, `${st.this_month.videos} קליפים · ${st.this_month.voices} קריינויות · ${st.this_month.ads} מודעות`)), h("div", { class: "meter" }, h("i", { class: `p${Math.min(100, Math.round((100 * st.spent_ils) / (st.monthly_ils || 1)) - (Math.round((100 * st.spent_ils) / (st.monthly_ils || 1)) % 5))}` })));
+  const step = (n, title, note, on, ...kids) => h("section", { class: `card pad stack vstep${on ? "" : " off"}` }, h("div", { class: "row-flex" }, h("span", { class: "vnum" }, String(n)), h("h3", { class: "grow sub-h" }, title), on ? null : h("span", { class: "tag" }, "לא מחובר")), note ? h("p", { class: "xs faint" }, note) : null, ...kids);
+  const sh = sheet({
+    cls: "wide", kicker: [icon("play", "sm"), "סטודיו וידאו", h("span", { class: "ltr" }, p.id)], title: "ליצור סרטון למודעה",
+    body: h("div", { class: "stack-lg studio" }, banner, money_,
+      step(1, "קליפ מתמונה שלנו", `המוצר נשאר כמו בתמונה. כ-${st ? money(st.video.ils_per_8s_clip) : "–"} לקליפ של כ-8 שניות, בלי דיבור ובלי טקסט.`, ready("video"),
+        h("div", { class: "field" }, h("span", { class: "lbl" }, "מאיזו תמונה (שלנו בלבד)"), fromGrid),
+        h("label", { class: "row-flex small" }, sceneBox, "סצנה בלי המוצר (למשל רגע הבעיה)"),
+        h("label", { class: "field" }, h("span", { class: "lbl" }, "מה קורה בשוט"), vDir),
+        h("div", { class: "row-flex" }, chips([["9:16", "אנכי 9:16"], ["16:9", "רוחבי 16:9"]], () => vAspect, (k) => { vAspect = k; }), h("span", { class: "grow" }), vGo)),
+      step(2, "קריינות בעברית", "טקסט שלנו, בלי הבטחות רפואיות ובלי \"לקוחות\" מומצאים.", ready("voice"),
+        vText, vCount, voiceSel.childNodes.length ? h("label", { class: "field" }, h("span", { class: "lbl" }, "קול"), voiceSel) : null, h("div", { class: "row-flex" }, h("span", { class: "grow" }), sGo)),
+      step(3, "הרכבת מודעה מוכנה", "בוחרים קליפים ותמונות לפי הסדר, קריינות, כתוביות וסיום עם מחיר. מסומנת \"נוצר בעזרת AI\".", ready("compose"),
+        h("div", { class: "field" }, h("span", { class: "lbl" }, "קליפים ותמונות (לפי סדר הבחירה, עד 8)"), clipGrid),
+        h("div", { class: "field" }, h("span", { class: "lbl" }, "קריינות"), voiceList),
+        h("label", { class: "field" }, h("span", { class: "lbl" }, "כתוביות"), caps),
+        h("div", { class: "row-flex" }, h("label", { class: "field grow" }, h("span", { class: "lbl" }, "כותרת סיום"), head), h("label", { class: "field" }, h("span", { class: "lbl" }, "כפתור"), cta)),
+        h("div", { class: "row-flex" }, chips([["9:16", "ריל / טיקטוק"], ["4:5", "פיד"], ["1:1", "ריבוע"]], () => aAspect, (k) => { aAspect = k; }), h("span", { class: "grow" }), aGo)),
+      results),
+  });
+  // jobs already running for this product keep being followed while the sheet is open
+  for (const a of assets.filter((x) => x.status === "rendering")) { showResult(a); follow(a.id); }
 }
 // Words: the store page or ad copy, written by Claude from the product's facts. A draft first; saved only on "keep".
 function writerSheet(p, what, opts = {}) {
@@ -2864,13 +2975,13 @@ function galleryBlock(p, assets, briefs, refresh) {
   let filter = sessionStorage.getItem("f:assets") || "all";
   const live = assets.filter((a) => a.status !== "rejected");
   const store = urlLines(p.images);
-  const FILTERS = [["all", "הכל"], ["store", "בחנות"], ["ads", "למודעות"], ["ours", "צילומים שלנו"]];
+  const FILTERS = [["all", "הכל"], ["store", "בחנות"], ["ads", "למודעות"], ["video", "וידאו וקול"], ["ours", "צילומים שלנו"]];
   const chips = h("div", { class: "chips" });
   const grid = h("div", { class: "gallery" });
   const draw = () => {
     chips.replaceChildren(...FILTERS.map(([k, t]) => h("button", { class: `chip${filter === k ? " on" : ""}`, onclick: () => { filter = k; sessionStorage.setItem("f:assets", k); draw(); } }, t)));
-    const shown = live.filter((a) => filter === "all" || (filter === "store" ? store.includes(a.url) : filter === "ads" ? ["ads", "both"].includes(a.use) && ["ad", "story", "lifestyle"].includes(a.kind) : a.source === "ours"));
-    grid.replaceChildren(...(shown.length ? shown.map((a) => h("button", { class: `tile a${String(a.aspect || "1:1").replace(":", "x")}`, onclick: () => lightbox(a, { product: p, refresh }) }, pic(a.url, a.title),
+    const shown = live.filter((a) => filter === "all" || (filter === "store" ? store.includes(a.url) : filter === "ads" ? ["ads", "both"].includes(a.use) && ["ad", "story", "lifestyle", "ad_video", "video"].includes(a.kind) : filter === "video" ? isMedia(a) : a.source === "ours"));
+    grid.replaceChildren(...(shown.length ? shown.map((a) => h("button", { class: `tile a${String(a.aspect || "1:1").replace(":", "x")}`, onclick: () => lightbox(a, { product: p, refresh }) }, isMedia(a) ? mediaThumb(a) : pic(a.url, a.title), isVid(a) && a.status !== "rendering" ? h("span", { class: "play" }, "▶") : null,
       h("span", { class: "tile-meta" }, store.includes(a.url) ? h("span", { class: "dot-store", title: "בעמוד המוצר" }, icon("store", "sm")) : null, h("span", {}, KIND_HE[a.kind] || ""), a.source === "ours" ? h("span", {}, "· שלנו") : null)))
       : [h("div", { class: "card empty wide" }, icon("image"), h("b", {}, live.length ? "אין תמונות בסינון הזה" : "עוד אין תמונות שלנו"), h("p", { class: "small" }, "יוצרים תמונות מוצר, לייפסטייל ומודעות בסטודיו, או מעלים צילום של הדוגמה."))]));
   };
@@ -2883,6 +2994,7 @@ function galleryBlock(p, assets, briefs, refresh) {
   return [
     h("div", { class: "studio-cta" },
       h("button", { class: "cta big", onclick: () => studioSheet(p, { refresh }) }, h("span", { class: "cta-ic" }, icon("spark")), h("span", {}, h("b", {}, "ליצור תמונות"), h("small", {}, "מוצר, לייפסטייל, מודעות, באנר"))),
+      h("button", { class: "cta big alt", onclick: () => videoSheet(p, { refresh }) }, h("span", { class: "cta-ic" }, icon("play")), h("span", {}, h("b", {}, "ליצור סרטון"), h("small", {}, "קליפ מתמונה, קריינות בעברית, מודעה מוכנה"))),
       h("button", { class: "cta", onclick: () => writerSheet(p, "ad_copy", { refresh }) }, h("span", { class: "cta-ic" }, icon("mega")), h("span", {}, h("b", {}, "טקסטים למודעות"), h("small", {}, "3 זוויות, הוק, כותרת, כפתור"))),
       h("button", { class: "cta", onclick: () => writerSheet(p, "store_page", { refresh }) }, h("span", { class: "cta-ic" }, icon("store")), h("span", {}, h("b", {}, "טקסט לעמוד המוצר"), h("small", {}, "כותרת, יתרונות, תיאור, שאלות"))),
       h("button", { class: "cta", onclick: () => uploadOurs(p, refresh) }, h("span", { class: "cta-ic" }, icon("camera")), h("span", {}, h("b", {}, "להעלות צילום שלנו"), h("small", {}, "למשל של הדוגמה, לשימוש כרפרנס")))),
