@@ -287,7 +287,6 @@ async function sources() {
       { name: "דירוג תנועה Cloudflare Radar", how: process.env.CLOUDFLARE_API_TOKEN ? "פעיל בכל בדיקת מתחרה" : "כבוי: חסר CLOUDFLARE_API_TOKEN", href: "#competitor" },
       ...(() => { const st = require("./sourcing.js").status(); return [
         { name: "ספקים ומשלוח לישראל: CJdropshipping API", how: st.cj.connected ? "פעיל: חיפוש, וריאציות ועלות משלוח לישראל (supplier_search, supplier_quote)" : "כבוי: חסר CJ_API_KEY", href: "#supplier" },
-        { name: "ספקים: AliExpress Open Platform", how: st.aliexpress.connected ? "פעיל: מוצרים שנשלחים לישראל ומחיר לקונה ישראלי" : "כבוי: חסרים ALIEXPRESS_APP_KEY ו-ALIEXPRESS_APP_SECRET", href: "#supplier" },
       ]; })(),
       { name: "קריאת דפים באינטרנט", how: "הסוכנים והעוזר קוראים כל דף (fetch_page, web_fetch)", href: "#agents" },
     ],
