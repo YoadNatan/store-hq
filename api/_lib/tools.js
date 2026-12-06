@@ -2,6 +2,7 @@
 // (agents.js) and "Ask Claude" inside the app (api/chat.js). Each tool says who may use it:
 //   scope   read | write | external (calls Apify/Shopify, costs money or quota) | delete
 //   agents  false keeps it away from agents (deleting, starting other agents)
+//   chief   true: only the chief manager agent ("המנהל הראשי") gets it (queueing other agents)
 "use strict";
 const M = require("./model.js");
 const I = require("./integrations.js");
@@ -252,6 +253,18 @@ const TOOLS = [
     run: async (c, a) => require("./research.js").poll(a.id, c.by),
   },
   {
+    name: "research_ideas", title: "What research the business needs now", scope: "read",
+    description: "Ready-made inputs so nobody has to type keywords or URLs: the leading products and problems (with the Amazon links already found in records), competitors and their domains, gaps (research that is missing or stale for each, e.g. no Google Trends in 30 days, no Meta ads check in 14 days, a competitor without traffic data), the research already run (source, input, when, status) so you don't repeat it, and how many automatic runs are left today. Choose the inputs yourself from this and the web, then research_run.",
+    input_schema: obj({}),
+    run: async () => require("./research.js").ideas(),
+  },
+  {
+    name: "queue_agent", title: "Put an agent to work", scope: "write", chief: true,
+    description: "Chief manager only: queue another agent to run on the next tick (hourly), before the scheduled agents, with a precise note (what to do, on which record ids) and why. One entry per agent (queueing it again updates the note); up to 6 a day; not yourself. You can't install, change or delete agents.",
+    input_schema: obj({ agent: { type: "string", description: "Agent id (AG-…) or name." }, note: { type: "string" }, why: { type: "string" } }, ["agent", "note"]),
+    run: async (c, a) => require("./agents.js").queueAgent(c, a),
+  },
+  {
     name: "get_phases", title: "The plan, phase by phase", scope: "read",
     description: "The business plan's phases (p0 infrastructure … p9 300K NIS a month): dates, goal, milestone, what runs by itself (agents) and what waits for the owner, status (done, now, at_risk, late, next), task counts, open tasks and prepared actions waiting. A task belongs to a phase by its phase field (p0–p9); set it when you open a task.",
     input_schema: obj({}),
@@ -289,6 +302,7 @@ const describe = (t) => (typeof t.description === "function" ? t.description() :
 // ctx: { via: "mcp" | "app" | "agent", by, name?, admin? }. admin false = a team member (users.js ADMIN_TOOLS are out).
 const ADMIN_TOOLS = require("./users.js").ADMIN_TOOLS;
 function allowed(ctx, t) {
+  if (t.chief) return ctx.via === "agent" && !!ctx.chief;
   if (ctx.via === "agent") return t.agents !== false && t.scope !== "delete";
   if (ctx.admin === false && ADMIN_TOOLS.includes(t.name)) return false;
   return true;

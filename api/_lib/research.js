@@ -278,6 +278,7 @@ async function sources() {
   const last = (k) => all.filter((r) => r.source === k).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0] || null;
   const brief = (r) => (r ? { id: r.id, title: r.title, status: r.status, created: r.created, headline: r.headline || "" } : null);
   return {
+    chief: await require("./agents.js").chiefInfo().catch(() => null),
     sourcing: require("./sourcing.js").status(), apify: apifyOn(), claude: !!process.env.ANTHROPIC_API_KEY, radar: !!process.env.CLOUDFLARE_API_TOKEN,
     sources: SOURCES.map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: s.cost, fields: s.fields, on: apifyOn(), last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
     manual: MANUAL.map((s) => ({ ...s, last: brief(last(s.key)) })),
@@ -294,11 +295,74 @@ async function sources() {
   };
 }
 
+// What the chief manager (or anyone) needs to choose research without typing: leading products and problems, the links
+// already in records, competitors' domains, what is missing or stale, and what already ran.
+const AMAZON_RE = /https?:\/\/(?:www\.)?amazon\.[a-z.]+\/(?:[^\s"'<>]*?\/)?(?:dp|gp\/product)\/[A-Z0-9]{10}/gi;
+async function ideas() {
+  const [products, problems, competitors, runs] = await Promise.all([M.list("product"), M.list("problem"), M.list("competitor"), M.list("research")]);
+  const live = products.filter((x) => x.stage !== "killed" && !x.veto).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 6);
+  const recent = runs.filter((r) => r.status !== "failed").sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+  const ageDays = (r) => (r ? Math.floor((Date.now() - Date.parse(r.created || 0)) / 86400000) : null);
+  const lastFor = (src, test) => recent.find((r) => r.source === src && (!test || test(r))) || null;
+  const amazonIn = (...recs) => [...new Set(recs.filter(Boolean).flatMap((r) => JSON.stringify(r).match(AMAZON_RE) || []))].slice(0, 5);
+  const gaps = [];
+  const prods = live.map((x, i) => {
+    const prob = problems.find((q) => q.id === x.problem);
+    const mine = (src) => lastFor(src, (r) => r.product === x.id);
+    const t = mine("trends"), m = mine("meta_ads"), az = mine("amazon_reviews");
+    if (i < 3) {
+      if (!t || ageDays(t) > 30) gaps.push({ source: "trends", product: x.id, why: t ? `Google Trends ל-${x.name} בן ${ageDays(t)} ימים` : `אין Google Trends ל-${x.name}` });
+      if (!m || ageDays(m) > 14) gaps.push({ source: "meta_ads", product: x.id, why: m ? `בדיקת מודעות Meta ל-${x.name} בת ${ageDays(m)} ימים` : `לא נבדקו מודעות Meta בישראל ל-${x.name}` });
+      if (!az) gaps.push({ source: "amazon_reviews", product: x.id, why: `אין ניתוח ביקורות Amazon ל-${x.name}` });
+    }
+    return { id: x.id, name: x.name, score: x.score ?? null, stage: x.stage || "idea", problem: prob ? { id: prob.id, title: prob.title } : null, amazon_links: amazonIn(x, prob),
+      last: { trends: t ? `${t.id} לפני ${ageDays(t)} ימים` : null, meta_ads: m ? `${m.id} לפני ${ageDays(m)} ימים` : null, amazon_reviews: az ? `${az.id} לפני ${ageDays(az)} ימים` : null } };
+  });
+  const comps = competitors.filter((c) => c.status !== "dropped" && c.status !== "ignored").map((c) => {
+    const dom = c.url ? domainOf(c.url) : "";
+    const tr = dom ? lastFor("traffic", (r) => { try { return domainOf(JSON.parse(r.query || "{}").domain) === dom; } catch { return false; } }) : null;
+    if (dom && (!tr || ageDays(tr) > 30) && c.traffic_visits == null) gaps.push({ source: "traffic", competitor: c.id, why: `אין נתון תנועה ל-${c.name} (${dom})` });
+    return { id: c.id, name: c.name, domain: dom || null, threat: c.threat ?? null, est_orders_month: c.est_orders_month ?? null, traffic: tr ? `${tr.id} לפני ${ageDays(tr)} ימים` : null };
+  });
+  const ta = lastFor("tiktok_ads"), tt = lastFor("tiktok_trends");
+  if (!ta || ageDays(ta) > 30) gaps.push({ source: "tiktok_ads", why: ta ? `המודעות המובילות ב-TikTok נבדקו לפני ${ageDays(ta)} ימים` : "המודעות המובילות ב-TikTok לא נבדקו" });
+  if (!tt || ageDays(tt) > 7) gaps.push({ source: "tiktok_trends", why: tt ? `האשטגים חמים נבדקו לפני ${ageDays(tt)} ימים` : "האשטגים חמים בישראל לא נבדקו" });
+  const used = await agentRunsToday();
+  return {
+    apify: apifyOn(), left_today: Math.max(0, AGENT_DAILY - used), daily_limit: AGENT_DAILY, repeat_days: REPEAT_DAYS,
+    products: prods, competitors: comps, gaps,
+    done: recent.slice(0, 25).map((r) => ({ id: r.id, source: r.source, input: r.query || "", status: r.status, created: r.created, product: r.product || null, headline: r.headline || "" })),
+    tips: "Hebrew search terms: 1-3 word categories Israelis type (long problem phrases have ~no volume). Trends: add one known anchor term so numbers compare. Amazon: a /dp/ link of the best-selling item of the same kind (web_search), critical=critical for pains. Link every run to its product or problem.",
+  };
+}
+
 const titleFor = (s, p) => `${s.name}: ${clip(s.key === "trends" ? splitTerms(p.terms).join(", ") : s.key === "amazon_reviews" ? String(p.url).replace(/^https?:\/\/(www\.)?/, "") : s.key === "meta_ads" ? p.q : s.key === "traffic" ? domainOf(p.domain) : `${p.country || ""} ${p.period ? `${p.period} יום` : ""}`, 70)}`;
 
+// Agents (the chief manager above all) run research by themselves: a daily cap keeps the Apify bill small, and the
+// same source with the same input within REPEAT_DAYS returns the earlier record instead of paying again.
+const AGENT_DAILY = 8;
+const REPEAT_DAYS = 3;
+const israelDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(d ? new Date(d) : new Date());
+const normQuery = (source, p) => {
+  const x = p || {};
+  if (source === "trends") return splitTerms(x.terms).map((t) => t.toLowerCase()).sort().join(",") + `|${x.range ?? "today 5-y"}`;
+  if (source === "amazon_reviews") { const m = String(x.url || "").match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i); return `${m ? m[1].toUpperCase() : String(x.url || "").trim()}|${x.critical || ""}`; }
+  if (source === "traffic") return domainOf(x.domain);
+  if (source === "meta_ads" || source === "minea" || source === "kalodata") return String(x.q || "").trim().toLowerCase();
+  return `${x.country || ""}|${x.period || ""}|${x.pets ?? ""}`;
+};
+const byAgent = (r) => String(r.created_by || "").startsWith("agent:");
+async function agentRunsToday() { const d = israelDay(); return (await M.list("research")).filter((r) => byAgent(r) && r.created && israelDay(r.created) === d).length; }
 async function start(a, by) {
   const s = BY_KEY[a.source];
   const p = a.params || {};
+  if (String(by || "").startsWith("agent:") && (s || MANUAL.some((x) => x.key === a.source))) {
+    const key = normQuery(a.source, p);
+    const since = Date.now() - REPEAT_DAYS * 86400000;
+    const prev = (await M.list("research")).find((r) => r.source === a.source && r.status !== "failed" && Date.parse(r.created || 0) > since && (() => { try { return normQuery(a.source, JSON.parse(r.query || "{}")) === key; } catch { return false; } })());
+    if (prev) return { ok: true, id: prev.id, status: prev.status, reused: true, note: `Same input ran ${prev.created.slice(0, 10)} (${prev.id}): use it (research_poll if still running) instead of paying again.` };
+    if ((await agentRunsToday()) >= AGENT_DAILY) return { ok: false, error: `Daily limit for automatic research reached (${AGENT_DAILY}). Leave the rest for tomorrow and say so in your summary.` };
+  }
   if (!s) {
     const m = MANUAL.find((x) => x.key === a.source);
     if (m) return manualCheck(m, p, a, by);
@@ -375,4 +439,4 @@ async function manualCheck(m, p, a, by) {
   return { ok: true, id: rec.id, action: act.id, status: "waiting", note: `הכנתי בדיקה ל-Claude בדפדפן (${act.id}).` };
 }
 
-module.exports = { SOURCES, MANUAL, sources, start, poll, collect, trendsSum, amazonSum, tiktokAdsSum, tiktokTrendsSum, metaAdsSum, trafficSum, splitTerms, domainOf };
+module.exports = { SOURCES, MANUAL, AGENT_DAILY, sources, ideas, normQuery, start, poll, collect, trendsSum, amazonSum, tiktokAdsSum, tiktokTrendsSum, metaAdsSum, trafficSum, splitTerms, domainOf };

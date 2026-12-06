@@ -4,7 +4,7 @@
 // A run is a manual tool-use loop on the Messages API (model AGENT_MODEL, Claude Opus 5.5 by default, adaptive
 // thinking, effort AGENT_EFFORT or medium, server-side refusal fallbacks on), plus Anthropic's web search when the
 // agent has web on. Agents can read and write the app's records and run the approved Apify actors; they can't delete,
-// change agents or start other agents. Every run is a "run" record with its steps and token usage.
+// change agents or start other agents (the chief manager only queues them, see queueAgent). Every run is a "run" record with its steps and token usage.
 //
 // Before each run Claude gets the standing rules and the latest learnings, so the agents learn from what the business
 // has learned.
@@ -86,14 +86,24 @@ const TEMPLATES = [
 4. סכם: כמה הזמנות, כמה תקועות, ומה דורש פעולה היום.`,
   },
   {
-    key: "business_manager", name: "מנהל העסק", schedule: "daily", hour: 10, web: "no",
-    instructions: `אתה מנהל העסק: אתה מוודא שהתוכנית מתקדמת ושיועד מחליט רק על מה שחשוב.
-התוכנית: https://claude.ai/artifact/EryDVBuj53DaPYP7ePVeps. אבני הדרך הן משימות שהכותרת שלהן מתחילה ב"אבן דרך".
-1. get_overview, list_approvals (pending ו-changes), ומשימות פתוחות (list_records task).
-2. מצא משימות שהיעד שלהן עבר או מגיע בתוך 7 ימים. אם סוכן יכול לקדם אותן, ציין איזה. אם רק יועד יכול (רישום עסק, תשלום, חתימה, פתיחת חשבון), ודא שיש משימה ברורה עם צעדים קצרים, ואם היא דורשת כסף ודא שיש בקשת אישור (kind=money) עם עלות.
-3. בדוק את אבן הדרך הקרובה: מה חסר כדי לעמוד בקריטריון שלה, ומה הסיכון הכי גדול.
-4. אל תפתח בקשת אישור כפולה. אל תשנה משימות של יועד מלבד הוספת הערה.
-5. סיכום יומי קצר בעברית: מה זז אתמול, מה מחכה לאישור של יועד (מזהים), אבן הדרך הבאה ומה מסכן אותה.`,
+    key: "chief", name: "המנהל הראשי", schedule: "daily", hour: 8, web: "yes",
+    instructions: `אתה המנהל הראשי והעוזר האישי של יועד: אתה מעל כל הסוכנים, מחליט איזה מחקר העסק צריך עכשיו, מריץ אותו בעצמך, ומכוון את הסוכנים. יועד לא צריך להקליד מילות מפתח או כתובות: אתה בוחר אותן.
+התוכנית: https://claude.ai/artifact/EryDVBuj53DaPYP7ePVeps (get_phases). אבני הדרך הן משימות שהכותרת שלהן מתחילה ב"אבן דרך".
+
+1. תמונת מצב: get_overview, get_phases, list_approvals (pending ו-changes), list_agent_runs (limit 15), research_ideas.
+2. מחקר לפי הצורך: research_ideas מראה מה חסר (gaps), מה כבר רץ (done) ומה נשאר מהתקציב היומי. בחר עד 4 הרצות שיענו על השאלה הכי חשובה עכשיו (בדרך כלל: האם יש ביקוש ותחרות למוצרים המובילים, ומה הכאבים בהם). בחר את הקלט בעצמך:
+   - trends: עד 5 מונחים קצרים בעברית כמו שישראלים מחפשים בפועל (קטגוריה, 1–3 מילים: "רתמה לכלב", לא משפט כאב ארוך). השווה מונח חדש מול מונח עוגן מוכר כדי שהמספרים יהיו בני השוואה.
+   - meta_ads: מילת מפתח אחת בעברית של קטגוריית המוצר.
+   - amazon_reviews: קישור /dp/ למוצר הנמכר ביותר מאותו סוג (מצא ב-web_search, עדיף אלפי ביקורות), critical כשמחפשים כאבים.
+   - traffic: הדומיין של מתחרה מרשומות competitor שאין לו נתון תנועה עדכני.
+   - tiktok_ads / tiktok_trends: פעם בחודש / בשבוע, אם חסר.
+   קשר כל הרצה ל-product או problem. אל תריץ שוב מה שרץ באותו קלט בימים האחרונים. בסוף הריצה research_poll על מה שהתחלת (אם עוד רץ, השעון יאסוף).
+3. אחרי שיש תוצאות (כולל מהרצות קודמות שהסתיימו): עדכן את המוצר או הבעיה שהן נוגעות להן (הערה קצרה עם מזהה RS-), ואם זה משנה ציון בקש מ"מנקד מוצרים" לנקד מחדש.
+4. ניהול הסוכנים: מצא ריצות שנכשלו או נעצרו, משימות שתקועות, וממצאים שדורשים עבודה. לכל דבר כזה הפעל את הסוכן המתאים עם queue_agent והערה מדויקת (מה לעשות, על אילו מזהים, ולמה). עד 4 בתור ביום; לא את עצמך.
+5. משימות שהיעד שלהן עבר או מגיע בתוך 7 ימים: אם סוכן יכול לקדם, שים אותו בתור. אם רק יועד יכול, ודא שיש פעולה מוכנה (action) עם צעדים וקישורים, ואם צריך כסף ודא שיש בקשת אישור (kind=money) עם עלות. אל תפתח בקשת אישור כפולה ואל תשנה משימות של יועד מלבד הערה.
+6. סיכום יומי קצר בעברית (הוא מוצג במסך הבית): מה זז, איזה מחקר הרצת ולמה (מזהי RS-), אילו סוכנים הפעלת ועל מה, מה מחכה ליועד (מזהים), אבן הדרך הבאה ומה מסכן אותה.
+
+כשיש הערה לריצה (למשל "מחקר ממוקד: …"), עשה קודם את מה שביקשו בה ורק אחר כך את השאר אם נשאר זמן.`,
   },
   {
     key: "budget_guard", name: "שומר תקציב", schedule: "hourly", hour: 8, web: "no",
@@ -352,11 +362,12 @@ async function runAgent(agent, opts) {
   await write({ agent: agent.id, trigger: o.trigger || "owner", status: "running", started, ...(prev ? { continued_from: prev.id, continues: (Number(prev.continues) || 0) + 1 } : {}) });
   if (prev) await S.hset("rec:run", prev.id, { ...prev, continued_by: run.id, updated: new Date().toISOString() });
   try {
-    const ctx = { via: "agent", by: `agent:${agent.id}` };
+    const chief = agent.name === CHIEF;
+    const ctx = { via: "agent", by: `agent:${agent.id}`, ...(chief ? { chief: true } : {}) };
     const system = await systemPrompt(`You are the agent "${agent.name}". Work in small steps and save results as you go (save_record / import_records), so nothing is lost if the run stops. Keep tool calls lean: list or search with limits, don't re-read what you already have. End with a short Hebrew summary of what you did and found (it is saved as the run's summary).`);
     const resume = prev ? `\n\nזו המשך של ריצה ${prev.id} שנעצרה באמצע (${STOP_TEXT[prev.stop] || prev.stop || ""}). הסיכום שלה:\n${String(prev.summary || "אין סיכום.").slice(0, 6000)}\n\nהמשך מהנקודה שבה עצרה. אל תחזור על מה שכבר נשמר; בדוק ברשומות אם צריך.` : "";
     const messages = [{ role: "user", content: `${agent.instructions}${o.note ? `\n\nהערה לריצה הזו: ${o.note}` : ""}${resume}` }];
-    const r = await loop({ messages, system, ctx, web: agent.web !== "no", budgetMs: o.budgetMs || 240000, maxSteps: 25, maxInput: Number(H.env("AGENT_MAX_INPUT")) || 400000, wrapUp: true });
+    const r = await loop({ messages, system, ctx, web: agent.web !== "no", budgetMs: o.budgetMs || 240000, maxSteps: chief ? 30 : 25, maxInput: Number(H.env("AGENT_MAX_INPUT")) || 400000, wrapUp: true });
     const status = r.stop === "end_turn" ? "done" : r.stop === "refusal" ? "refused" : r.early ? "partial" : `stopped (${r.stop})`;
     await write({ status, stop: r.stop, finished: new Date().toISOString(), summary: r.text.slice(0, 20000), steps: r.steps.slice(0, 200), usage: r.usage });
   } catch (e) {
@@ -369,6 +380,62 @@ async function runAgent(agent, opts) {
   await S.push("log", { at: new Date().toISOString(), by: `agent:${agent.id}`, type: "run", id: run.id, action: run.status, title: agent.name });
   await require("./notify.js").onRun(agent, run, o.trigger);
   return run;
+}
+
+// ---------- the chief manager ----------
+// "המנהל הראשי" sits above the agents: it chooses research inputs itself (research_ideas, research_run) and puts other
+// agents in a queue (queue_agent, only this agent has it) that the next tick runs before the scheduled ones. It still
+// can't install, delete or change agents or decide approvals. Older stores had "מנהל העסק": ensureChief upgrades it.
+const CHIEF = "המנהל הראשי";
+const OLD_MANAGER = "מנהל העסק";
+const QUEUE_DAILY = 6;
+const QUEUE_TTL_MS = 2 * 86400000;
+async function ensureChief(by) {
+  if ((await S.hget("cfg", "chief")) === 1) return null;
+  const agents = await M.list("agent");
+  const t = TEMPLATES.find((x) => x.key === "chief");
+  let out = agents.find((a) => a.name === CHIEF) || null;
+  const old = agents.find((a) => a.name === OLD_MANAGER);
+  if (!out && old) {
+    out = { ...old, name: t.name, instructions: t.instructions, schedule: t.schedule, hour: t.hour, web: t.web, updated: new Date().toISOString(), updated_by: by || "app" };
+    await S.hset("rec:agent", old.id, out);
+  } else if (!out) out = (await install("chief", by || "app")).agent;
+  await S.hset("cfg", "chief", 1);
+  return out;
+}
+async function chiefAgent() { return (await M.list("agent")).find((a) => a.name === CHIEF) || null; }
+const queueOf = async () => ((await S.hget("cfg", "agentq")) || []).filter((q) => Date.now() - Date.parse(q.at || 0) < QUEUE_TTL_MS);
+async function queueAgent(ctx, a) {
+  const agents = await M.list("agent");
+  const ref = String(a.agent || "");
+  const ag = agents.find((x) => x.id === ref) || agents.find((x) => x.name === ref) || agents.find((x) => ref && x.name.includes(ref));
+  if (!ag) throw Object.assign(new Error(`No agent "${ref}". Agents: ${agents.map((x) => `${x.id} ${x.name}`).join(", ")}.`), { status: 404 });
+  if (ag.name === CHIEF) throw Object.assign(new Error("The chief can't queue itself."), { status: 400 });
+  if (ag.enabled === "no") throw Object.assign(new Error(`${ag.name} is turned off by the owner; say so in your summary instead.`), { status: 400 });
+  const note = String(a.note || "").trim().slice(0, 2000);
+  if (!note) throw Object.assign(new Error("note is required: what exactly the agent should do, on which ids."), { status: 400 });
+  const q = await queueOf();
+  const today = israel().date;
+  const day = (await S.hget("cfg", "agentq_day")) || {};
+  const used = day.date === today ? Number(day.n) || 0 : 0;
+  const same = q.find((x) => x.agent === ag.id);
+  if (same) { same.note = note; same.why = String(a.why || same.why || "").slice(0, 500); }
+  else {
+    if (used >= QUEUE_DAILY) throw Object.assign(new Error(`Daily limit reached (${QUEUE_DAILY} agent runs queued today). Leave the rest for tomorrow and say so in your summary.`), { status: 429 });
+    q.push({ agent: ag.id, name: ag.name, note, why: String(a.why || "").slice(0, 500), by: ctx.by, at: new Date().toISOString() });
+    await S.hset("cfg", "agentq_day", { date: today, n: used + 1 });
+  }
+  await S.hset("cfg", "agentq", q);
+  return { queued: ag.id, name: ag.name, position: q.findIndex((x) => x.agent === ag.id) + 1, queue: q.map((x) => `${x.agent} ${x.name}`), left_today: QUEUE_DAILY - (same ? used : used + 1), note: "It runs on the next tick (hourly), before the scheduled agents." };
+}
+async function chiefInfo() {
+  const a = await chiefAgent();
+  const q = await queueOf();
+  if (!a) return { installed: false, queue: q };
+  const runs = (await M.list("run", { agent: a.id }, 5)).sort((x, y) => String(y.started || "").localeCompare(String(x.started || "")));
+  const r = runs[0];
+  return { installed: true, id: a.id, name: a.name, enabled: a.enabled !== "no", queue: q.map(({ agent, name, note, why, at }) => ({ agent, name, note: short(note, 200), why, at })),
+    last: r ? { id: r.id, status: r.status, at: r.finished || r.started, summary: short(String(r.summary || ""), 400) } : null };
 }
 
 // Runs that stopped early and can go on by themselves: newest first, not continued yet, under the continue cap,
@@ -442,6 +509,18 @@ async function tick(budgetMs, o = {}) {
   const frequent = await frequentNow(!!o.frequent);
   const list = await due(undefined, frequent);
   const out = { mode: frequent ? "frequent" : "daily", due: list.length, ran: [], left: 0, ...(stale.length ? { stale } : {}) };
+  // The chief's queue first: work it asked for today, with its note.
+  for (const q of await queueOf()) {
+    const left = (budgetMs || 30000) - (Date.now() - t0);
+    if (left < MIN_RUN_MS) { out.left++; continue; }
+    const a = await M.get("agent", q.agent).catch(() => null);
+    const rest = (await queueOf()).filter((x) => x.agent !== q.agent);
+    await S.hset("cfg", "agentq", rest);
+    if (!a || a.enabled === "no") continue;
+    const r = await runAgent(a, { trigger: "chief", note: `${q.note}${q.why ? `\n(המנהל הראשי ביקש, כי: ${q.why})` : ""}`, budgetMs: Math.min(240000, left) });
+    if (r.skipped) { await S.hset("cfg", "agentq", [...(await queueOf()), q]); continue; }
+    out.ran.push({ agent: a.id, queued: true, status: r.status || r.reason });
+  }
   const clock = (await S.hget("cfg", "clock")) || {};
   for (const a of list) {
     const left = (budgetMs || 30000) - (Date.now() - t0);
@@ -480,4 +559,4 @@ async function screenContext(context, name) {
 }
 // Tests swap in a fake client.
 const _setClient = (c) => { client = c; };
-module.exports = { _setClient, TEMPLATES, RULES, STOP_TEXT, install, installAll, runAgent, runByRef, continueRun, continuable, closeStale, isPartial, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };
+module.exports = { _setClient, CHIEF, OLD_MANAGER, ensureChief, chiefAgent, chiefInfo, queueAgent, queueOf, TEMPLATES, RULES, STOP_TEXT, install, installAll, runAgent, runByRef, continueRun, continuable, closeStale, isPartial, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };
