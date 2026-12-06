@@ -548,13 +548,123 @@ const decisionButtons = (id, after) => h("div", { class: "decide" },
   h("button", { class: "btn good", type: "button", onclick: () => decideApproval(id, "approved", after) }, icon("check", "sm"), "אישור"),
   h("button", { class: "btn", type: "button", onclick: () => decideApproval(id, "changes", after) }, "לתקן"),
   h("button", { class: "btn danger", type: "button", onclick: () => decideApproval(id, "rejected", after) }, "דחייה"));
+// What an approval decides, inside the approval itself: the messages that will go out (recipient, subject, the whole
+// text, each one editable or left out), what the money buys, the page or brand text that will be published, the
+// legal text. Everything comes from one call (op approval: the request plus every record it names).
+const APPROVAL_LEAD = {
+  outreach: (n) => `${n === 1 ? "הודעה אחת" : `${n} הודעות`} לספקים. שום דבר לא נשלח מהשרת: אחרי האישור כל הודעה נפתחת אצלך בלחיצה (Gmail או וואטסאפ), ואת/ה שולח/ת.`,
+  money: () => "על מה הכסף יוצא, כמה, ומה החלופות.",
+  publish: () => "מה יעלה לציבור, בדיוק כפי שהלקוחות יראו.",
+  legal: () => "הטקסט והפרטים שהאישור המשפטי חל עליהם.",
+  brand: () => "החלטת המותג והפרטים שלה.",
+};
+const clip = (s, n) => (String(s || "").length > n ? `${String(s).slice(0, n)}…` : String(s || ""));
+function kv(k, v, cls) { return v == null || v === "" ? null : h("div", { class: `kv ${cls || ""}` }, h("span", { class: "k" }, k), h("span", { class: "v", dir: "auto" }, v)); }
+function refLink(type, id, text) { return h("a", { href: `#${type}/${id}`, class: "idref", onclick: (e) => { e.preventDefault(); openRecordById(type, id); } }, text || id); }
+// A long text shown closed to a few lines, with a button to read it all.
+function foldText(text, cls) {
+  const pre = h("pre", { class: `draft ${cls || ""}`, dir: "auto" }, text || "");
+  if (String(text || "").split("\n").length <= 7 && String(text || "").length <= 500) return pre;
+  pre.classList.add("clamp");
+  const btn = h("button", { class: "link-btn small", type: "button", onclick: () => { const c = pre.classList.toggle("clamp"); btn.textContent = c ? "להציג הכל" : "לקצר"; } }, "להציג הכל");
+  return h("div", { class: "fold" }, pre, btn);
+}
+// One outgoing message: to whom, about what, the full draft, and per-message edit or leave out.
+function outreachItem(it, refresh, canAct) {
+  const a = it.record;
+  const out = a.status === "skipped";
+  const actions = !canAct ? null : out
+    ? h("div", { class: "row-flex" }, h("span", { class: "xs faint" }, "הוצאה מהשליחה"), h("button", { class: "link-btn small", type: "button", onclick: async () => { try { await tool("mark_action", { id: a.id, status: "ready", note: "הוחזרה לשליחה" }); toast("הוחזרה. תישלח רק אחרי האישור."); refresh(); } catch (x) { toast(x.message, { bad: true }); } } }, "להחזיר"))
+    : h("div", { class: "row-flex" },
+      h("button", { class: "btn sm", type: "button", onclick: () => openRecord("action", a, { edit: true }) }, icon("edit", "sm"), "לערוך"),
+      h("button", { class: "btn sm ghost", type: "button", onclick: async () => { const n = await ask({ title: "להוציא את ההודעה מהשליחה", lead: "שאר ההודעות יאושרו בלעדיה. אפשר להחזיר אותה אחר כך.", placeholder: "למה? (לא חובה)", ok: "להוציא" }); if (n === null) return; try { await tool("mark_action", { id: a.id, status: "skipped", note: n || "הוצאה מהשליחה לפני האישור" }); toast("הוצאה מהשליחה"); refresh(); } catch (x) { toast(x.message, { bad: true }); } } }, "להוציא מהשליחה"));
+  return h("div", { class: `msg card ${out ? "off" : ""}` },
+    h("div", { class: "msg-head" }, h("span", { class: "avatar" }, icon(a.channel === "whatsapp" ? "phone" : "send", "sm")),
+      h("div", { class: "grow" },
+        h("div", { class: "small", dir: "auto" }, h("b", {}, it.supplier_name ? clip(it.supplier_name, 70) : clip(a.title, 70))),
+        h("div", { class: "xs faint" }, [label(a.channel || "none"), it.product_name ? clip(it.product_name, 40) : null].filter(Boolean).join(" · "), " · ", h("span", { class: "ltr" }, a.id))),
+      out ? pill("skipped") : null),
+    kv("אל", a.to ? h("span", { class: "ltr" }, a.to) : h("span", { class: "faint" }, a.channel === "platform" || a.channel === "form" ? "דרך הטופס או הצ׳אט באתר הספק" : "חסרה כתובת")),
+    kv("נושא", a.subject),
+    foldText(a.message || "(אין טיוטה)"),
+    actions);
+}
+// Any other record the approval names: the few fields that say what is decided.
+function recordGist(it) {
+  const r = it.record, t = it.type;
+  const head = h("div", { class: "row-flex" }, h("b", { class: "small grow", dir: "auto" }, refLink(t, r.id, clip(it.title, 90))), h("span", { class: "tag" }, T(t).one), h("span", { class: "tag ltr" }, r.id));
+  const rows = [];
+  if (t === "action") {
+    rows.push(kv("מה עושים", r.why ? clip(r.why, 300) : null));
+    if (r.steps) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "הצעדים"), foldText(r.steps)));
+    if (r.prefill) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "הערכים שימולאו"), foldText(r.prefill)));
+    if (r.message) rows.push(kv("אל", r.to ? h("span", { class: "ltr" }, r.to) : null), kv("נושא", r.subject), foldText(r.message));
+  } else if (t === "product") {
+    rows.push(kv("שם בחנות", r.store_title), kv("מחיר", r.price != null ? money(r.price) : null), kv("לפני הנחה", r.compare_at_price != null ? money(r.compare_at_price) : null), kv("עלות + משלוח", r.cost != null ? `${money(r.cost)} + ${money(r.shipping_cost || 0)}` : null));
+    if (r.description) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "התיאור בחנות"), foldText(r.description)));
+    if (r.bullets) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "נקודות"), foldText(r.bullets)));
+    if (r.size_guide) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "מדריך מידות"), foldText(r.size_guide)));
+    if (!r.store_title && !r.description) rows.push(kv("ציון", r.score != null ? fmt(r.score) : null), kv("שלב", label(r.stage)));
+  } else if (t === "supplier") {
+    rows.push(kv("מחיר ליחידה", r.unit_cost != null ? money(r.unit_cost) : null), kv("משלוח לישראל", r.shipping_il != null ? `${money(r.shipping_il)}${r.shipping_days ? ` · עד ${r.shipping_days} ימים` : ""}` : null), kv("מינימום הזמנה", r.moq), kv("פלטפורמה", r.platform), kv("עסק", it.product_name ? clip(it.product_name, 60) : null));
+  } else if (t === "brand") {
+    rows.push(kv("הבטחה", r.promise), kv("קול", r.voice), kv("צבעים", r.colors), kv("שם העסק", r.business_name), kv("החזרות", r.returns_days != null ? `${r.returns_days} ימים` : null), kv("החלפת מידה", r.size_exchange));
+  } else if (t === "creative") {
+    rows.push(kv("סוג", label(r.kind)), kv("סטטוס", label(r.status)), r.asset_url ? kv("קובץ", h("a", { href: r.asset_url, target: "_blank", rel: "noopener noreferrer" }, "לפתוח", " ", icon("ext", "sm"))) : null);
+    if (r.brief) rows.push(foldText(r.brief));
+  } else if (t === "task") {
+    rows.push(kv("סטטוס", label(r.status)), kv("יעד", r.due));
+    if (r.notes) rows.push(foldText(clip(r.notes, 1500)));
+  } else if (t === "experiment") {
+    rows.push(kv("השערה", r.hypothesis), kv("ערוץ", label(r.channel)), kv("תקציב", r.budget != null ? money(r.budget) : null), kv("תאריכים", r.start ? `${r.start}${r.end ? ` עד ${r.end}` : ""}` : null));
+  } else if (t === "campaign") {
+    rows.push(kv("פלטפורמה", label(r.platform)), kv("תקציב יומי", r.daily_budget != null ? money(r.daily_budget) : null), kv("סטטוס", label(r.status)));
+  } else if (t === "learning") rows.push(kv("ביטחון", label(r.confidence)));
+  return h("div", { class: "gist card" }, head, ...rows.filter(Boolean));
+}
+function approvalWhat(p, opts = {}) {
+  const a = p.approval;
+  const live = p.items.filter((it) => !it.missing);
+  const msgs = live.filter((it) => it.type === "action" && SENDS.includes(it.record.kind) && it.direct !== false);
+  const others = live.filter((it) => !msgs.includes(it));
+  const open = ["pending", "changes"].includes(a.status) && ME.admin;
+  const out = [];
+  const lead = APPROVAL_LEAD[a.kind];
+  const sending = msgs.filter((m) => m.record.status !== "skipped").length;
+  if (lead) out.push(h("p", { class: "small muted" }, lead(sending || msgs.length)));
+  if (a.cost != null && a.kind !== "outreach" && !opts.compact) out.push(h("div", { class: "cost-hero" }, h("span", { class: "muted small" }, "עלות"), h("b", { class: "num" }, money(a.cost))));
+  if (msgs.length) {
+    out.push(h("div", { class: "row-flex" }, h("h4", { class: "grow" }, `ההודעות (${sending}${sending !== msgs.length ? ` מתוך ${msgs.length}` : ""})`),
+      msgs.length > 1 ? h("button", { class: "link-btn small", type: "button", onclick: (e) => { const box = e.currentTarget.closest(".approval-what"); const all = box.querySelectorAll(".draft.clamp, .draft.was-clamp"); const opening = box.querySelector(".draft.clamp"); all.forEach((x) => { x.classList.toggle("clamp", !opening); x.classList.add("was-clamp"); }); e.currentTarget.textContent = opening ? "לקצר הכל" : "לפתוח הכל"; } }, "לפתוח הכל") : null));
+    out.push(h("div", { class: "stack" }, msgs.map((it) => outreachItem(it, opts.refresh || (() => {}), open))));
+  }
+  if (others.length) out.push(h("h4", {}, msgs.length ? "עוד ברשומות הקשורות" : "על מה האישור"), h("div", { class: "stack" }, others.slice(0, opts.compact ? 4 : 40).map(recordGist)),
+    opts.compact && others.length > 4 ? h("p", { class: "xs faint" }, `ועוד ${others.length - 4} בבקשה המלאה`) : null);
+  const texts = [["ההמלצה ולמה", a.recommendation], ["חלופות", a.alternatives], ["ראיות", a.evidence]].filter(([, v]) => v);
+  for (const [k, v] of texts) {
+    const body = h("div", { class: "card" }, md(v));
+    out.push(opts.compact && k !== "ההמלצה ולמה" ? h("details", { class: "block" }, h("summary", {}, k), body) : h("div", { class: "block" }, h("h4", {}, k), body));
+  }
+  return h("div", { class: "approval-what stack" }, out.filter(Boolean));
+}
+// Loads the packet into a box; refresh() reloads it after an edit or a message left out.
+function approvalBox(id, opts = {}) {
+  const box = h("div", { class: "approval-box" }, h("div", { class: "skel" }, h("i"), h("i")));
+  const load = async () => {
+    try { const p = await get("approval", { id }); box.replaceChildren(approvalWhat(p, { ...opts, refresh: load })); if (opts.onLoad) opts.onLoad(p); }
+    catch (x) { box.replaceChildren(h("p", { class: "small faint" }, `לא הצלחתי לטעון את הפרטים: ${x.message}`)); }
+  };
+  load();
+  return box;
+}
 function approvalCard(a) {
+  const sub = h("div", { class: "xs faint" }, `${byWho(a.by || a.created_by)} · ${ago(a.created)} · `, h("span", { class: "ltr" }, a.id));
   return h("article", { class: `card approval-card ${a.kind || ""}` },
     h("div", { class: "row-flex" }, pill(a.kind), a.status && a.status !== "pending" ? pill(a.status) : null, h("span", { class: "grow" }), a.cost != null ? h("span", { class: "cost num" }, money(a.cost)) : null),
     h("h3", { dir: "auto" }, h("a", { href: `#approval/${a.id}` }, a.title)),
-    a.recommendation ? h("div", { class: "rec" }, md(String(a.recommendation).slice(0, 360) + (String(a.recommendation).length > 360 ? "…" : ""))) : null,
-    h("div", { class: "xs faint" }, `${byWho(a.by || a.created_by)} · ${ago(a.created)} · `, h("span", { class: "ltr" }, a.id)),
-    ["pending", undefined].includes(a.status) && ME.admin ? decisionButtons(a.id) : null);
+    approvalBox(a.id, { compact: true }),
+    sub,
+    ["pending", "changes", undefined].includes(a.status) && ME.admin ? decisionButtons(a.id) : null);
 }
 
 // ---------- home ----------
@@ -779,8 +889,8 @@ async function viewList(type, openId) {
       chip("", "הכל", records.length), ...opts.map((o) => chip(o, label(o), records.filter((r) => r[fk] === o).length))] : []).filter(Boolean));
     const order = STATUS_ORDER[type];
     if (order && (filter === "open" || !filter)) {
-      rowsEl.replaceChildren(...order.flatMap((st) => { const g = rows.filter((r) => r.status === st); return g.length ? [h("div", { class: "grp" }, label(st), h("span", { class: "faint" }, g.length)), ...g.map((r) => recRow(type, r, () => route()))] : []; }));
-    } else rowsEl.replaceChildren(...rows.map((r) => recRow(type, r, () => route())));
+      rowsEl.replaceChildren(...order.flatMap((st) => { const g = rows.filter((r) => r.status === st); return g.length ? [h("div", { class: "grp" }, label(st), h("span", { class: "faint" }, g.length)), ...g.map((r) => (type === "approval" && ["pending", "changes"].includes(st) ? approvalCard(r) : recRow(type, r, () => route())))] : []; }));
+    } else rowsEl.replaceChildren(...rows.map((r) => (type === "approval" && ["pending", "changes"].includes(r.status) ? approvalCard(r) : recRow(type, r, () => route()))));
     if (!rows.length) rowsEl.replaceChildren(h("div", { class: "card empty" }, icon(ICON_OF[type] || "info"), h("b", {}, records.length ? "אין התאמות" : `אין עדיין ${TT.label}`), records.length ? "נסה סינון אחר." : "אפשר להוסיף כאן, לבקש מהעוזר או להפעיל סוכן."));
   };
   draw();
@@ -889,11 +999,9 @@ async function readView(type, r, ctx) {
   else if (type === "action") { parts.push(...actionView(r, shown, ctx)); parts.push(...factsAndTexts(type, r, shown)); parts.push(await connections(type, r)); }
   else {
     if (type === "approval") {
-      shown.add("recommendation"); shown.add("cost");
-      parts.push(h("div", { class: "card pad stack" }, r.cost != null ? h("div", { class: "row-flex" }, h("span", { class: "muted" }, "עלות"), h("b", { class: "num" }, money(r.cost))) : null, h("div", { class: "block" }, h("h4", {}, "ההמלצה ולמה"), md(r.recommendation))));
-      const acIds = String(r.related || "").match(/\bAC-\d+/g) || [];
-      if (acIds.length) parts.push(await approvalActions(acIds));
+      ["recommendation", "cost", "alternatives", "evidence", "related"].forEach((k) => shown.add(k));
       if (r.decision_note || r.decided_at) { shown.add("decision_note"); shown.add("decided_at"); parts.push(h("div", { class: `banner ${r.status === "rejected" ? "bad" : "info"}` }, icon("info"), h("p", {}, `${label(r.status)} ${stamp(r.decided_at)}${r.decision_note ? `: ${r.decision_note}` : ""}`))); }
+      parts.push(approvalBox(r.id));
     }
     if (type === "run") { parts.push(...runView(r)); ["summary", "steps", "usage", "stop", "continued_from", "continued_by", "continues"].forEach((k) => shown.add(k)); }
     if (type === "agent") parts.push(...(await agentView(r, shown)));
@@ -1013,17 +1121,6 @@ function actionFoot(a, sh) {
   if (a.status === "waiting_reply") out.push(h("button", { class: "btn", onclick: async () => { const n = await ask({ title: "לסגור בלי תשובה", lead: "הפנייה תיסגר ולא תוכן תזכורת.", placeholder: "למה? (לא חובה)", ok: "לסגור" }); if (n !== null) markAct(a, "done", sh, n || "נסגר בלי תשובה"); } }, "לסגור בלי תשובה"));
   out.push(h("button", { class: "btn ghost", onclick: async () => { const n = await ask({ title: "לדלג על הפעולה", lead: "הפעולה תסומן כ״דולג״. הסיבה עוזרת לסוכנים.", placeholder: "למה? (לא חובה)", ok: "לדלג" }); if (n !== null) markAct(a, "skipped", sh, n || undefined); } }, "לדלג"));
   return out;
-}
-// On an outreach approval: the drafts it covers, so the owner reads exactly what will be sent.
-async function approvalActions(ids) {
-  const rows = (await Promise.all(ids.slice(0, 30).map((id) => get("get", { type: "action", id }).catch(() => null)))).filter(Boolean);
-  if (!rows.length) return null;
-  return h("div", { class: "block" }, h("h4", {}, `מה יישלח (${rows.length})`), h("div", { class: "stack" }, rows.map((a) => h("details", { class: "card" },
-    h("summary", {}, h("span", { dir: "auto" }, a.title), " ", a.channel ? h("span", { class: "tag" }, label(a.channel)) : null, " ", h("span", { class: "tag ltr" }, a.id)),
-    a.to ? h("div", { class: "small mt" }, h("span", { class: "muted" }, "אל: "), h("span", { class: "ltr" }, a.to)) : null,
-    a.subject ? h("div", { class: "small" }, h("span", { class: "muted" }, "נושא: "), h("span", { dir: "auto" }, a.subject)) : null,
-    h("pre", { class: "draft", dir: "auto" }, a.message || ""),
-    h("button", { class: "link-btn small", type: "button", onclick: () => openRecord("action", a, { edit: true }) }, "לערוך את ההודעה")))));
 }
 function actionCard(a) {
   return h("a", { class: "row-flex action-line", href: `#action/${a.id}`, onclick: (e) => { e.preventDefault(); openRecordById("action", a.id); } },

@@ -99,6 +99,7 @@ module.exports = async (req, res) => {
           return r ? H.send(res, 200, r) : H.send(res, 404, { error: "not_found" });
         }
         case "related": return H.send(res, 200, await M.related(String(q.type), String(q.id)));
+        case "approval": return H.send(res, 200, await M.approvalPacket(String(q.id)));
         case "phases": return H.send(res, 200, await require("./_lib/phases.js").list());
         case "compare": return H.send(res, 200, await require("./_lib/competitors.js").compare(String(q.product)));
         case "search": return H.send(res, 200, { results: await M.search(q.q) });
