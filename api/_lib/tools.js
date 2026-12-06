@@ -186,6 +186,36 @@ const TOOLS = [
     run: async (c, a) => require("./studio.js").toStore(a.asset, c.by, a.remove),
   },
   {
+    name: "media_status", title: "Video studio: setup and budget", scope: "read",
+    description: "The video studio's state: whether clips (Google's video model in the Gemini API, GEMINI_API_KEY), Hebrew voice-over (ElevenLabs, ELEVENLABS_API_KEY) and ad composition (Creatomate, CREATOMATE_API_KEY) are connected, prices (per clip, per 100 characters, per 30 s ad), the approved monthly budget for video and voice (a money approval), spend and counts this month, file storage, and what is missing to connect. voices: also list the ElevenLabs voices (id, name).",
+    input_schema: obj({ voices: { type: "boolean" } }),
+    run: async (_c, a) => require("./media.js").status(a),
+  },
+  {
+    name: "video_generate", title: "Make a short video clip", scope: "external",
+    description: "Make one short clip (about 8 seconds, vertical 9:16 or 16:9) with Google's video model and save it as an asset (AS-, kind video). from: one of OUR OWN pictures (asset AS-…, generated or our photo of the sample) that the clip starts from, so the product looks exactly like itself; scene: true for a shot of the problem without the product (text only). Direction, the product's facts and a creative brief (CR-) shape the prompt; no speech or text in the clip (the voice-over and Hebrew captions come in ad_compose). Supplier, marketplace or competitor pictures are refused. Costs money: only within the approved monthly video and voice budget (opens the money request once if there is none); agents stop at a daily cap. A clip that takes longer comes back pending (status rendering): read it with media_poll.",
+    input_schema: obj({ product: { type: "string" }, creative: { type: "string" }, from: { type: "string", description: "Our own picture (AS-…) the clip starts from." }, scene: { type: "boolean" }, direction: { type: "string" }, aspect: { type: "string", enum: ["9:16", "16:9"] }, budget_ils: { type: "number", description: "Monthly ceiling to ask for when no budget exists yet (default 450, subscriptions included)." } }),
+    run: async (c, a) => require("./media.js").video(a, c),
+  },
+  {
+    name: "voice_generate", title: "Record a Hebrew voice-over", scope: "external",
+    description: "Turn our own Hebrew script (text, up to 1,500 characters ≈ 60 s; write it first, e.g. from a creative brief: short sentences, the hook first, no medical or invented claims) into a voice-over with ElevenLabs, saved as an asset (AS-, kind voice) with its length. voice: an ElevenLabs voice id (media_status voices lists them), otherwise ELEVENLABS_VOICE_ID or the account's first voice. Costs money within the monthly video and voice budget.",
+    input_schema: obj({ text: { type: "string" }, product: { type: "string" }, creative: { type: "string" }, voice: { type: "string" }, title: { type: "string" } }, ["text"]),
+    run: async (c, a) => require("./media.js").voice(a, c),
+  },
+  {
+    name: "ad_compose", title: "Put a video ad together", scope: "external",
+    description: "Render a finished video ad with Creatomate from our own material and save it as an asset (AS-, kind ad_video): clips (up to 8 of our assets in order: video clips and/or our pictures, 3 s each), voice (a voice asset), captions (Hebrew lines, shown in order over the clips, right to left), an end card (headline, price: the product's by default, cta: default \"להזמנה באתר\") and a small \"נוצר בעזרת AI\" label (ai_label false to leave out; platforms require disclosing AI ads). aspect 9:16 (Reels/TikTok, default), 4:5 (feed) or 1:1. With creative, the brief gets the ad's link and becomes ready. Rendering takes ~30-60 s: the answer may be pending (read with media_poll). Costs money within the monthly video and voice budget. Never a person presented as a customer or an invented testimonial.",
+    input_schema: obj({ product: { type: "string" }, clips: { type: "array", minItems: 1, maxItems: 8, items: { type: "string" } }, voice: { type: "string" }, captions: { type: "array", maxItems: 12, items: { type: "string" } }, headline: { type: "string" }, cta: { type: "string" }, price: { type: "number" }, aspect: { type: "string", enum: ["9:16", "4:5", "1:1"] }, creative: { type: "string" }, end_image: { type: "string" }, ai_label: { type: "boolean" }, title: { type: "string" } }, ["product", "clips"]),
+    run: async (c, a) => require("./media.js").compose(a, c),
+  },
+  {
+    name: "media_poll", title: "Finish a clip or ad that is rendering", scope: "write",
+    description: "Check a video asset that is still rendering (status rendering) and, when it is ready, save the file and its cost. The clock also finishes them.",
+    input_schema: obj({ asset: { type: "string" } }, ["asset"]),
+    run: async (c, a) => require("./media.js").poll(a.asset, c.by),
+  },
+  {
     name: "content_write", title: "Write store page or ad copy", scope: "write",
     description: "Claude writes, in Hebrew and our own words, from the product's facts, its problem, the brand, the hook library (abstract structure only) and the latest learnings: what store_page → title, handle, benefits, description and FAQ; what ad_copy → count (1–6) ad versions, each with angle, opening hook, primary text, headline, CTA and a picture idea. No medical or invented claims, numbers or reviews; facts that are missing are listed. save: store_page writes into the product (store fields; Shopify only on the next push, as a draft); ad_copy saves each version as a creative brief (CR-, kind copy). Without save it returns the draft only; draft + save keeps a draft the person already read without writing it again.",
     input_schema: obj({ product: { type: "string" }, what: { type: "string", enum: ["store_page", "ad_copy"] }, count: { type: "integer", minimum: 1, maximum: 6 }, direction: { type: "string" }, save: { type: "boolean" }, draft: { type: "object", additionalProperties: true, description: "A draft returned earlier, to save as it is (no new writing)." } }, ["product", "what"]),

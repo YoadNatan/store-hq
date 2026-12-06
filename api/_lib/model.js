@@ -115,22 +115,25 @@ const TYPES = {
     },
     list: ["title", "kind", "status", "ctr", "cpa"],
   },
-  // Our own pictures: made in the studio (studio.js, Gemini) or our own photos (e.g. the sample). Never supplier,
-  // marketplace or competitor pictures. A picture on the store page is a line in product.images.
+  // Our own pictures, clips, voice-overs and video ads: made in the studio (studio.js pictures, media.js video/voice/ads)
+  // or our own photos (e.g. the sample). Never supplier, marketplace or competitor material. A picture on the store page
+  // is a line in product.images. status rendering + job = a video job still running (media.poll finishes it).
   asset: {
     label: "תמונות ונכסים", one: "נכס", prefix: "AS",
-    note: "רק תמונות שלנו: שנוצרו בסטודיו או שצילמנו בעצמנו. בלי תמונות של ספקים, מרקטפלייסים או מתחרים.",
+    note: "רק חומרים שלנו: תמונות, קליפים, קריינות ומודעות וידאו שנוצרו בסטודיו, או צילומים שלנו. בלי חומרים של ספקים, מרקטפלייסים או מתחרים.",
     fields: {
       title: { type: "text", label: "כותרת", required: true },
-      kind: { type: "select", label: "סוג", options: opt("product", "lifestyle", "ad", "story", "banner", "other"), default: "product" },
-      url: { type: "url", label: "קישור לתמונה", required: true },
+      kind: { type: "select", label: "סוג", options: opt("product", "lifestyle", "ad", "story", "banner", "other", "video", "voice", "ad_video"), default: "product" },
+      url: { type: "url", label: "קישור לקובץ", required: true },
       source: { type: "select", label: "מקור", options: opt("generated", "ours"), default: "generated" },
       product: { type: "ref", ref: "product", label: "מוצר" },
       creative: { type: "ref", ref: "creative", label: "בריף" },
       brand: { type: "ref", ref: "brand", label: "מותג" },
       use: { type: "select", label: "שימוש", options: opt("store", "ads", "both", "none"), default: "both" },
-      status: { type: "select", label: "סטטוס", options: opt("new", "approved", "rejected"), default: "new" },
+      status: { type: "select", label: "סטטוס", options: opt("new", "approved", "rejected", "rendering", "failed"), default: "new" },
       aspect: { type: "text", label: "יחס" },
+      seconds: { type: "number", label: "אורך (שניות)" },
+      job: { type: "text", label: "עבודה בתהליך" },
       direction: { type: "longtext", label: "הכיוון שניתן" },
       prompt: { type: "longtext", label: "הפרומפט למודל" },
       references: { type: "text", label: "רפרנסים (נכסים שלנו)" },

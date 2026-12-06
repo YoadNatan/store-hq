@@ -18,8 +18,9 @@ module.exports = async (req, res) => {
     // Competitors whose weekly check is due: plain catalogue reads, no Claude (up to ~40s of the tick).
     const competitors = (await require("./_lib/competitors.js").checkDue(40000, "app").catch((e) => { console.error("competitors:", e && e.message); return []; })).length;
     const research = (await require("./_lib/research.js").collect("app").catch((e) => { console.error("research:", e && e.message); return []; })).length;
+    const media = (await require("./_lib/media.js").collect("app").catch((e) => { console.error("media:", e && e.message); return []; })).length;
     const r = await AG.tick(250000 - (Date.now() - t0), { frequent: H.query(req).mode === "frequent" });
-    return H.send(res, 200, { ok: true, ...r, follow_ups, competitors, research, ms: Date.now() - t0 });
+    return H.send(res, 200, { ok: true, ...r, follow_ups, competitors, research, media, ms: Date.now() - t0 });
   } catch (e) {
     console.error("tick:", e && e.message);
     return H.send(res, 500, { ok: false, error: e && e.message ? e.message.slice(0, 200) : "error" });

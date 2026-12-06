@@ -101,7 +101,7 @@ async function askBudget(by, ils) {
 const agentDaily = () => Number(H.env("IMAGE_AGENT_DAILY")) || 12;
 
 // ---------- files ----------
-const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "video/mp4": "mp4", "audio/mpeg": "mp3" };
 async function storeFile(buf, mime) {
   const key = crypto.randomBytes(12).toString("hex");
   const ext = EXT[mime] || "png";
@@ -112,7 +112,7 @@ async function storeFile(buf, mime) {
     if (r.status < 300 && r.json && r.json.url) return { url: r.json.url, store: "blob" };
     console.error("blob upload", r.status, r.text || JSON.stringify(r.json || {}).slice(0, 200));
   }
-  if (buf.length > 7 * 1024 * 1024) throw bad("התמונה גדולה מדי לשמירה בלי Vercel Blob. כדאי לחבר Blob (Storage → Blob ב-Vercel).");
+  if (buf.length > 7 * 1024 * 1024) throw bad("הקובץ גדול מדי לשמירה בלי Vercel Blob. כדאי לחבר Blob (Storage → Blob ב-Vercel).");
   await S.setJSON(`img:${key}`, { mime, data: buf.toString("base64"), at: now() });
   return { url: `${siteUrl()}/api/app?op=img&k=${key}`, store: "redis", key };
 }
@@ -357,4 +357,4 @@ async function supplierImages(id, by) {
   return { ok: true, supplier: sp.id, images: imgs.length, note: "תמונות הספק נשמרו כקישורים לצפייה פנימית בלבד: לא עולות לחנות ולא משמשות כרפרנס ליצירה." };
 }
 
-module.exports = { generate, upload, toStore, write, budget, askBudget, supplierImages, readFile, KINDS, ASPECTS, PRICES, priceUsd, foreign, _setFetch };
+module.exports = { generate, upload, toStore, write, budget, askBudget, supplierImages, readFile, storeFile, assetBytes, productFacts, KINDS, ASPECTS, PRICES, priceUsd, foreign, _setFetch };
