@@ -240,3 +240,33 @@ test("agents can push drafts but not connect stores", async () => {
   assert.ok(names.includes("shopify_push_product") && names.includes("shopify_setup_store") && names.includes("shopify_publish_product"));
   assert.ok(!names.includes("shopify_connect"));
 });
+
+test("prepared before the store exists, built by itself on the first connection", async () => {
+  shopState.ccAllowed = true;
+  let b = await save("brand", { name: "נחת לבדיקה", promise: "נחת להם ולכם.", shop: "nachat-test.myshopify.com (מבוקש, עוד לא נפתח)", shipping_days: "9–23 ימי עסקים", support_email: "hi@example.com" });
+  const p1 = await save("product", { name: "רתמה", brand: b.id, supplier: goodSup.id, price: 169, handle: "nachat-walk", description: "רתמה.", options: "מידה: S, M", size_guide: "איך מודדים: היקף חזה.\n| מידה | היקף חזה |\n| --- | --- |\n| S | 40–50 |" });
+  const p2 = await save("product", { name: "בלי מחיר", brand: b.id, supplier: goodSup.id, handle: "no-price" });
+  const r = await tool("shopify_setup_store", { brand: b.id });
+  assert.equal(r.stage, "no_store");
+  assert.deepEqual(r.prepared.pages.map((x) => x.handle).sort(), ["about", "contact", "faq", "size-guide"]);
+  assert.ok(r.prepared.policies.missing.includes("business_name"), "no legal request before the business details");
+  assert.equal(r.prepared.products.find((x) => x.id === p1.id).ready, true);
+  assert.equal(r.prepared.products.find((x) => x.id === p2.id).ready, false);
+  const dry = await tool("shopify_push_product", { id: p1.id, dry_run: true });
+  assert.match(dry.input.descriptionHtml, /<p>איך מודדים: היקף חזה\.<\/p><table class="storehq-size-guide"><thead><tr><th>מידה<\/th><th>היקף חזה<\/th><\/tr><\/thead><tbody><tr><td>S<\/td><td>40–50<\/td><\/tr><\/tbody><\/table>/);
+  const before = calls.filter((c) => c.query && c.query.includes("productSet")).length;
+  const c = await tool("shopify_connect", { shop: "nachat-test.myshopify.com" });
+  assert.equal(c.ok, true, JSON.stringify(c));
+  assert.equal(c.brand, b.id);
+  assert.deepEqual(c.build.pushed, [p1.id]);
+  assert.ok(c.build.failed.some((x) => x.startsWith(p2.id)));
+  assert.equal(calls.filter((x) => x.query && x.query.includes("productSet")).length, before + 1);
+  b = await tool("get_record", { type: "brand", id: b.id });
+  assert.equal(b.shop, "nachat-test.myshopify.com");
+  assert.equal(b.status, "setup");
+  assert.match(b.setup_report, /נשלח כטיוטה/);
+  assert.equal((await tool("get_record", { type: "product", id: p1.id })).shopify_status, "draft");
+  // A later connection doesn't build again.
+  const again = await tool("shopify_connect", { shop: "nachat-test.myshopify.com" });
+  assert.equal(again.build, undefined);
+});
