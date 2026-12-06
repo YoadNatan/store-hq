@@ -24,7 +24,8 @@ module.exports = async (req, res) => {
       if (q.op === "callback") {
         const r = await SH.finishInstall(q, req);
         const wh = r.webhooks && r.webhooks.failed && r.webhooks.failed.length ? ` (webhooks: ${r.webhooks.failed.length} נכשלו, פרטים בבדיקת החנות)` : "";
-        return page(res, 200, "Shopify מחובר", `החנות ${r.shop} מחוברת ל-Store HQ${wh}. עכשיו אפשר להריץ "בדיקה והקמה" בדף המותג ולשלוח מוצרים כטיוטות.`, r.brand ? `/#brand/${r.brand}` : "/#settings");
+        const built = r.build && r.build.pushed ? ` הוקמו לבד: ${r.build.pushed.length} מוצרים כטיוטות, עמודים כטיוטות מוסתרות ועברית${r.build.failed && r.build.failed.length ? ` (${r.build.failed.length} מוצרים לא עלו, פרטים בדף המותג)` : ""}.` : ` עכשיו אפשר להריץ "בדיקה והקמה" בדף המותג ולשלוח מוצרים כטיוטות.`;
+        return page(res, 200, "Shopify מחובר", `החנות ${r.shop} מחוברת ל-Store HQ${wh}.${built}`, r.brand ? `/#brand/${r.brand}` : "/#settings");
       }
       return H.send(res, 400, { error: "bad_op" });
     }

@@ -203,10 +203,21 @@ async function connect(shopIn, by) {
 async function afterConnect(shop, site, by) {
   const out = { ok: true, shop };
   try { out.webhooks = await ensureWebhooks(shop, site); } catch (e) { out.webhooks = { error: e.message }; }
-  const b = (await M.list("brand")).find((x) => normShop(x.shop) === shop);
+  const brands = await M.list("brand");
+  // The brand of this store; a brand prepared before the store existed may hold it inside a note ("x.myshopify.com (requested)").
+  let b = brands.find((x) => normShop(x.shop) === shop);
+  if (!b) {
+    b = brands.find((x) => !normShop(x.shop) && String(x.shop || "").toLowerCase().includes(shop));
+    if (b) b = await M.setSystem("brand", b.id, { shop }, by);
+  }
   if (b) {
     out.brand = b.id;
-    if (["planning", "store_created"].includes(b.status || "planning")) await M.setSystem("brand", b.id, { status: "connected" }, by);
+    const first = ["planning", "store_created"].includes(b.status || "planning");
+    if (first) {
+      await M.setSystem("brand", b.id, { status: "connected" }, by);
+      // The first connection builds what was prepared: every product as a draft, then the store's setup.
+      try { out.build = await buildStore(b.id, by); } catch (e) { out.build = { error: e.message.slice(0, 300) }; }
+    }
   }
   return out;
 }
@@ -242,12 +253,27 @@ function parseOptions(text) {
   if (out.length > 3) throw bad("Shopify מקבל עד 3 אפשרויות למוצר.");
   return out;
 }
-// Size guide rows: "מידה | היקף חזה | משקל" (first row = headings).
+// Size guide: lines with "|" are table rows ("מידה | היקף חזה | משקל", first row = headings; outer pipes and
+// "---" separator rows are fine), any other line is a paragraph (how to measure).
 function sizeGuideHtml(text) {
-  const rows = lines(text).map((l) => l.split("|").map((c) => c.trim()));
-  if (!rows.length) return "";
-  const [head, ...body] = rows;
-  return `<table class="storehq-size-guide"><thead><tr>${head.map((c) => `<th>${escH(c)}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${escH(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  const out = [];
+  let rows = [];
+  const flush = () => {
+    if (!rows.length) return;
+    const [head, ...body] = rows;
+    out.push(`<table class="storehq-size-guide"><thead><tr>${head.map((c) => `<th>${escH(c)}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${r.map((c) => `<td>${escH(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+    rows = [];
+  };
+  for (const l of lines(text)) {
+    if (!l.includes("|")) { flush(); out.push(`<p>${escH(l)}</p>`); continue; }
+    const cells = l.split("|").map((c) => c.trim());
+    if (cells[0] === "") cells.shift();
+    if (cells.length && cells[cells.length - 1] === "") cells.pop();
+    if (!cells.length || cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+    rows.push(cells);
+  }
+  flush();
+  return out.join("");
 }
 function descriptionHtml(p) {
   const parts = [];
@@ -475,6 +501,67 @@ function policyTemplates(b) {
   };
 }
 
+// The legal request for this exact policy text: approved, rejected, or waiting (opened when missing). Before the
+// store exists (force false) it opens nothing while the business details are missing, since they change the text.
+const BIZ_FIELDS = ["business_name", "business_id", "support_email"];
+async function policyRequest(brand, by, force) {
+  const text = policyTemplates(brand);
+  const mark = `#${hash(text)}`;
+  const missingBiz = BIZ_FIELDS.filter((k) => !brand[k]);
+  const a = await approved("legal", brand.id, mark);
+  if (a.yes) return { text, mark, yes: a.yes.id, missing: missingBiz };
+  if (a.rejected) return { text, mark, rejected: a.rejected.id, missing: missingBiz };
+  if (a.open) return { text, mark, waiting: a.open.id, missing: missingBiz };
+  if (!force && missingBiz.length) return { text, mark, missing: missingBiz };
+  const req = await M.save("approval", {
+    title: `נוסח המדיניות בחנות של ${brand.name} ${mark}`, kind: "legal",
+    recommendation: `טיוטות תקנון, ביטולים והחזרות, משלוחים, פרטיות ויצירת קשר לפי חוק הגנת הצרכן ותקנות ביטול עסקה (14 יום, דמי ביטול עד 5% או 100 ₪, הנמוך). מומלץ שעו״ד יעבור לפני אישור.${missingBiz.length ? ` חסר במותג: ${missingBiz.join(", ")}.` : ""} אחרי אישור, Store HQ כותב בדיוק את הנוסח הזה לחנות.`,
+    evidence: Object.entries(text).map(([k, v]) => `### ${k}\n${v.replace(/<\/(p|li|h2|h3)>/g, "\n").replace(/<[^>]+>/g, "").replace(/\n{2,}/g, "\n").trim()}`).join("\n\n").slice(0, 19000),
+    related: brand.id,
+  }, null, by);
+  return { text, mark, waiting: req.id, missing: missingBiz };
+}
+
+// Everything that can be ready before the store exists: the pages' text, the policy request, and each product's
+// exact draft (dry run). Nothing is sent anywhere.
+async function prepareStore(brand, by) {
+  const products = (await M.list("product")).filter((p) => p.brand === brand.id && p.stage !== "killed");
+  const { pages, missing } = pageTemplates(brand, products);
+  const pr = await policyRequest(brand, by, false);
+  const items = [];
+  for (const p of products) {
+    const sup = p.supplier ? await M.get("supplier", p.supplier) : null;
+    const b = buildProduct(p, sup, brand);
+    items.push({ id: p.id, title: b.input.title, handle: b.input.handle, variants: b.input.variants.length, price: b.input.variants[0] && b.input.variants[0].price, ready: !b.errors.length, errors: b.errors, warnings: b.warnings });
+  }
+  return {
+    pages: pages.map((x) => ({ handle: x.handle, title: x.title })), pages_missing: missing,
+    policies: pr.yes ? { approved: pr.yes } : pr.rejected ? { rejected: pr.rejected } : pr.waiting ? { waiting: pr.waiting } : { missing: pr.missing, note: `קודם למלא במותג: ${pr.missing.join(", ")}; אז נפתחת בקשת האישור המשפטי לנוסח.` },
+    products: items,
+    on_connect: "בחיבור הראשון של החנות Store HQ מעלה לבד את כל המוצרים כטיוטות, יוצר את העמודים כטיוטות מוסתרות, מוסיף עברית, רושם webhooks, וכותב את המדיניות אם הנוסח אושר.",
+  };
+}
+
+// The first connection: products as drafts, then the store's setup; the result goes on the brand's report.
+async function buildStore(brandId, by) {
+  const products = (await M.list("product")).filter((p) => p.brand === brandId && p.stage !== "killed" && !p.shopify_id);
+  const pushed = [], failed = [];
+  for (const p of products) {
+    try {
+      const r = await pushProduct(p.id, {}, by);
+      if (r.ok) pushed.push(p.id); else failed.push(`${p.id}: ${(r.errors || []).join("; ")}`.slice(0, 300));
+    } catch (e) { failed.push(`${p.id}: ${e.message}`.slice(0, 300)); }
+  }
+  let setup;
+  try { setup = await setupStore(brandId, {}, by); } catch (e) { setup = { ok: false, error: e.message.slice(0, 300) }; }
+  const lines2 = ["", "**מוצרים בחיבור הראשון**", ...pushed.map((id) => `- ${id} נשלח כטיוטה`), ...failed.map((x) => `- ✗ ${x}`)];
+  if (products.length) {
+    const b = await M.get("brand", brandId);
+    await M.setSystem("brand", brandId, { setup_report: `${b.setup_report || ""}\n${lines2.join("\n")}`.trim().slice(0, 19000) }, by);
+  }
+  return { pushed, failed, setup: setup && { ok: setup.ok, policies: setup.policies, owner_steps: setup.owner_steps, error: setup.error } };
+}
+
 const SHOP_QUERY = `{ shop { name myshopifyDomain currencyCode ianaTimezone primaryDomain { url } }
   shopLocales { locale primary published }
   themes(first: 20) { nodes { id name role } }
@@ -496,7 +583,8 @@ async function setupStore(brandRef, opts, by) {
         evidence: "https://www.shopify.com/pricing", related: brand.id,
       }, null, by);
     }
-    return { ok: false, brand: brand.id, stage: "no_store", approval: req ? req.id : null, owner_steps: [...OWNER_STORE_STEPS, ...OWNER_APP_STEPS(siteUrl())], note: "אחרי פתיחת החנות: לשמור את הכתובת xxx.myshopify.com בשדה shop של המותג ולהריץ שוב." };
+    const prepared = await prepareStore(brand, by);
+    return { ok: false, brand: brand.id, stage: "no_store", approval: req ? req.id : null, prepared, owner_steps: [...OWNER_STORE_STEPS, ...OWNER_APP_STEPS(siteUrl())], note: "אחרי פתיחת החנות: לשמור את הכתובת xxx.myshopify.com בשדה shop של המותג ולחבר (shopify_connect). בחיבור הראשון הכל נבנה לבד." };
   }
   const shop = normShop(brand.shop);
   const d = await gql(shop, SHOP_QUERY);
@@ -554,32 +642,18 @@ async function setupStore(brandRef, opts, by) {
   await S.hset("cfg", `shopify_pages:${shop}`, written);
   for (const m of missing) checks.push(`• חסר במותג: ${m}`);
   // Policies (legal): only the exact text the owner approved.
-  const pol = policyTemplates(brand);
-  const mark = `#${hash(pol)}`;
-  const a = await approved("legal", brand.id, mark);
+  const pr = await policyRequest(brand, by, true);
   let policies;
-  if (a.yes) {
+  if (pr.yes) {
     const res = [];
-    for (const [type, body] of Object.entries(pol)) {
+    for (const [type, body] of Object.entries(pr.text)) {
       const r = await gql(shop, `mutation($p: ShopPolicyInput!) { shopPolicyUpdate(shopPolicy: $p) { shopPolicy { id type } userErrors { field message } } }`, { p: { type, body } });
       res.push(`${type}: ${userErrors(r.shopPolicyUpdate) || "✓"}`);
     }
-    policies = { written: res, approval: a.yes.id };
-    done.push(`המדיניות נכתבה לחנות לפי האישור ${a.yes.id}.`);
-  } else if (a.rejected) policies = { rejected: a.rejected.id, note: "הנוסח הזה נדחה; לעדכן את פרטי המותג או את התבנית ולהריץ שוב." };
-  else {
-    let req = a.open;
-    if (!req) {
-      const missingBiz = ["business_name", "business_id", "support_email"].filter((k) => !brand[k]);
-      req = await M.save("approval", {
-        title: `נוסח המדיניות בחנות של ${brand.name} ${mark}`, kind: "legal",
-        recommendation: `טיוטות תקנון, ביטולים והחזרות, משלוחים, פרטיות ויצירת קשר לפי חוק הגנת הצרכן ותקנות ביטול עסקה (14 יום, דמי ביטול עד 5% או 100 ₪, הנמוך). מומלץ שעו״ד יעבור לפני אישור.${missingBiz.length ? ` חסר במותג: ${missingBiz.join(", ")}.` : ""} אחרי אישור, Store HQ כותב בדיוק את הנוסח הזה לחנות.`,
-        evidence: Object.entries(pol).map(([k, v]) => `### ${k}\n${v.replace(/<\/(p|li|h2|h3)>/g, "\n").replace(/<[^>]+>/g, "").replace(/\n{2,}/g, "\n").trim()}`).join("\n\n").slice(0, 19000),
-        related: brand.id,
-      }, null, by);
-    }
-    policies = { waiting: req.id };
-  }
+    policies = { written: res, approval: pr.yes };
+    done.push(`המדיניות נכתבה לחנות לפי האישור ${pr.yes}.`);
+  } else if (pr.rejected) policies = { rejected: pr.rejected, note: "הנוסח הזה נדחה; לעדכן את פרטי המותג או את התבנית ולהריץ שוב." };
+  else policies = { waiting: pr.waiting };
   // Webhooks, so orders arrive by themselves.
   let webhooks;
   try { webhooks = await ensureWebhooks(shop, siteUrl()); } catch (e) { webhooks = { error: e.message.slice(0, 200) }; }
@@ -602,4 +676,4 @@ async function status() {
   return { app: appOn(), legacy_token: legacyOn(), api_version: API_VERSION(), scopes: SCOPES, connections: await connections(), brands, redirect_url: redirectUri(), owner_app_steps: appOn() ? undefined : OWNER_APP_STEPS(siteUrl()) };
 }
 
-module.exports = { normShop, appOn, legacyOn, legacyShop, token, gql, connections, brandOf, shopFor, installUrl, finishInstall, connect, disconnect, ensureWebhooks, callbackHmacOk, buildProduct, pushProduct, publishProduct, setupStore, status, policyTemplates, pageTemplates, SCOPES, FOREIGN_IMAGES };
+module.exports = { normShop, appOn, legacyOn, legacyShop, token, gql, connections, brandOf, shopFor, installUrl, finishInstall, connect, disconnect, ensureWebhooks, callbackHmacOk, buildProduct, pushProduct, publishProduct, setupStore, prepareStore, buildStore, status, policyTemplates, pageTemplates, SCOPES, FOREIGN_IMAGES };
