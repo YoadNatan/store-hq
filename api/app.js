@@ -20,6 +20,8 @@
 //   POST /api/app {op:"chat_confirm", id, decisions:{<call id>:true|false}, note?}   the answer to an approval card (streamed)
 //   POST /api/app {op:"chat_stop", id} · {op:"chat_upload", name, type, data} → file · {op:"chat_prefs", confirm}
 //   GET  /api/app?op=chat_file&fid=…           an attached file (the person's own)
+//   GET  /api/app?op=img&k=…                    one of our studio pictures (public by its unguessable key, for Shopify)
+//   POST /api/app {op:"asset_upload", data: "data:image/jpeg;base64,…", product?, title?, kind?}   our own photo → asset
 //   GET  /api/app?op=pulse                      what's new: unread notifications, approvals waiting, chats waiting
 //   GET  /api/app?op=notifs                     the notification center · GET ?op=notif_prefs
 //   POST /api/app {op:"notif_read", ids?|all, read?} · {op:"notif_clear"} · {op:"notif_prefs", kinds?, quiet?}
@@ -73,6 +75,17 @@ const adminsOnly = () => Object.assign(new Error("רק מנהלים יכולים
 const inviteLink = (req, r) => ({ user: r.user, link: `${H.siteOf(req)}/#invite/${r.token}` });
 
 module.exports = async (req, res) => {
+  // Our own pictures kept in Redis (when Vercel Blob isn't connected): public by an unguessable key, so Shopify can
+  // read them when a product is pushed. Never anything but studio pictures and our own uploads.
+  if (req.method === "GET" && /[?&]op=img(&|$)/.test(req.url || "")) {
+    const f = await require("./_lib/studio.js").readFile(H.query(req).k).catch(() => null);
+    if (!f) { res.statusCode = 404; return res.end("not found"); }
+    res.statusCode = 200;
+    res.setHeader("Content-Type", f.mime);
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    return res.end(f.buf);
+  }
   const who = await A.requireUser(req, res);
   if (!who) return;
   const ctx = { via: "app", by: who.by, name: who.name, admin: who.admin };
@@ -136,6 +149,7 @@ module.exports = async (req, res) => {
       case "chat_confirm": return streamed(req, res, who, (emit) => CH.confirm(b, who, emit));
       case "chat_stop": return H.send(res, 200, await CH.stop(String(b.id), who));
       case "chat_upload": return H.send(res, 200, await CH.upload(b, who));
+      case "asset_upload": return H.send(res, 200, await require("./_lib/studio.js").upload(b, who.by));
       case "chat_prefs": return H.send(res, 200, await CH.setChatPrefs(who.me, b));
       case "chat_new": return H.send(res, 200, await CH.create(b, who));
       case "chat_update": return H.send(res, 200, await CH.update(String(b.id), b, who));

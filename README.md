@@ -26,6 +26,11 @@ npm test
 | `ANTHROPIC_API_KEY` | Claude API key for agents and "Ask Claude" | for agents |
 | `APIFY_TOKEN` | Apify API token | for research agents |
 | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | the Store HQ app from the Shopify Dev Dashboard (see "Shopify" below) | when a store exists |
+| `GEMINI_API_KEY` | Google AI Studio key (billing on) for the picture studio; pictures are made only within an approved monthly budget | for pictures |
+| `BLOB_READ_WRITE_TOKEN` | set by Vercel when a Blob store is connected (Storage → Blob); keeps pictures on a CDN. Without it they are kept in Redis | recommended with pictures |
+| `IMAGE_MODEL`, `IMAGE_SIZE` | default `gemini-3.1-flash-image` (Nano Banana 2), `1K`; e.g. `gemini-3.1-flash-lite-image` costs half | optional |
+| `IMAGE_AGENT_DAILY` | pictures agents may make a day (default 12) | optional |
+| `CJ_API_KEY` | CJdropshipping API key: supplier search, quotes to Israel and supplier pictures (inside the app only) | for suppliers |
 | `SITE_URL` | the app's public address for webhooks, e.g. `https://store-hq-blue.vercel.app` (falls back to Vercel's production URL) | optional |
 | `SHOPIFY_STORE`, `SHOPIFY_ADMIN_TOKEN` | only for a store that still has a legacy admin custom-app token | legacy |
 | `SHOPIFY_WEBHOOK_SECRET` | a legacy app's secret, to verify webhooks (the Dev Dashboard app's client secret is used anyway) | legacy |

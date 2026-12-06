@@ -8,7 +8,8 @@
 //   AliExpress is not used (owner's decision 6.12.2026): CJ covers search, variants and real shipping to Israel.
 //   Nothing is scraped: without the key the tools say how to connect it.
 //   Every number keeps its source and date. Prices are in USD; landed cost in ILS uses USD_ILS (default 3.7, marked as
-//   an assumption). Supplier pictures are never stored (copyright): only the listing link.
+//   an assumption). Supplier pictures are kept only as links (supplier.images) for looking and comparing inside the app:
+//   never on the store and never a reference for our own pictures (copyright).
 "use strict";
 const H = require("./http.js");
 const S = require("./store.js");
@@ -74,6 +75,20 @@ async function cj(path, { method = "GET", query, body } = {}, retried) {
   return j.data;
 }
 
+// CJ sends pictures as an array, a JSON string of one, or a comma list.
+function cjImages(p) {
+  const out = [];
+  const add = (v) => {
+    if (!v) return;
+    if (Array.isArray(v)) { v.forEach(add); return; }
+    const t = String(v).trim();
+    if (t.startsWith("[")) { try { add(JSON.parse(t)); return; } catch { /* plain */ } }
+    for (const u of t.split(/[,\s]+/)) if (/^https?:\/\//.test(u) && !out.includes(u)) out.push(u);
+  };
+  add(p.productImageSet); add(p.productImage); add(p.bigImage);
+  for (const v of p.variants || []) add(v.variantImage);
+  return out.slice(0, 12);
+}
 const cjUrl = (pid) => (pid ? `https://cjdropshipping.com/product/-p-${pid}.html` : null);
 
 async function cjSearch(q, { max_price, size } = {}) {
@@ -86,7 +101,7 @@ async function cjSearch(q, { max_price, size } = {}) {
       source: "cj", id: p.id || p.pid, title: String(p.nameEn || p.productNameEn || "").slice(0, 140), sku: p.sku || p.productSku || null,
       price_usd: num(p.nowPrice) ?? num(p.discountPrice) ?? num(p.sellPrice), price_high_usd: high(p.nowPrice || p.sellPrice), list_price_usd: num(p.sellPrice),
       inventory: num(p.warehouseInventoryNum) ?? num(p.totalVerifiedInventory), category: p.threeCategoryName || p.categoryName || null,
-      url: cjUrl(p.id || p.pid), moq: 1,
+      url: cjUrl(p.id || p.pid), moq: 1, image: cjImages(p)[0] || null,
     });
   }
   return rows;
@@ -97,6 +112,7 @@ async function cjProduct(pid) {
   if (!p) throw bad(`CJ: לא נמצא מוצר ${pid}`);
   return {
     source: "cj", id: p.pid, title: String(p.productNameEn || "").slice(0, 160), sku: p.productSku, url: cjUrl(p.pid), moq: 1,
+    images: cjImages(p),
     price_usd: num(p.sellPrice), price_high_usd: high(p.sellPrice), weight_g: num(p.productWeight), weight_high_g: high(p.productWeight), material: p.materialNameEn || null, packing: p.packingNameEn || null,
     variants: (p.variants || []).slice(0, 60).map((v) => ({ vid: v.vid, key: v.variantKey || v.variantNameEn || null, sku: v.variantSku, price_usd: num(v.variantSellPrice), weight_g: num(v.variantWeight), size_cm: [v.variantLength, v.variantWidth, v.variantHeight].every((x) => num(x)) ? `${v.variantLength}×${v.variantWidth}×${v.variantHeight}` : null })),
   };
@@ -175,6 +191,7 @@ async function quote({ id, product, supplier, variants = 3, vid, match, save, by
     const range = out.range_ils && out.range_ils[0] !== out.range_ils[1] ? ` עלות מגיעה בווריאציות שנבדקו: ${out.range_ils[0]}–${out.range_ils[1]} ₪.` : "";
     const weight = (chosen && chosen.weight_g) || d.weight_g;
     const fields = {
+      images: (d.images || []).slice(0, 8).join("\n") || undefined,
       name: `CJ – ${d.title.slice(0, 60)} (${id})`,
       kind: "dropship_platform", platform: "CJdropshipping", url: d.url, moq: 1, status: "candidate",
       unit_cost: unit != null ? round(unit * USD_ILS()) : undefined,
@@ -192,4 +209,4 @@ async function quote({ id, product, supplier, variants = 3, vid, match, save, by
   return out;
 }
 
-module.exports = { status, search, quote, pickVariant, num, cjSearch, cjProduct, cjFreight, _setFetch, HOW };
+module.exports = { status, search, quote, pickVariant, num, cjImages, cjSearch, cjProduct, cjFreight, _setFetch, HOW };

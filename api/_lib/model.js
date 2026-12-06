@@ -115,6 +115,31 @@ const TYPES = {
     },
     list: ["title", "kind", "status", "ctr", "cpa"],
   },
+  // Our own pictures: made in the studio (studio.js, Gemini) or our own photos (e.g. the sample). Never supplier,
+  // marketplace or competitor pictures. A picture on the store page is a line in product.images.
+  asset: {
+    label: "תמונות ונכסים", one: "נכס", prefix: "AS",
+    note: "רק תמונות שלנו: שנוצרו בסטודיו או שצילמנו בעצמנו. בלי תמונות של ספקים, מרקטפלייסים או מתחרים.",
+    fields: {
+      title: { type: "text", label: "כותרת", required: true },
+      kind: { type: "select", label: "סוג", options: opt("product", "lifestyle", "ad", "story", "banner", "other"), default: "product" },
+      url: { type: "url", label: "קישור לתמונה", required: true },
+      source: { type: "select", label: "מקור", options: opt("generated", "ours"), default: "generated" },
+      product: { type: "ref", ref: "product", label: "מוצר" },
+      creative: { type: "ref", ref: "creative", label: "בריף" },
+      brand: { type: "ref", ref: "brand", label: "מותג" },
+      use: { type: "select", label: "שימוש", options: opt("store", "ads", "both", "none"), default: "both" },
+      status: { type: "select", label: "סטטוס", options: opt("new", "approved", "rejected"), default: "new" },
+      aspect: { type: "text", label: "יחס" },
+      direction: { type: "longtext", label: "הכיוון שניתן" },
+      prompt: { type: "longtext", label: "הפרומפט למודל" },
+      references: { type: "text", label: "רפרנסים (נכסים שלנו)" },
+      model: { type: "text", label: "מודל" },
+      cost_usd: { type: "number", label: "עלות ($, הערכה)" },
+      notes: { type: "longtext", label: "הערות" },
+    },
+    list: ["title", "kind", "use", "status", "product"],
+  },
   experiment: {
     label: "ניסויים", one: "ניסוי", prefix: "EX",
     fields: {
@@ -197,6 +222,9 @@ const TYPES = {
       contact: { type: "text", label: "איש קשר עסקי" },
       contact_channel: { type: "text", label: "ערוץ קשר (מייל/וואטסאפ/WeChat של העסק)" },
       evidence: { type: "longtext", label: "מקורות ונתונים" },
+      // Links to the supplier's own listing pictures (CJ API), for looking and comparing inside the app only: never on
+      // the store (shopify.js refuses them) and never a reference for our generated pictures.
+      images: { type: "longtext", label: "תמונות הספק (קישורים, לצפייה פנימית בלבד)" },
       notes: { type: "longtext", label: "הערות" },
     },
     list: ["name", "kind", "status", "unit_cost", "shipping_il", "shipping_days"],
@@ -648,7 +676,8 @@ async function related(type, id) {
     if (rows.length) out[t] = rows.slice(0, 50).map((r) => {
       const T = TYPES[t];
       const o = { id: r.id, title: titleOf(t, r), updated: r.updated, linked: refFields.some((k) => r[k] === id) };
-      for (const k of ["status", "stage", "outcome", "kind", "due", "unit_cost", "shipping_il", "shipping_days", "moq", "rating", "contact", "contact_channel", "platform", "url", "started", "agent", "topic", "confidence", "score", "threat", "market", "price_min", "price_max", "last_checked"]) if (T.fields[k] && r[k] != null) o[k] = r[k];
+      for (const k of ["status", "stage", "outcome", "kind", "due", "unit_cost", "shipping_il", "shipping_days", "moq", "rating", "contact", "contact_channel", "platform", "url", "started", "agent", "topic", "confidence", "score", "threat", "market", "price_min", "price_max", "last_checked", "use", "source", "aspect", "brief", "hook"]) if (T.fields[k] && r[k] != null) o[k] = r[k];
+      if (T.fields.images && r.images) o.image = String(r.images).split(/\r?\n/)[0];
       if (t === "run") o.summary = String(r.summary || "").slice(0, 300);
       return o;
     });
