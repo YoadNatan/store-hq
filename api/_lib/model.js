@@ -656,6 +656,38 @@ async function related(type, id) {
   return out;
 }
 
+// One approval with everything it decides, so the owner can decide without hunting: every record it names (related
+// first, then ids in its text), each with the fields that say what is being approved, plus for an outreach message its
+// supplier and product. Agents and runs are left out; secrets never live in records.
+const PACKET_SKIP = new Set(["agent", "run", "approval"]);
+async function approvalPacket(id) {
+  const a = await get("approval", id);
+  if (!a) throw Object.assign(bad(`No approval ${id}.`), { status: 404 });
+  const byPrefix = Object.fromEntries(Object.entries(TYPES).map(([t, T]) => [T.prefix, t]));
+  const idsIn = (s) => String(s || "").match(/\b[A-Z]{2}-\d+\b/g) || [];
+  const seen = new Set(), order = [];
+  for (const rid of [...idsIn(a.related), ...idsIn(a.recommendation), ...idsIn(a.alternatives), ...idsIn(a.evidence)]) {
+    const t = byPrefix[rid.slice(0, 2)];
+    if (!t || PACKET_SKIP.has(t) || seen.has(rid)) continue;
+    seen.add(rid); order.push({ type: t, id: rid, direct: idsIn(a.related).includes(rid) });
+  }
+  const items = [];
+  const names = {};
+  const nameOf = async (t, rid) => { const k = `${t}:${rid}`; if (!(k in names)) { const r = await get(t, rid); names[k] = r ? titleOf(t, r) : null; } return names[k]; };
+  for (const o of order.slice(0, 40)) {
+    const r = await get(o.type, o.id);
+    if (!r) { items.push({ ...o, missing: true }); continue; }
+    const item = { ...o, title: titleOf(o.type, r), record: r };
+    if (o.type === "action") {
+      if (r.supplier) item.supplier_name = await nameOf("supplier", r.supplier);
+      if (r.product) item.product_name = await nameOf("product", r.product);
+    }
+    if (o.type === "supplier" && r.product) item.product_name = await nameOf("product", r.product);
+    items.push(item);
+  }
+  return { approval: a, items };
+}
+
 function titleOf(type, r) {
   const T = TYPES[type];
   const k = T.list[0];
@@ -820,4 +852,4 @@ async function importRecords(items, by) {
   return out;
 }
 
-module.exports = { setSystem, related, TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords, decide };
+module.exports = { setSystem, related, approvalPacket, TYPES, CRITERIA, DEFAULT_WEIGHTS, get, list, save, remove, search, weights, recalibrate, unitEconomics, overview, titleOf, typeOf, importRecords, decide };
