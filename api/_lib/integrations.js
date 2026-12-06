@@ -142,6 +142,9 @@ function status() {
     shopify_app: SH().appOn(),
     shopify_webhooks: !!(H.env("SHOPIFY_WEBHOOK_SECRET") || H.env("SHOPIFY_CLIENT_SECRET")),
     cron_secret: !!H.env("CRON_SECRET"),
+    images: !!H.env("GEMINI_API_KEY"),
+    blob: !!H.env("BLOB_READ_WRITE_TOKEN"),
+    cj: !!H.env("CJ_API_KEY"),
   };
 }
 

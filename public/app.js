@@ -414,7 +414,7 @@ async function showInvite(token) {
 const SECTIONS = [
   { key: "today", label: "היום", icon: "home", items: [["overview", "סקירה", "home", "היום"], ["approval", "אישורים", "checkc", "אישורים"], ["action", "מוכן לך", "send", "מוכן לביצוע"], ["task", "משימות", "list", "משימות"], ["phases", "שלבים", "flag", "שלבים"]] },
   { key: "research", label: "מחקר", icon: "chart", items: [["research", "נתונים", "chart", "מחקר ונתונים"], ["problem", "כאבים", "target", "בעיות וכאבים"], ["competitor", "מתחרים", "eye", "מתחרים"], ["hook", "הוקים", "hook", "ספריית הוקים"]] },
-  { key: "product", label: "מוצרים", icon: "box", items: [["product", "מוצרים", "box", "מוצרים"], ["supplier", "ספקים", "factory", "ספקים"], ["creative", "קריאייטיב", "image", "קריאייטיב"], ["brand", "חנות", "store", "מותגים וחנויות"]] },
+  { key: "product", label: "מוצרים", icon: "box", items: [["product", "מוצרים", "box", "מוצרים"], ["supplier", "ספקים", "factory", "ספקים"], ["creative", "קריאייטיב", "image", "קריאייטיב"], ["asset", "תמונות", "camera", "תמונות ונכסים"], ["brand", "חנות", "store", "מותגים וחנויות"]] },
   { key: "sales", label: "מכירות", icon: "mega", items: [["experiment", "ניסויים", "flask", "ניסויים"], ["campaign", "קמפיינים", "mega", "קמפיינים"], ["order", "הזמנות", "truck", "הזמנות"], ["finance", "כספים", "wallet", "כספים"]] },
   { key: "system", label: "המערכת", icon: "gear", items: [["inbox", "התראות", "bell", "התראות"], ["agents", "סוכנים", "bot", "סוכנים"], ["learning", "לקחים", "bulb", "לקחים"], ["users", "משתמשים", "users", "משתמשים"], ["settings", "הגדרות", "gear", "הגדרות"]] },
 ];
@@ -918,6 +918,9 @@ async function openRecordById(type, id) {
 }
 function setHash(h_) { if (location.hash !== h_) history.replaceState(null, "", h_); }
 function openRecord(type, rec, opts = {}) {
+  // A product is a page of its own, not a sheet (editing still opens the form in a sheet).
+  if (type === "product" && rec && !opts.edit) { closeAllSheets(); location.hash = `#product/${rec.id}`; return null; }
+  const pageEdit = type === "product" && rec && opts.edit;
   const TT = T(type);
   const prev = { ...CURRENT };
   CURRENT = { view: type, type, id: rec ? rec.id : null };
@@ -962,11 +965,12 @@ function openRecord(type, rec, opts = {}) {
         const saved = await tool("save_record", { type, id: r ? r.id : undefined, fields: data });
         dirty = false; sh.changed = true;
         toast(r ? "נשמר" : `נוצר ${saved.id}`);
+        if (type === "product") { dirty = false; await sh.close(true); location.hash = `#product/${saved.id}`; if (pageEdit) route({ quiet: true }); return; }
         if (!r) { CURRENT = { view: type, type, id: saved.id }; history.replaceState(history.state, "", `#${type}/${saved.id}`); sh.setKicker([icon(ICON_OF[type] || "info", "sm"), TT.one, h("span", { class: "ltr" }, saved.id)]); }
         showRead(saved);
       } catch (x) { err.textContent = x.message; save.disabled = false; err.scrollIntoView({ block: "nearest" }); }
     } }, "שמירה");
-    sh.setFoot([h("button", { class: "btn ghost", onclick: async () => { if (dirty && !(await confirmDialog("לבטל את השינויים?", "", "לבטל", true))) return; if (r) showRead(r); else sh.close(true); } }, "ביטול"), save]);
+    sh.setFoot([h("button", { class: "btn ghost", onclick: async () => { if (dirty && !(await confirmDialog("לבטל את השינויים?", "", "לבטל", true))) return; if (r && !pageEdit) showRead(r); else { dirty = false; sh.close(true); } } }, "ביטול"), save]);
   };
   if (rec && !opts.edit) showRead(rec); else showEdit(rec);
   return sh;
@@ -1005,6 +1009,8 @@ async function readView(type, r, ctx) {
     }
     if (type === "run") { parts.push(...runView(r)); ["summary", "steps", "usage", "stop", "continued_from", "continued_by", "continues"].forEach((k) => shown.add(k)); }
     if (type === "agent") parts.push(...(await agentView(r, shown)));
+    if (type === "supplier") { shown.add("images"); parts.push(supplierImagesBlock(r, ctx)); }
+    if (type === "asset") { shown.add("url"); parts.push(h("button", { class: "lb-img", onclick: () => lightbox(r, { refresh: ctx.refresh }) }, pic(r.url, r.title))); }
     parts.push(...factsAndTexts(type, r, shown));
     if (!["run", "agent"].includes(type)) parts.push(await connections(type, r));
   }
@@ -1031,7 +1037,7 @@ function factsAndTexts(type, r, shown) {
   }
   return [facts.length ? h("div", { class: "facts" }, facts) : null, ...texts];
 }
-const REL_LABEL = { research: "מחקר ונתונים", competitor: "מתחרים", action: "פעולות מוכנות", problem: "בעיות", product: "מוצרים", supplier: "ספקים", hook: "הוקים", creative: "קריאייטיב", experiment: "ניסויים", campaign: "קמפיינים", order: "הזמנות", learning: "לקחים", task: "משימות", approval: "אישורים", finance: "כספים", run: "ריצות סוכנים", brand: "מותגים" };
+const REL_LABEL = { asset: "תמונות", research: "מחקר ונתונים", competitor: "מתחרים", action: "פעולות מוכנות", problem: "בעיות", product: "מוצרים", supplier: "ספקים", hook: "הוקים", creative: "קריאייטיב", experiment: "ניסויים", campaign: "קמפיינים", order: "הזמנות", learning: "לקחים", task: "משימות", approval: "אישורים", finance: "כספים", run: "ריצות סוכנים", brand: "מותגים" };
 async function connections(type, r, rel) {
   rel = rel || (await get("related", { type, id: r.id }).catch(() => ({})));
   const groups = Object.entries(rel).filter(([t, rows]) => t !== "links" && rows && rows.length && !(type === "product" && t === "supplier"));
@@ -1129,6 +1135,12 @@ function actionCard(a) {
     icon("chevron", "sm"));
 }
 
+// A supplier's own listing pictures: to look and compare inside the app only (never the store or a reference).
+function supplierImagesBlock(sp, ctx) {
+  const imgs = urlLines(sp.images);
+  if (!imgs.length) return isCj(sp) ? h("button", { class: "btn sm", onclick: (e) => fetchSupplierImages(sp, e.currentTarget, ctx && ctx.refresh) }, icon("image", "sm"), "להביא תמונות מ-CJ") : null;
+  return h("div", { class: "block" }, h("h4", {}, `תמונות הספק (${imgs.length}) · לצפייה פנימית בלבד`), h("div", { class: "sup-strip" }, imgs.map((u) => h("button", { class: "tile", onclick: () => lightbox({ title: sp.name, url: u, source: "supplier" }) }, pic(u, sp.name)))));
+}
 // The product page: score, economics, suppliers, built-in automations, research, connections.
 const PRODUCT_AUTOMATIONS = [
   { agent: "צייד ספקים", label: "למצוא ספקים", icon: "factory", note: (p) => `התמקד רק במוצר ${p.id} (${p.name}). מצא 5–10 ספקים מכל הסוגים: מפעלים (Alibaba, Made-in-China, Global Sources), סוכני רכש ו-1688, פלטפורמות דרופשיפינג וסיטונאים בישראל. שמור כל אחד כרשומת supplier עם product=${p.id}, פרטי קשר עסקיים ומקורות.` },
@@ -2661,6 +2673,327 @@ async function viewProducts(openId) {
   ];
 }
 
+// ---------- the product page: one full screen per product ----------
+// A visual page instead of a sheet of text: the hero (picture, score, money, next step), the stage, the score as bars
+// with the evidence for each criterion one tap away, unit economics, suppliers side by side with their pictures (the
+// supplier's own, marked and kept inside the app), competitors, the content studio (our pictures, briefs, ad copy,
+// store text) and the store. Long texts are folded; nothing is a wall of text.
+const imgSrc = (u) => { const m = /\/api\/app\?op=img&k=([a-f0-9]{24})/.exec(u || ""); return m ? `/api/app?op=img&k=${m[1]}` : u; };
+const urlLines = (t) => String(t || "").split(/\r?\n/).map((x) => x.trim()).filter((u) => /^https?:\/\//.test(u));
+const pic = (url, alt, cls) => h("img", { src: imgSrc(url), alt: alt || "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", class: cls || null });
+// A description that holds HTML (some were written that way) as readable text, without running anything.
+const htmlText = (t) => (/<\/?(p|ul|li|h\d|br|strong)\b/i.test(t || "") ? new DOMParser().parseFromString(String(t).replace(/<\/(p|h\d|li|ul)>|<br\s*\/?>/gi, "\n").replace(/<li>/gi, "• "), "text/html").body.textContent.replace(/\n{3,}/g, "\n\n").trim() : t);
+const isCj = (sp) => /cjdropshipping\.com/.test(sp.url || "") || /^CJ /.test(sp.name || "");
+const KIND_HE = { product: "מוצר", lifestyle: "לייפסטייל", ad: "מודעה", story: "סטורי", banner: "באנר", other: "אחר" };
+const STUDIO_KINDS = [["product", "תמונת מוצר", "1:1", "box"], ["lifestyle", "לייפסטייל", "4:5", "home"], ["ad", "מודעה", "4:5", "mega"], ["story", "סטורי / ריל", "9:16", "phone"], ["banner", "באנר לחנות", "16:9", "store"]];
+
+// The evidence text split per criterion: lines that start with the criterion's key (c_pain 4: …) go to that criterion.
+function evidenceByCriterion(text, keys) {
+  const out = { _: [] };
+  let cur = "_";
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const m = /^\s*[-*•]?\s*\**\s*(c_[a-z_]+)\b\**\s*[:\-–]?\s*(?:\d(?:\.\d)?\s*[:\-–]?\s*)?(.*)$/.exec(line);
+    if (m && keys.includes(m[1])) { cur = m[1]; out[cur] = out[cur] || []; if (m[2].trim()) out[cur].push(m[2].trim()); continue; }
+    if (line.trim()) (out[cur] = out[cur] || []).push(line.trim());
+  }
+  return out;
+}
+function stageSteps(stage) {
+  const i = STAGE_FLOW.indexOf(stage || "idea");
+  if (stage === "killed") return h("div", { class: "banner bad" }, icon("alert"), h("p", {}, "המוצר נפסל ולא ממשיך."));
+  return h("ol", { class: "steps", "aria-label": "שלב" }, STAGE_FLOW.map((st, n) => h("li", { class: n < i ? "done" : n === i ? "on" : "", "aria-current": n === i ? "step" : null }, h("i", {}, n < i ? icon("check", "sm") : String(n + 1)), h("span", {}, label(st)))));
+}
+function scoreBars(p) {
+  const F = T("product").fields, W = SCHEMA.weights.values || {};
+  const keys = Object.keys(W);
+  const ev = evidenceByCriterion(p.evidence, keys);
+  return h("div", { class: "sbars" }, keys.map((c) => {
+    const v = p[c]; const isVeto = F[c].veto && v === 1;
+    const tone = v == null ? "none" : isVeto || v <= 2 ? "low" : v === 3 ? "mid" : "high";
+    const lines_ = ev[c] || [];
+    const row = h("div", { class: "sbar-row" },
+      h("div", { class: "sbar-name" }, F[c].label.replace("ציון: ", ""), h("span", { class: "w" }, `${Math.round((W[c] || 0) * 100)}%${F[c].computed ? " · מחושב" : ""}`)),
+      h("div", { class: `sbar ${tone}`, role: "img", "aria-label": `${v ?? "אין"} מתוך 5` }, h("i", { class: `w${v || 0}` })),
+      h("b", { class: "sbar-v" }, v ?? "–"));
+    return lines_.length ? h("details", { class: "sbar-item" }, h("summary", {}, row), h("div", { class: "sbar-ev small" }, lines_.map((l) => h("p", { dir: "auto" }, inline(l))))) : h("div", { class: "sbar-item plain" }, row);
+  }));
+}
+function lightbox(a, opts = {}) {
+  const ours = a.source === "generated" || a.source === "ours";
+  const inStore = ours && opts.product && urlLines(opts.product.images).includes(a.url);
+  const act = async (fn, msg) => { try { const r = await fn(); toast(msg || (r && r.note) || "נשמר"); sh.close(true); if (opts.refresh) opts.refresh(); } catch (x) { toast(x.message, { bad: true }); } };
+  const sh = sheet({
+    cls: "wide", kicker: [icon("image", "sm"), ours ? (a.source === "ours" ? "תמונה שלנו" : "נוצרה בסטודיו") : "תמונת ספק · פנימי בלבד", a.id ? h("span", { class: "ltr" }, a.id) : null],
+    title: a.title || "תמונה",
+    body: h("div", { class: "stack" },
+      h("div", { class: "lb-img" }, pic(a.url, a.title)),
+      ours ? null : h("div", { class: "banner" }, icon("alert"), h("p", {}, "זו תמונה של הספק. היא כאן רק כדי לראות ולהשוות: לא עולה לחנות, לא למודעות ולא משמשת כרפרנס ליצירה.")),
+      a.direction ? kv("הכיוון", a.direction) : null,
+      a.prompt ? h("details", {}, h("summary", { class: "small" }, "הפרומפט שנשלח למודל"), h("p", { class: "small ltr", dir: "ltr" }, a.prompt)) : null,
+      a.cost_usd != null ? h("p", { class: "xs faint" }, `${a.model || ""} · כ-${money(a.cost_usd * 3.7)} · ${stamp(a.created)}`) : null),
+    foot: ours && a.id ? [
+      opts.product ? h("button", { class: `btn ${inStore ? "" : "primary"}`, onclick: () => act(() => tool("asset_to_store", { asset: a.id, remove: inStore })) }, icon("store", "sm"), inStore ? "להוריד מעמוד המוצר" : "לעמוד המוצר בחנות") : null,
+      a.status !== "approved" ? h("button", { class: "btn", onclick: () => act(() => tool("save_record", { type: "asset", id: a.id, fields: { status: "approved" } }), "סומנה כטובה") }, icon("check", "sm"), "טובה") : null,
+      a.status !== "rejected" ? h("button", { class: "btn ghost", onclick: () => act(() => tool("save_record", { type: "asset", id: a.id, fields: { status: "rejected" } }), "הוסתרה") }, icon("x", "sm"), "לא טובה") : null,
+      h("a", { class: "btn ghost", href: imgSrc(a.url), download: `${a.id || "image"}.png`, target: "_blank", rel: "noopener" }, icon("share", "sm"), "הורדה"),
+    ] : null,
+  });
+}
+// Make pictures: what kind, from which brief, the direction, our own references, how many, and what it costs.
+async function studioSheet(p, opts = {}) {
+  const [st, assets, briefs] = await Promise.all([tool("studio_status", {}).catch(() => null), get("list", { type: "asset", product: p.id }).then((r) => r.records).catch(() => []), get("list", { type: "creative", product: p.id }).then((r) => r.records).catch(() => [])]);
+  let kind = opts.kind || (opts.creative ? "ad" : "product"), count = 2;
+  const refs = new Set();
+  const kinds = h("div", { class: "kind-pick", role: "radiogroup", "aria-label": "סוג" });
+  const drawKinds = () => kinds.replaceChildren(...STUDIO_KINDS.map(([k, t, ar, ic]) => h("button", { type: "button", role: "radio", "aria-checked": String(kind === k), class: `kind${kind === k ? " on" : ""}`, onclick: () => { kind = k; drawKinds(); cost(); } }, h("span", { class: `ar a${ar.replace(":", "x")}` }, icon(ic, "sm")), h("b", {}, t), h("span", { class: "xs faint ltr" }, ar))));
+  drawKinds();
+  const brief = h("select", { "aria-label": "בריף" }, h("option", { value: "" }, "בלי בריף"), briefs.filter((c) => c.status !== "retired").map((c) => h("option", { value: c.id, selected: opts.creative === c.id ? "true" : null }, `${c.id} · ${String(c.title).slice(0, 60)}`)));
+  const dir = h("textarea", { rows: 3, dir: "auto", placeholder: "מה לראות בתמונה: מי, איפה, איזה רגע. למשל: כלב בינוני ברחוב בתל אביב בערב, הבעלים רגוע, הרצועה רפויה." }, opts.direction || "");
+  const overlay = h("input", { type: "text", dir: "rtl", placeholder: "למשל: סוף למשיכות בטיול" });
+  const mine = assets.filter((a) => (a.source === "ours" || a.source === "generated") && a.status !== "rejected").slice(0, 12);
+  const refGrid = mine.length ? h("div", { class: "ref-grid" }, mine.map((a) => { const b = h("button", { type: "button", class: "ref", "aria-pressed": "false", title: a.title, onclick: () => { if (refs.has(a.id)) refs.delete(a.id); else if (refs.size < 4) refs.add(a.id); b.setAttribute("aria-pressed", String(refs.has(a.id))); b.classList.toggle("on", refs.has(a.id)); } }, pic(a.url, a.title), a.source === "ours" ? h("span", { class: "badge-ours" }, "שלנו") : null); return b; })) : h("p", { class: "xs faint" }, "עוד אין תמונות שלנו. אחרי שהדוגמה מגיעה, מעלים צילום שלה וכל תמונה חדשה תשמור על המראה האמיתי של המוצר.");
+  const cnt = h("b", { class: "num" }, String(count));
+  const costEl = h("span", { class: "small muted" });
+  const cost = () => { cnt.textContent = String(count); costEl.textContent = st ? `כ-${money(count * st.price_ils)} (${count} × ${money(st.price_ils)})` : ""; };
+  cost();
+  const stepper = h("div", { class: "stepper" }, h("button", { type: "button", class: "btn icon sm", "aria-label": "פחות", onclick: () => { count = Math.max(1, count - 1); cost(); } }, "−"), cnt, h("button", { type: "button", class: "btn icon sm", "aria-label": "יותר", onclick: () => { count = Math.min(4, count + 1); cost(); } }, "+"));
+  const status = !st ? null : !st.connected ? h("div", { class: "banner" }, icon("alert"), h("p", {}, "יצירת התמונות עוד לא מחוברת: חסר מפתח Gemini API ב-Vercel. הכנתי את הצעדים במסך ", h("a", { href: "#action" }, "מוכן לביצוע"), "."))
+    : !st.approval ? h("div", { class: "banner info" }, icon("wallet"), h("p", {}, st.waiting ? `מחכה לאישור התקציב החודשי (${st.waiting}).` : "אין עדיין תקציב חודשי מאושר. הלחיצה הראשונה תפתח בקשת אישור (100 ₪ בחודש, אפשר לשנות), ואחרי האישור יוצרים."))
+    : h("div", { class: "budget" }, h("div", { class: "row-flex small" }, h("span", { class: "grow" }, `תקציב החודש: ${money(st.spent_ils)} מתוך ${money(st.monthly_ils)}`), h("span", { class: "faint" }, `עוד כ-${fmt(st.images_left)} תמונות`)), h("div", { class: "meter" }, h("i", { class: `p${Math.min(100, Math.round((100 * st.spent_ils) / (st.monthly_ils || 1)) - (Math.round((100 * st.spent_ils) / (st.monthly_ils || 1)) % 5))}` })));
+  const results = h("div", { class: "gallery" });
+  const go = h("button", { class: "btn primary", onclick: async () => {
+    const old = [...go.childNodes]; go.disabled = true; go.replaceChildren(h("span", { class: "spin" }), `יוצר ${count} תמונות… (כ-20 שניות)`);
+    try {
+      const r = await tool("image_generate", { product: p.id, kind, count, creative: brief.value || undefined, direction: dir.value.trim() || undefined, text_overlay: overlay.value.trim() || undefined, references: [...refs] });
+      if (r.ok) {
+        toast(`נוצרו ${r.assets.length} תמונות · ${money(r.cost_ils)}`);
+        results.replaceChildren(...r.assets.map((a) => h("button", { class: "tile", onclick: async () => lightbox(await get("get", { type: "asset", id: a.id }), { product: p, refresh: opts.refresh }) }, pic(a.url, KIND_HE[a.kind]))));
+        if (r.errors && r.errors.length) toast(r.errors[0], { bad: true, ms: 8000 });
+        if (opts.refresh) opts.refresh();
+      } else if (r.approval) { toast(`נפתחה בקשת אישור תקציב ${r.approval}. אחרי האישור לוחצים שוב.`, { ms: 8000 }); sh.close(true); openRecordById("approval", r.approval); }
+      else toast(r.note || "לא נוצר", { bad: true, ms: 8000 });
+    } catch (x) { toast(x.message, { bad: true, ms: 8000 }); }
+    go.disabled = false; go.replaceChildren(...old);
+  } }, icon("spark", "sm"), "ליצור");
+  const sh = sheet({
+    cls: "wide", kicker: [icon("spark", "sm"), "סטודיו", h("span", { class: "ltr" }, p.id)], title: "ליצור תמונות שלנו",
+    body: h("div", { class: "stack-lg studio" }, status,
+      h("div", { class: "field" }, h("span", { class: "lbl" }, "מה ליצור"), kinds),
+      h("label", { class: "field" }, h("span", { class: "lbl" }, "מבריף (לא חובה)"), brief),
+      h("label", { class: "field" }, h("span", { class: "lbl" }, "הכיוון"), dir),
+      h("div", { class: "field" }, h("span", { class: "lbl" }, `רפרנס: תמונות שלנו בלבד (עד 4)`), refGrid, h("p", { class: "xs faint" }, "תמונות של ספקים ומתחרים לא נשלחות למודל, בגלל זכויות יוצרים.")),
+      h("details", {}, h("summary", { class: "small" }, "טקסט בעברית על התמונה"), h("div", { class: "stack mt" }, overlay, h("p", { class: "xs faint" }, "המודל לפעמים טועה באותיות עבריות. בלי טקסט, מוסיפים את הכותרת בפלטפורמת המודעות."))),
+      h("div", { class: "row-flex" }, h("span", { class: "lbl grow" }, "כמה תמונות"), stepper),
+      results),
+    foot: [costEl, go],
+  });
+}
+// Words: the store page or ad copy, written by Claude from the product's facts. A draft first; saved only on "keep".
+function writerSheet(p, what, opts = {}) {
+  const dir = h("textarea", { rows: 2, dir: "auto", placeholder: what === "ad_copy" ? "זווית או קהל, למשל: בעלי כלבים גדולים שנמשכים בטיול הבוקר" : "דגש מיוחד, למשל: להדגיש החלפת מידה חינם" });
+  const out = h("div", { class: "stack" });
+  let draft = null;
+  const keep = h("button", { class: "btn primary hide", onclick: async () => {
+    keep.disabled = true;
+    try { const r = await tool("content_write", { product: p.id, what, draft, save: true }); toast(what === "ad_copy" ? `נשמרו ${r.saved.length} בריפים (${r.saved.join(", ")})` : "נשמר בעמוד המוצר. יעלה לשופיפיי בשליחה הבאה כטיוטה."); sh.close(true); if (opts.refresh) opts.refresh(); } catch (x) { toast(x.message, { bad: true }); keep.disabled = false; }
+  } }, icon("check", "sm"), what === "ad_copy" ? "לשמור כבריפים" : "לשמור בעמוד המוצר");
+  const go = h("button", { class: "btn", onclick: async () => {
+    const old = [...go.childNodes]; go.disabled = true; go.replaceChildren(h("span", { class: "spin" }), "כותב…");
+    try {
+      const r = await tool("content_write", { product: p.id, what, count: 3, direction: dir.value.trim() || undefined });
+      if (!r.ok) { toast(r.note, { bad: true }); } else {
+        draft = r.draft;
+        const d = r.draft;
+        out.replaceChildren(...(what === "ad_copy"
+          ? (d.variants || []).map((v, i) => h("div", { class: "card pad stack ad-draft" }, h("div", { class: "row-flex" }, h("b", { class: "grow", dir: "auto" }, `${i + 1}. ${v.angle}`), h("span", { class: "tag" }, label(v.hook_type))), h("p", { class: "ad-hook", dir: "auto" }, v.hook), h("p", { class: "small pre", dir: "auto" }, v.primary_text), h("div", { class: "row-flex small" }, h("b", { dir: "auto" }, v.headline), h("span", { class: "pill brand plain" }, v.cta)), h("p", { class: "xs faint", dir: "auto" }, `תמונה: ${v.image_idea}`)))
+          : [h("div", { class: "card pad stack" }, h("h3", { dir: "auto" }, d.store_title), d.subtitle ? h("p", { class: "muted", dir: "auto" }, d.subtitle) : null, h("ul", { class: "ticks" }, (d.bullets || []).map((b) => h("li", { dir: "auto" }, b))), h("div", { class: "small pre", dir: "auto" }, d.description)),
+            (d.faq || []).length ? h("details", { class: "card pad" }, h("summary", {}, `שאלות נפוצות (${d.faq.length})`), h("div", { class: "stack mt" }, d.faq.map((f) => h("div", {}, h("b", { class: "small", dir: "auto" }, f.q), h("p", { class: "small", dir: "auto" }, f.a))))) : null,
+            (d.missing || []).length ? h("div", { class: "banner" }, icon("info"), h("div", {}, h("b", { class: "small" }, "חסר כדי לכתוב טוב יותר:"), h("ul", { class: "plain small" }, d.missing.map((m) => h("li", { dir: "auto" }, m))))) : null]));
+        keep.classList.remove("hide"); go.replaceChildren(icon("refresh", "sm"), "לכתוב שוב"); go.disabled = false; return;
+      }
+    } catch (x) { toast(x.message, { bad: true }); }
+    go.disabled = false; go.replaceChildren(...old);
+  } }, icon("spark", "sm"), "לכתוב");
+  const sh = sheet({ cls: "wide", kicker: [icon("edit", "sm"), "כתיבה", h("span", { class: "ltr" }, p.id)], title: what === "ad_copy" ? "טקסטים למודעות" : "טקסט לעמוד המוצר בחנות",
+    body: h("div", { class: "stack-lg" }, h("p", { class: "small muted" }, "Claude כותב בעברית ובמילים שלנו מהעובדות שבמערכת: הבעיה, המוצר, המותג, תבניות ההוקים (מבנה בלבד) והלקחים. בלי טענות רפואיות, בלי מספרים או ביקורות מומצאים. קודם טיוטה, ונשמר רק כשבוחרים."), h("label", { class: "field" }, h("span", { class: "lbl" }, "כיוון (לא חובה)"), dir), out),
+    foot: [go, keep] });
+}
+function uploadOurs(p, after) {
+  const inp = h("input", { type: "file", accept: "image/*", class: "hide" });
+  inp.addEventListener("change", async () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    try { toast("מעלה…"); const d = await fileData(f); await post({ op: "asset_upload", data: `data:${d.type};base64,${d.data}`, product: p.id, title: f.name.replace(/\.[a-z]+$/i, "").slice(0, 80) || "תמונה שלנו" }); toast("נשמרה כתמונה שלנו"); if (after) after(); } catch (x) { toast(x.message, { bad: true }); }
+  });
+  document.body.append(inp); inp.click(); setTimeout(() => inp.remove(), 60000);
+}
+async function fetchSupplierImages(sp, btn, after) {
+  const old = [...btn.childNodes]; btn.disabled = true; btn.replaceChildren(h("span", { class: "spin" }), "מביא…");
+  try { const r = await tool("supplier_images", { supplier: sp.id }); toast(r.ok ? `${r.images} תמונות ספק נשמרו (לצפייה פנימית)` : r.note, { bad: !r.ok, ms: 7000 }); if (r.ok && after) after(); } catch (x) { toast(x.message, { bad: true }); }
+  btn.disabled = false; btn.replaceChildren(...old);
+}
+function supplierCompare(p, sups, refresh) {
+  const best = bestSupplier(sups.filter((x) => x.id !== p.supplier));
+  const rank = (x) => ["chosen", "sample", "quoted", "contacted", "candidate", "rejected"].indexOf(x.status);
+  const rows = sups.slice().sort((a, b) => (b.id === p.supplier) - (a.id === p.supplier) || rank(a) - rank(b) || ((a.unit_cost ?? 1e9) + (a.shipping_il || 0)) - ((b.unit_cost ?? 1e9) + (b.shipping_il || 0)));
+  const card = (x) => {
+    const imgs = urlLines(x.images);
+    const landed = x.unit_cost != null ? (x.unit_cost || 0) + (x.shipping_il || 0) : null;
+    const e = p.price && landed != null ? econOf({ price: p.price }, x) : null;
+    const open = () => openRecordById("supplier", x.id);
+    return h("article", { class: `card scard${p.supplier === x.id ? " best" : ""}${x.status === "rejected" ? " off" : ""}` },
+      h("button", { class: "scard-img", onclick: () => (imgs.length ? lightbox({ title: x.name, url: imgs[0], source: "supplier" }) : open()), "aria-label": imgs.length ? "תמונת הספק" : x.name },
+        imgs.length ? pic(imgs[0], x.name) : h("span", { class: "ph" }, icon("factory", "lg")),
+        imgs.length ? h("span", { class: "badge-sup" }, "תמונת ספק · פנימי") : null,
+        imgs.length > 1 ? h("span", { class: "badge-n" }, `+${imgs.length - 1}`) : null),
+      h("div", { class: "scard-body" },
+        h("div", { class: "row-flex" }, p.supplier === x.id ? h("span", { class: "pill brand plain" }, "הספק להזמנות") : best && best.id === x.id ? h("span", { class: "pill good plain" }, "הכי זול עד הבית") : null, x.status ? pill(x.status) : null, h("span", { class: "xs faint ltr" }, x.id)),
+        h("a", { href: `#supplier/${x.id}`, class: "scard-name", dir: "auto", onclick: (ev) => { ev.preventDefault(); open(); } }, x.name),
+        h("div", { class: "scard-nums" },
+          h("div", {}, h("b", {}, landed != null ? money(landed) : "–"), h("span", {}, "עד הבית")),
+          h("div", {}, h("b", {}, x.shipping_days ? fmt(x.shipping_days) : "–"), h("span", {}, "ימים")),
+          h("div", {}, h("b", { class: e ? (e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad") : "" }, e ? money(e.gross) : "–"), h("span", {}, "רווח ליחידה"))),
+        h("div", { class: "row-flex xs muted" }, x.platform ? h("span", { dir: "auto" }, x.platform) : null, x.moq ? h("span", { class: x.moq > 1 ? "bad" : "" }, `מינימום ${fmt(x.moq)}`) : null, x.rating ? h("span", {}, `★ ${fmt(x.rating)}`) : null),
+        !imgs.length && isCj(x) ? h("button", { class: "btn sm ghost", onclick: (ev) => fetchSupplierImages(x, ev.currentTarget, refresh) }, icon("image", "sm"), "תמונות מ-CJ") : null));
+  };
+  const add = h("button", { class: "btn sm", onclick: () => { const sh = openRecord("supplier", null); setTimeout(() => { const sel = sh.el.querySelector("[name=product]"); if (sel) { const set = () => { sel.value = p.id; }; set(); setTimeout(set, 600); } }, 50); } }, icon("plus", "sm"), "ספק");
+  const hunt = h("button", { class: "btn sm primary", onclick: (e) => runOnRecord(PRODUCT_AUTOMATIONS[0], p, e.currentTarget) }, icon("factory", "sm"), "למצוא ספקים");
+  return [h("div", { class: "row-flex sec-tools" }, h("p", { class: "xs faint grow" }, "תמונות הספקים מוצגות רק כאן, להשוואה. הן לא עולות לחנות ולא משמשות ליצירה."), add, hunt),
+    rows.length ? h("div", { class: "sgrid" }, rows.map(card)) : h("div", { class: "card empty" }, icon("factory"), h("b", {}, "עוד אין ספקים"), h("p", { class: "small" }, "צייד הספקים מחפש ספקים בלי מינימום, עם מחיר עד הבית ותמונות להשוואה."))];
+}
+function galleryBlock(p, assets, briefs, refresh) {
+  let filter = sessionStorage.getItem("f:assets") || "all";
+  const live = assets.filter((a) => a.status !== "rejected");
+  const store = urlLines(p.images);
+  const FILTERS = [["all", "הכל"], ["store", "בחנות"], ["ads", "למודעות"], ["ours", "צילומים שלנו"]];
+  const chips = h("div", { class: "chips" });
+  const grid = h("div", { class: "gallery" });
+  const draw = () => {
+    chips.replaceChildren(...FILTERS.map(([k, t]) => h("button", { class: `chip${filter === k ? " on" : ""}`, onclick: () => { filter = k; sessionStorage.setItem("f:assets", k); draw(); } }, t)));
+    const shown = live.filter((a) => filter === "all" || (filter === "store" ? store.includes(a.url) : filter === "ads" ? ["ads", "both"].includes(a.use) && ["ad", "story", "lifestyle"].includes(a.kind) : a.source === "ours"));
+    grid.replaceChildren(...(shown.length ? shown.map((a) => h("button", { class: `tile a${String(a.aspect || "1:1").replace(":", "x")}`, onclick: () => lightbox(a, { product: p, refresh }) }, pic(a.url, a.title),
+      h("span", { class: "tile-meta" }, store.includes(a.url) ? h("span", { class: "dot-store", title: "בעמוד המוצר" }, icon("store", "sm")) : null, h("span", {}, KIND_HE[a.kind] || ""), a.source === "ours" ? h("span", {}, "· שלנו") : null)))
+      : [h("div", { class: "card empty wide" }, icon("image"), h("b", {}, live.length ? "אין תמונות בסינון הזה" : "עוד אין תמונות שלנו"), h("p", { class: "small" }, "יוצרים תמונות מוצר, לייפסטייל ומודעות בסטודיו, או מעלים צילום של הדוגמה."))]));
+  };
+  draw();
+  const briefCard = (c) => h("article", { class: "card bcard" },
+    h("div", { class: "row-flex" }, pill(c.status), h("span", { class: "tag" }, label(c.kind) || "בריף"), h("span", { class: "xs faint ltr grow" }, c.id), c.asset_url ? pic(c.asset_url, "", "bthumb") : null),
+    h("a", { href: `#creative/${c.id}`, class: "bcard-title", dir: "auto", onclick: (e) => { e.preventDefault(); openRecordById("creative", c.id); } }, c.title),
+    c.brief ? h("p", { class: "small muted clamp3", dir: "auto" }, String(c.brief).replace(/\*\*/g, "").slice(0, 400)) : null,
+    h("div", { class: "row-flex" }, h("button", { class: "btn sm", onclick: () => studioSheet(p, { creative: c.id, kind: "ad", refresh }) }, icon("image", "sm"), "תמונה מהבריף"), c.ctr != null ? h("span", { class: "xs faint" }, `CTR ${fmt(c.ctr)}%`) : null));
+  return [
+    h("div", { class: "studio-cta" },
+      h("button", { class: "cta big", onclick: () => studioSheet(p, { refresh }) }, h("span", { class: "cta-ic" }, icon("spark")), h("span", {}, h("b", {}, "ליצור תמונות"), h("small", {}, "מוצר, לייפסטייל, מודעות, באנר"))),
+      h("button", { class: "cta", onclick: () => writerSheet(p, "ad_copy", { refresh }) }, h("span", { class: "cta-ic" }, icon("mega")), h("span", {}, h("b", {}, "טקסטים למודעות"), h("small", {}, "3 זוויות, הוק, כותרת, כפתור"))),
+      h("button", { class: "cta", onclick: () => writerSheet(p, "store_page", { refresh }) }, h("span", { class: "cta-ic" }, icon("store")), h("span", {}, h("b", {}, "טקסט לעמוד המוצר"), h("small", {}, "כותרת, יתרונות, תיאור, שאלות"))),
+      h("button", { class: "cta", onclick: () => uploadOurs(p, refresh) }, h("span", { class: "cta-ic" }, icon("camera")), h("span", {}, h("b", {}, "להעלות צילום שלנו"), h("small", {}, "למשל של הדוגמה, לשימוש כרפרנס")))),
+    h("div", { class: "row-flex sec-tools" }, chips),
+    grid,
+    h("div", { class: "row-flex sec-tools" }, h("h3", { class: "grow sub-h" }, `בריפים וקופי (${briefs.length})`), h("button", { class: "btn sm", onclick: (e) => runOnRecord(PRODUCT_AUTOMATIONS[2], p, e.currentTarget) }, icon("bot", "sm"), "סוכן הבריפים")),
+    briefs.length ? h("div", { class: "bgrid" }, briefs.slice(0, 12).map(briefCard)) : h("p", { class: "small muted" }, "עוד אין בריפים. \"טקסטים למודעות\" כותב 3 זוויות ושומר אותן כבריפים."),
+  ];
+}
+function storeSection(p, refresh) {
+  const imgs = urlLines(p.images);
+  const has = p.store_title || p.description || p.bullets;
+  return [
+    storeBlock(p, { refresh }),
+    h("div", { class: "card pad stack" },
+      h("div", { class: "row-flex" }, h("h3", { class: "grow sub-h" }, "מה הלקוח יראה"), h("button", { class: "btn sm", onclick: () => writerSheet(p, "store_page", { refresh }) }, icon("spark", "sm"), has ? "לכתוב מחדש" : "לכתוב עם Claude"), h("button", { class: "btn sm ghost", onclick: () => openRecord("product", p, { edit: true }) }, icon("edit", "sm"), "עריכה")),
+      imgs.length ? h("div", { class: "store-imgs" }, imgs.map((u, i) => h("span", { class: `si${i === 0 ? " main" : ""}` }, pic(u, "")))) : h("p", { class: "xs faint" }, "אין עדיין תמונות לחנות. בוחרים תמונה בגלריה ← \"לעמוד המוצר בחנות\"."),
+      has ? h("div", { class: "store-preview" }, p.store_title ? h("h3", { dir: "auto" }, p.store_title) : null, p.price ? h("div", { class: "row-flex" }, h("b", { class: "price" }, money(p.price)), p.compare_at_price ? h("s", { class: "faint" }, money(p.compare_at_price)) : null) : null,
+        p.bullets ? h("ul", { class: "ticks" }, String(p.bullets).split(/\r?\n/).filter(Boolean).map((b) => h("li", { dir: "auto" }, b))) : null,
+        p.description ? foldText(htmlText(p.description)) : null) : h("p", { class: "small muted" }, "עוד אין טקסט לחנות.")),
+  ];
+}
+async function viewProductPage(id) {
+  const [p, rel, assets, sups, briefs] = await Promise.all([
+    get("get", { type: "product", id }),
+    get("related", { type: "product", id }).catch(() => ({})),
+    get("list", { type: "asset", product: id }).then((r) => r.records).catch(() => []),
+    get("list", { type: "supplier", product: id }).then((r) => r.records).catch(() => []),
+    get("list", { type: "creative", product: id }).then((r) => r.records).catch(() => []),
+  ]);
+  CURRENT = { view: "product", type: "product", id: p.id };
+  const refresh = () => route({ quiet: true });
+  const liveSups = sups.filter((s) => s.status !== "rejected");
+  const sup = liveSups.find((s) => s.id === p.supplier && s.unit_cost != null) || bestSupplier(liveSups);
+  const e = econOf(p, sup);
+  const F = T("product").fields, W = SCHEMA.weights.values || {};
+  const scored = Object.keys(W).filter((c) => p[c] != null).map((c) => [c, p[c]]);
+  const short = (k) => F[k].label.replace(/^ציון: /, "").replace(/ \(.*\)$/, "");
+  const strong = scored.filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1] || (W[b[0]] || 0) - (W[a[0]] || 0)).slice(0, 3);
+  const weak = scored.filter(([, v]) => v <= 2).sort((a, b) => a[1] - b[1]).slice(0, 2);
+  // the pictures: ours on the store first, then our others, then (marked) the supplier's
+  const store = urlLines(p.images);
+  const ours = assets.filter((a) => a.status !== "rejected").sort((a, b) => (store.includes(b.url) ? 2 : b.status === "approved" ? 1 : 0) - (store.includes(a.url) ? 2 : a.status === "approved" ? 1 : 0));
+  const supImgs = liveSups.flatMap((s) => urlLines(s.images).slice(0, 2).map((u) => ({ url: u, title: s.name, source: "supplier", sid: s.id })));
+  const media = [...ours.map((a) => ({ ...a })), ...supImgs].slice(0, 7);
+  const mainBox = h("div", { class: "pp-main" });
+  const showMain = (m) => mainBox.replaceChildren(
+    h("button", { class: "pp-main-btn", onclick: () => lightbox(m, { product: p, refresh }), "aria-label": "להגדיל" }, pic(m.url, m.title)),
+    m.source === "supplier" ? h("span", { class: "badge-sup" }, "תמונת ספק · פנימי בלבד") : m.source === "ours" ? h("span", { class: "badge-ours" }, "צילום שלנו") : null);
+  if (media.length) showMain(media[0]);
+  else mainBox.replaceChildren(h("div", { class: "pp-ph" }, icon("image", "lg"), h("b", {}, "עוד אין תמונות"), h("button", { class: "btn sm primary", onclick: () => studioSheet(p, { refresh }) }, icon("spark", "sm"), "ליצור תמונות")));
+  const thumbs = media.length > 1 ? h("div", { class: "pp-thumbs" }, media.map((m, i) => h("button", { class: `th${i === 0 ? " on" : ""}${m.source === "supplier" ? " sup" : ""}`, "aria-label": m.title || "תמונה", onclick: (ev) => { showMain(m); for (const b of ev.currentTarget.parentNode.children) b.classList.toggle("on", b === ev.currentTarget); } }, pic(m.url, "")))) : null;
+  const next = p.cheapest_test ? ["הצעד הבא", p.cheapest_test] : !liveSups.length ? ["חסר", "ספק בלי מינימום עם מחיר עד הבית"] : !ours.length ? ["חסר", "תמונות שלנו לחנות ולמודעות"] : !p.store_title ? ["חסר", "טקסט לעמוד המוצר"] : p.main_risk ? ["הסיכון", p.main_risk] : null;
+  const problem = (rel.links || []).find((x) => x.field === "problem");
+  const metric = (k, v, hint, tone) => h("div", { class: `pm ${tone || ""}` }, h("div", { class: "v" }, v), h("div", { class: "k" }, k), hint ? h("div", { class: "h" }, hint) : null);
+  const research = rel.research || [];
+  const comps = rel.competitor || [];
+  // sections, each with its anchor in the strip
+  const SECS = [["score", "ציון"], ["money", "כסף"], ["suppliers", `ספקים${liveSups.length ? ` ${liveSups.length}` : ""}`], ["competitors", `מתחרים${comps.length ? ` ${comps.length}` : ""}`], ["content", `תוכן${ours.length ? ` ${ours.length}` : ""}`], ["store", "חנות"], ["research", "מחקר"]];
+  const sec = (key, title, sub, ...kids) => h("section", { class: "pp-sec", id: `sec-${key}` }, h("div", { class: "pp-sec-head" }, h("h2", {}, title), sub ? h("p", { class: "small muted" }, sub) : null), ...kids);
+  const strip = h("nav", { class: "pp-strip", "aria-label": "חלקי העמוד" }, SECS.map(([k, t]) => h("a", { href: `#product/${p.id}`, class: "chip", onclick: (ev) => { ev.preventDefault(); const el = document.getElementById(`sec-${k}`); if (el) el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); } }, t)));
+  const evidenceRest = evidenceByCriterion(p.evidence, Object.keys(W))._;
+  return [
+    h("div", { class: "pp-top" },
+      h("a", { href: "#product", class: "btn ghost sm back" }, icon("chevron", "sm"), "כל המוצרים"),
+      h("span", { class: "grow" }),
+      h("button", { class: "btn ghost icon", "aria-label": "עריכה", title: "עריכה", onclick: () => openRecord("product", p, { edit: true }) }, icon("edit")),
+      h("button", { class: "btn ghost icon", "aria-label": "לשאול את העוזר", title: "לשאול את העוזר", onclick: () => openAssistant({ ctx: { type: "product", id: p.id } }) }, icon("spark"))),
+    p.veto ? h("div", { class: "banner bad" }, icon("alert"), h("p", {}, `${p.veto}. מוצר עם וטו לא ממשיך לבדיקה.`)) : null,
+    h("div", { class: "pp-hero card" },
+      h("div", { class: "pp-media" }, mainBox, thumbs),
+      h("div", { class: "pp-info" },
+        h("div", { class: "row-flex" }, pill(p.stage), h("span", { class: "xs faint ltr" }, p.id), problem ? h("a", { class: "xs", href: `#problem/${problem.id}`, onclick: (ev) => { ev.preventDefault(); openRecordById("problem", problem.id); } }, icon("target", "sm"), " ", String(problem.title).slice(0, 60)) : null),
+        h("h1", { class: "pp-title", dir: "auto" }, p.store_title || p.name),
+        p.store_title && p.store_title !== p.name ? h("p", { class: "small muted", dir: "auto" }, p.name) : null,
+        h("div", { class: "pp-score" }, scoreRing(p.score, { big: true, veto: !!p.veto }),
+          h("div", { class: "stack-sm grow" },
+            strong.length ? h("div", { class: "sw good" }, icon("up", "sm"), h("span", {}, strong.map(([c, v]) => `${short(c)} ${v}`).join(" · "))) : null,
+            weak.length ? h("div", { class: "sw bad" }, icon("alert", "sm"), h("span", {}, weak.map(([c, v]) => `${short(c)} ${v}`).join(" · "))) : null,
+            h("a", { class: "xs", href: `#product/${p.id}`, onclick: (ev) => { ev.preventDefault(); document.getElementById("sec-score").scrollIntoView({ behavior: "smooth" }); } }, "איך הציון בנוי ←"))),
+        h("div", { class: "pc-metrics" },
+          metric("מחיר", p.price ? money(p.price) : "–", p.compare_at_price ? `לפני הנחה ${money(p.compare_at_price)}` : null),
+          metric("רווח לפני פרסום", e ? money(e.gross) : "–", e ? `${e.pct}%${e.fromSupplier ? " · לפי ספק" : ""}` : "חסרה עלות", e ? (e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad") : ""),
+          metric("CPA לאיזון", e ? money(e.gross) : "–", e && e.gross > 0 ? `ROAS ${fmt(Math.round((10 * p.price) / e.gross) / 10)}` : null),
+          metric("תחרות", p.c_competition != null ? `${p.c_competition}/5` : "–", p.market_orders_est ? `ישירים ~${fmt(p.market_orders_est)}/ח׳` : comps.length ? `${comps.length} מתחרים` : "לא נבדק", p.c_competition >= 4 ? "good" : p.c_competition != null && p.c_competition <= 2 ? "bad" : "")),
+        next ? h("div", { class: "pc-next", dir: "auto" }, h("b", {}, `${next[0]}: `), next[1]) : null,
+        h("div", { class: "pp-actions" },
+          h("button", { class: "btn primary", onclick: () => studioSheet(p, { refresh }) }, icon("spark", "sm"), "ליצור תמונות"),
+          h("button", { class: "btn", onclick: () => writerSheet(p, "ad_copy", { refresh }) }, icon("mega", "sm"), "טקסטים למודעות"),
+          h("button", { class: "btn", onclick: () => openAssistant({ prompt: `מה הצעד הבא הכי חשוב עבור ${p.id}?`, ctx: { type: "product", id: p.id } }) }, icon("bulb", "sm"), "מה הלאה?")))),
+    stageSteps(p.stage),
+    strip,
+    sec("score", "ציון המוצר", `משוקלל לפי מודל גרסה ${SCHEMA.weights.version || 1}, שלומד מתוצאות. לוחצים על קריטריון כדי לראות את הראיות שלו.`, h("div", { class: "card pad" }, scoreBars(p)),
+      h("div", { class: "row-flex" }, PRODUCT_AUTOMATIONS.filter((a) => a.icon !== "factory" && a.icon !== "image").map((a) => h("button", { class: "btn sm", onclick: (ev) => runOnRecord(a, p, ev.currentTarget, { refresh }) }, icon(a.icon, "sm"), a.label)))),
+    sec("money", "כלכלת יחידה", e && e.fromSupplier ? `לפי הספק הכי משתלם (${sup.id}). העלות של המוצר עצמו עוד לא נקבעה.` : null, econBlock(p, sup)),
+    sec("suppliers", "ספקים", "השוואה לפי עלות עד הבית, ימי משלוח ורווח ליחידה.", ...supplierCompare(p, sups, refresh)),
+    sec("competitors", "מתחרים", null, await competitorBlock(p, { refresh })),
+    sec("content", "תוכן: תמונות וטקסטים", "הכל שלנו: נוצר בסטודיו או צולם על ידינו. מכאן זה הולך לחנות ולקמפיינים.", ...galleryBlock(p, assets, briefs, refresh)),
+    sec("store", "בחנות", null, ...storeSection(p, refresh)),
+    sec("research", "מחקר וראיות", null,
+      p.main_risk || p.cheapest_test ? h("div", { class: "facts" }, p.main_risk ? h("div", { class: "fact wide" }, h("div", { class: "k" }, "הסיכון העיקרי"), h("div", { class: "v", dir: "auto" }, inline(p.main_risk))) : null, p.cheapest_test ? h("div", { class: "fact wide" }, h("div", { class: "k" }, "הבדיקה הזולה ביותר"), h("div", { class: "v", dir: "auto" }, inline(p.cheapest_test))) : null) : null,
+      research.length ? h("div", { class: "rows" }, research.slice(0, 8).map((r) => h("a", { class: "rec-row", href: `#research/${r.id}`, onclick: (ev) => { ev.preventDefault(); openRecordById("research", r.id); } }, h("span", { class: "avatar" }, icon("chart")), h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, r.title), h("div", { class: "meta" }, r.status ? pill(r.status) : null, h("span", { class: "id" }, r.id), r.updated ? h("span", {}, ago(r.updated)) : null))))) : null,
+      h("div", { class: "row-flex" }, h("button", { class: "btn sm", onclick: () => researchPicker({ product: p.id, problem: p.problem }) }, icon("chart", "sm"), "מחקר נתונים")),
+      evidenceRest.length ? h("details", { class: "card pad" }, h("summary", {}, "ראיות כלליות"), h("div", { class: "mt" }, md(evidenceRest.join("\n")))) : null,
+      p.notes ? h("details", { class: "card pad" }, h("summary", {}, "הערות"), h("div", { class: "mt" }, md(p.notes))) : null,
+      p.supplier_questions ? h("details", { class: "card pad" }, h("summary", {}, "שאלות לספקים"), h("div", { class: "mt" }, md(p.supplier_questions))) : null,
+      await connections("product", p, rel)),
+    h("p", { class: "meta-line" }, `נוצר ${stamp(p.created)} ע״י ${byWho(p.created_by)} · עודכן ${ago(p.updated)} ע״י ${byWho(p.updated_by)}`),
+  ];
+}
+
 async function route(o = {}) {
   const [view, id] = (location.hash.slice(1) || "overview").split("/");
   const n = ++ROUTING;
@@ -2668,7 +3001,7 @@ async function route(o = {}) {
   const quiet = o.quiet && document.getElementById("main") && $root.dataset.view === view;
   const scroll = window.scrollY;
   // A link straight to a record opens the list with the record on top, so closing the record lands on the list.
-  if (id && (SCHEMA.types[view] || view === "agent" || view === "run")) history.replaceState(null, "", `#${view === "agent" || view === "run" ? "agents" : view}`);
+  if (id && view !== "product" && (SCHEMA.types[view] || view === "agent" || view === "run")) history.replaceState(null, "", `#${view === "agent" || view === "run" ? "agents" : view}`);
   const main = quiet ? document.getElementById("main") : shell(view);
   $root.dataset.view = view;
   if (view !== "ask") CURRENT = { view, type: SCHEMA.types[view] ? view : null, id: null };
@@ -2681,7 +3014,7 @@ async function route(o = {}) {
     else if (view === "agents") content = await viewAgents();
     else if (view === "settings") content = await viewSettings();
     else if (view === "users") content = await viewUsers();
-    else if (view === "product") content = await viewProducts(id);
+    else if (view === "product") content = id ? await viewProductPage(id) : await viewProducts();
     else if (view === "research") { content = await viewResearch(); if (id) setTimeout(() => openRecordById("research", id)); }
     else if (view === "agent" || view === "run") { content = await viewAgents(); if (id) setTimeout(() => openRecordById(view, id)); }
     else if (SCHEMA.types[view]) content = await viewList(view, id);

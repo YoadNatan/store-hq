@@ -157,9 +157,39 @@ const TOOLS = [
   },
   {
     name: "supplier_quote", title: "Quote one CJ listing to Israel", scope: "external",
-    description: "One CJdropshipping listing in depth through the official API: variants with price and weight, and the shipping options to Israel per variant with cost and days. best = the cheapest landed cost in ILS; chosen = the variant a supplier record carries: the one you name with vid or match (a word of the variant name, e.g. \"M\" or \"Black\"; pick the size or model most customers will buy), otherwise the middle-priced quoted one; range_ils = landed cost across quoted variants. save with product (PD-…) saves it as a supplier candidate (per-order, MOQ 1, link, unit cost and shipping in ILS for the chosen variant, evidence with date, variant and range; never pictures); with supplier (SP-…) it updates that record's numbers.",
+    description: "One CJdropshipping listing in depth through the official API: variants with price and weight, and the shipping options to Israel per variant with cost and days. best = the cheapest landed cost in ILS; chosen = the variant a supplier record carries: the one you name with vid or match (a word of the variant name, e.g. \"M\" or \"Black\"; pick the size or model most customers will buy), otherwise the middle-priced quoted one; range_ils = landed cost across quoted variants. save with product (PD-…) saves it as a supplier candidate (per-order, MOQ 1, link, unit cost and shipping in ILS for the chosen variant, evidence with date, variant and range; the listing's picture links go to supplier.images for looking inside the app only, never to the store or as a reference); with supplier (SP-…) it updates that record's numbers.",
     input_schema: obj({ id: { type: "string", description: "CJ pid." }, product: { type: "string" }, supplier: { type: "string" }, variants: { type: "integer", minimum: 1, maximum: 6, description: "How many variants get a shipping quote (default 3)." }, vid: { type: "string" }, match: { type: "string" }, save: { type: "boolean" } }, ["id"]),
     run: async (c, a) => require("./sourcing.js").quote({ ...a, by: c.by }),
+  },
+  {
+    name: "supplier_images", title: "Supplier pictures from CJ (inside the app only)", scope: "external",
+    description: "Fetch a CJ supplier's listing pictures through CJ's API and keep them as links on the supplier record (images), so the team can see and compare suppliers' products inside the app. They are the supplier's pictures: never put them on the store, in ads, or use them as a reference for generated pictures.",
+    input_schema: obj({ supplier: { type: "string", description: "Supplier id (SP-…) with a CJ link." } }, ["supplier"]),
+    run: async (c, a) => require("./studio.js").supplierImages(a.supplier, c.by),
+  },
+  {
+    name: "studio_status", title: "Content studio: budget and setup", scope: "read",
+    description: "The picture studio's state: whether the image model is connected (GEMINI_API_KEY), the model and size, price per picture, the approved monthly budget (a money approval), spend and pictures this month, how many pictures are left, and where files are kept (Vercel Blob or Redis).",
+    input_schema: obj({}),
+    run: async () => require("./studio.js").budget(),
+  },
+  {
+    name: "image_generate", title: "Make our own pictures", scope: "external",
+    description: "Make 1–4 original pictures with the image model (Google Gemini) from a product's facts (our own texts), a creative brief (CR-) and a direction, and save each as an asset record (AS-) with its link, prompt and cost. kind: product (studio shot, 1:1), lifestyle (4:5), ad (4:5), story (9:16), banner (16:9), other; aspect overrides. references: up to 4 of OUR OWN asset ids (generated here or our own photos, e.g. of the sample) to keep the product's look; supplier, marketplace or competitor pictures are refused. text_overlay: Hebrew text to render (check it before use); otherwise no text. Costs money: it works only within an approved monthly budget (it opens the money request once if there is none); agents also stop at a daily cap. Pictures are drafts: the owner picks what goes on the store (asset_to_store) or into ads.",
+    input_schema: obj({ product: { type: "string" }, creative: { type: "string" }, kind: { type: "string", enum: ["product", "lifestyle", "ad", "story", "banner", "other"] }, aspect: { type: "string", enum: ["1:1", "4:5", "9:16", "16:9", "3:4", "4:3"] }, direction: { type: "string", description: "What to show, mood, setting (Hebrew or English)." }, count: { type: "integer", minimum: 1, maximum: 4 }, references: { type: "array", maxItems: 4, items: { type: "string" } }, text_overlay: { type: "string" }, budget_ils: { type: "number", description: "Monthly ceiling to ask for when no budget exists yet (default 100)." } }),
+    run: async (c, a) => require("./studio.js").generate(a, c),
+  },
+  {
+    name: "asset_to_store", title: "Put a picture on the product's store page", scope: "write",
+    description: "Add one of our own pictures (asset AS-…) to its product's store images (product.images, in order), or take it off (remove). It goes to Shopify with the next push, as a draft. Only our own pictures; supplier pictures are refused.",
+    input_schema: obj({ asset: { type: "string" }, remove: { type: "boolean" } }, ["asset"]),
+    run: async (c, a) => require("./studio.js").toStore(a.asset, c.by, a.remove),
+  },
+  {
+    name: "content_write", title: "Write store page or ad copy", scope: "write",
+    description: "Claude writes, in Hebrew and our own words, from the product's facts, its problem, the brand, the hook library (abstract structure only) and the latest learnings: what store_page → title, handle, benefits, description and FAQ; what ad_copy → count (1–6) ad versions, each with angle, opening hook, primary text, headline, CTA and a picture idea. No medical or invented claims, numbers or reviews; facts that are missing are listed. save: store_page writes into the product (store fields; Shopify only on the next push, as a draft); ad_copy saves each version as a creative brief (CR-, kind copy). Without save it returns the draft only; draft + save keeps a draft the person already read without writing it again.",
+    input_schema: obj({ product: { type: "string" }, what: { type: "string", enum: ["store_page", "ad_copy"] }, count: { type: "integer", minimum: 1, maximum: 6 }, direction: { type: "string" }, save: { type: "boolean" }, draft: { type: "object", additionalProperties: true, description: "A draft returned earlier, to save as it is (no new writing)." } }, ["product", "what"]),
+    run: async (c, a) => require("./studio.js").write(a, c),
   },
   {
     name: "research_apify", title: "Run an Apify scraper", scope: "external",
