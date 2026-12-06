@@ -787,7 +787,7 @@ async function overview() {
   const agentName = (id) => (agents.find((a) => a.id === id) || {}).name || id;
   const runs = (await list("run")).sort((a, b) => String(b.started || "").localeCompare(String(a.started || "")));
   const dayAgo = Date.now() - 864e5;
-  const manager = agents.find((a) => a.name === "מנהל העסק");
+  const manager = agents.find((a) => a.name === "המנהל הראשי") || agents.find((a) => a.name === "מנהל העסק");
   const brief = manager ? runs.find((r) => r.agent === manager.id && r.status === "done" && r.summary) : null;
   return {
     today: now().slice(0, 10), counts, products_by_stage: byStage, top_products: top,

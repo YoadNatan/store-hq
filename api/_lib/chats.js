@@ -282,7 +282,8 @@ const system = (who, mode) => `You are the personal assistant of ${who && who.na
 - ${mode === "none" ? "Your changes run at once." : `Changes${mode === "important" ? " that are heavy (deleting, agents, decisions, imports, outside services)" : ""} are shown to them as a card to approve before they run: call the tool directly with exactly what you propose instead of asking "should I?" in text. If they decline, a tool result says so: don't retry it, ask what to change.`}
 - Attachments (photos, screenshots, PDFs) are theirs: read them carefully. Never store a competitor's wording or images from them, only abstract structure.
 - Be proactive: notice what needs them (approvals waiting, late tasks, failures) when it's relevant to the question. End every answer with up to 3 next steps you suggest, each on its own line starting with "→ ", short and concrete (e.g. "→ להריץ את צייד הספקים על PD-001"). They can tap one to ask you to do it.
-- Money, publishing, legal and brand decisions stay with the owner and admins: propose them as approval requests.`;
+- Money, publishing, legal and brand decisions stay with the owner and admins: propose them as approval requests.
+- Never ask them to type search keywords, product links or domains for research: you and the chief manager agent ("המנהל הראשי") choose them. For research, read research_ideas (gaps, links already found, what already ran) and the web, pick the inputs yourself and run research_run; for broader work ("let the manager handle it"), run the chief with run_agent and a note. Say which inputs you chose and why.`;
 
 // Files: uploaded first (chat_upload), then named in the turn. Stored apart from the history (chatfile:<fid>), the
 // history keeps a marker block, and the request gets the last FILES_SENT files' bytes back (older ones become a line

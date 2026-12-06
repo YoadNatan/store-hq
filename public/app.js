@@ -1940,7 +1940,7 @@ async function viewAgents() {
   const installed = new Set(agents.map((a) => a.name));
   const missing = SCHEMA.templates.filter((t) => !installed.has(t.name));
   const integ = SCHEMA.integrations;
-  agents.sort((a, b) => (a.enabled === "no") - (b.enabled === "no") || String(b.last_run || "").localeCompare(String(a.last_run || "")));
+  agents.sort((a, b) => (a.enabled === "no") - (b.enabled === "no") || (b.name === "המנהל הראשי") - (a.name === "המנהל הראשי") || String(b.last_run || "").localeCompare(String(a.last_run || "")));
   const card = (a) => {
     const sw = h("button", { class: `switch ${a.enabled !== "no" ? "on" : ""}`, role: "switch", "aria-checked": a.enabled !== "no" ? "true" : "false", "aria-label": `${a.name} פעיל`, onclick: async () => {
       const next = a.enabled === "no" ? "yes" : "no";
@@ -2401,6 +2401,7 @@ let ROUTING = 0;
 const SRC_ICON = { trends: "chart", amazon_reviews: "thumb", tiktok_ads: "play", tiktok_trends: "up", meta_ads: "eye", traffic: "users", minea: "search", kalodata: "wallet" };
 async function viewResearch() {
   const d = await tool("research_sources", {});
+  const chief = d.chief && d.chief.installed && d.chief.enabled ? d.chief : null;
   const running = d.recent.filter((r) => r.status === "running");
   if (running.length) setTimeout(async () => {
     if ($root.dataset.view !== "research") return;
@@ -2413,21 +2414,56 @@ async function viewResearch() {
     h("div", { class: "row-flex" }, h("span", { class: "avatar" }, icon(SRC_ICON[x.key] || "search")), h("div", { class: "grow" }, h("b", {}, x.name), h("div", { class: "xs muted" }, x.area))),
     h("p", { class: "small" }, x.gives),
     lastLine(x.last),
-    h("div", { class: "row-flex" }, h("span", { class: "xs faint grow" }, manual ? "דרך הדפדפן שלך" : x.cost),
-      h("button", { class: `btn sm ${manual ? "" : "primary"}`, disabled: !manual && !x.on ? "true" : null, onclick: () => researchSheet(x, {}, manual) }, icon(manual ? "send" : "play", "sm"), manual ? "להכין בדיקה" : "להריץ")));
+    !manual && chief ? h("span", { class: "xs faint" }, x.cost) : null,
+    h("div", { class: "row-flex" }, !manual && chief ? h("span", { class: "grow" }) : h("span", { class: "xs faint grow" }, manual ? "דרך הדפדפן שלך" : x.cost),
+      !manual && chief ? h("button", { class: "btn sm ghost", disabled: !x.on ? "true" : null, title: "להקליד קלט בעצמך", onclick: () => researchSheet(x, {}, manual) }, "ידני") : null,
+      !manual && chief
+        ? h("button", { class: "btn sm primary", disabled: !x.on ? "true" : null, onclick: (e) => runChief(chief, `מחקר ממוקד: הרץ עכשיו את המקור ${x.key} (${x.name}). בחר בעצמך את הקלט הכי שימושי לפי research_ideas (פערים, מה כבר רץ) והאינטרנט, קשר למוצר או לבעיה, ובסוף כתוב בשתי שורות מה בחרת ולמה ומה יצא.`, e.currentTarget) }, icon("spark", "sm"), "המנהל יבחר ויריץ")
+        : h("button", { class: `btn sm ${manual ? "" : "primary"}`, disabled: !manual && !x.on ? "true" : null, onclick: () => researchSheet(x, {}, manual) }, icon(manual ? "send" : "play", "sm"), manual ? "להכין בדיקה" : "להריץ")));
   const recent = d.recent.length ? h("div", { class: "rows" }, d.recent.map((r) => h("a", { class: "rec-row", href: `#research/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("research", r.id); } },
     h("span", { class: "avatar" }, icon(SRC_ICON[r.source] || "search")),
-    h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, r.title), h("div", { class: "meta" }, pill(r.status === "running" ? "running" : r.status), r.headline ? h("span", { dir: "auto" }, r.headline) : null, r.product ? h("span", { class: "tag ltr" }, r.product) : null, h("span", { class: "id" }, r.id), h("span", { class: "faint" }, `· ${ago(r.created)}`)))))) : h("div", { class: "card empty" }, icon("chart"), h("b", {}, "עוד אין הרצות"), "בוחרים מקור למעלה ולוחצים \"להריץ\".");
+    h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, r.title), h("div", { class: "meta" }, pill(r.status === "running" ? "running" : r.status), r.headline ? h("span", { dir: "auto" }, r.headline) : null, r.product ? h("span", { class: "tag ltr" }, r.product) : null, h("span", { class: "id" }, r.id), h("span", { class: "faint" }, `· ${ago(r.created)}`)))))) : h("div", { class: "card empty" }, icon("chart"), h("b", {}, "עוד אין הרצות"), "המנהל הראשי בוחר ומריץ לבד, או לוחצים על מקור למעלה.");
   return [
     h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "מחקר ונתונים"), h("div", { class: "sub" }, "כל כלי המחקר במקום אחד. כל הרצה נשמרת, מסוכמת בעברית ומופיעה גם בדף המוצר.")),
       h("button", { class: "btn sm", onclick: () => openAssistant({ prompt: "איזה מחקר הכי כדאי להריץ עכשיו למוצר המוביל, ולמה? תציע מקור וקלט מדויק.", ctx: { view: "research" } }) }, icon("spark", "sm"), "מה להריץ?")),
     d.apify ? null : h("div", { class: "banner warn" }, icon("alert"), h("p", {}, "Apify לא מחובר (חסר APIFY_TOKEN), אז ההרצות כבויות. Minea ו-Kalodata עובדים דרך הדפדפן.")),
     d.claude ? null : h("div", { class: "banner info" }, icon("info"), h("p", {}, "בלי מפתח Claude הסיכומים כוללים רק ספירות, בלי נושאים וסוגי הוקים.")),
+    chiefCard(d.chief),
     h("section", {}, h("div", { class: "section-title" }, h("h2", {}, "להריץ עכשיו")), h("div", { class: "src-grid" }, d.sources.map((x) => card(x, false)))),
     h("section", {}, h("div", { class: "section-title" }, h("h2", {}, "דרך הדפדפן שלך")), h("div", { class: "src-grid" }, d.manual.map((x) => card(x, true)))),
     h("section", {}, h("div", { class: "section-title" }, h("h2", {}, "הרצות אחרונות"), h("span", { class: "count zero" }, d.recent.length)), recent),
     h("section", {}, h("div", { class: "section-title" }, h("h2", {}, "רץ לבד, בלי ללחוץ")), h("div", { class: "card" }, h("div", { class: "card-body stack" }, d.auto.map((a) => h("a", { class: "row-flex", href: a.href }, icon("refresh", "sm"), h("b", { class: "small" }, a.name), h("span", { class: "xs muted grow" }, a.how)))))),
   ];
+}
+// The chief manager above the agents: it chooses research inputs itself and queues the other agents.
+const CHIEF_ALL = "מחקר לפי הצורך: בדוק ב-research_ideas מה חסר ומה כבר רץ, בחר בעצמך עד 4 הרצות עם הקלט הכי שימושי (מילות מפתח בעברית, קישורי Amazon, דומיינים של מתחרים), הרץ, קשר למוצרים, והפעל סוכנים שצריכים לפעול על התוצאות. בסוף: מה הרצת, למה, ומה יצא.";
+async function runChief(chief, note, btn) {
+  if (!SCHEMA.integrations.anthropic) { toast("המנהל כבוי: חסר מפתח Claude API.", { bad: true }); return; }
+  const old = btn ? [...btn.childNodes] : null;
+  if (btn) { btn.disabled = true; btn.replaceChildren(h("span", { class: "spin" }), "המנהל בוחר ומריץ…"); }
+  toast("המנהל הראשי התחיל. אפשר להמשיך לעבוד, התוצאות יופיעו כאן.");
+  try {
+    const run = await tool("run_agent", { agent: chief.id, note });
+    if (run.skipped) toast(run.reason, { bad: true });
+    else toast(run.status === "done" ? "המנהל הראשי סיים." : `המנהל הראשי: ${label(runStatus(run.status))}`, { action: { label: "מה הוא עשה", run: () => openRecordById("run", run.id) }, ms: 9000, bad: run.status === "failed" });
+  } catch (e) { toast(e.message, { bad: true }); }
+  if (btn) { btn.disabled = false; btn.replaceChildren(...old); }
+  if ($root.dataset.view === "research") route({ quiet: true });
+}
+function chiefCard(c) {
+  if (!c) return null;
+  if (!c.installed) return h("div", { class: "card chief-card" }, h("div", { class: "card-body stack" },
+    h("div", { class: "row-flex" }, h("span", { class: "avatar" }, icon("spark")), h("b", { class: "grow" }, "המנהל הראשי לא מותקן")),
+    h("button", { class: "btn sm primary", onclick: async (e) => { e.currentTarget.disabled = true; await tool("install_agent", { template: "chief" }).catch((x) => toast(x.message, { bad: true })); route({ quiet: true }); } }, "להתקין")));
+  const last = c.last;
+  return h("div", { class: "card chief-card" }, h("div", { class: "card-body stack" },
+    h("div", { class: "row-flex" }, h("span", { class: "avatar" }, icon("spark")),
+      h("div", { class: "grow" }, h("b", {}, "המנהל הראשי"), h("div", { class: "xs muted" }, "בוחר לבד מילות מפתח, קישורים ומתחרים, מריץ מחקר ומפעיל את הסוכנים. כל בוקר ב-8:00, ובכל רגע מכאן."))),
+    last ? h("a", { class: "chief-last small", href: `#run/${last.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", last.id); } },
+      h("span", { class: "xs faint" }, `ריצה אחרונה · ${ago(last.at)} · ${label(runStatus(last.status))}`), h("span", { class: "clamp2", dir: "auto" }, last.summary || "")) : h("span", { class: "xs faint" }, "עוד לא רץ."),
+    (c.queue || []).length ? h("div", { class: "stack-sm" }, h("span", { class: "xs muted" }, "בתור לשעה הקרובה:"), h("div", { class: "chips wrap" }, c.queue.map((q) => h("span", { class: "tag", title: q.note, dir: "auto" }, q.name)))) : null,
+    h("div", { class: "row-flex" }, h("span", { class: "grow" }),
+      c.enabled ? h("button", { class: "btn primary", onclick: (e) => runChief(c, CHIEF_ALL, e.currentTarget) }, icon("spark", "sm"), "שהמנהל יחליט ויריץ") : h("span", { class: "xs muted" }, "כבוי במסך הסוכנים."))));
 }
 // Pick a source first (from a product or problem page), then the form.
 async function researchPicker(ctx) {

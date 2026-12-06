@@ -871,3 +871,9 @@ details.killed { margin-top: 14px; }
 .approval-what pre.draft.clamp { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .approval-what .fold { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .approval-card .approval-box { display: flex; flex-direction: column; gap: 10px; }
+/* the chief manager card on the research hub */
+.chief-card { border-color: color-mix(in srgb, var(--brand) 40%, var(--line)); background: var(--brand-soft); }
+.chief-card .avatar { background: var(--brand); color: var(--brand-ink); }
+.chief-last { display: flex; flex-direction: column; gap: 2px; color: var(--ink-2); text-decoration: none; }
+.chief-last .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.stack-sm { display: flex; flex-direction: column; gap: 4px; }

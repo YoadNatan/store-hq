@@ -274,6 +274,8 @@ const V4 = [
 // read once done.
 async function ensureSeed() {
   if ((process.env.SHQ_NO_SEED || "") === "1") return null;
+  // The chief manager (once): upgrades "מנהל העסק" in place or installs it.
+  await require("./agents.js").ensureChief("import").catch((e) => console.error("chief:", e && e.message));
   const S = require("./store.js");
   const M = require("./model.js");
   const done = await S.hget("cfg", "seeded");
