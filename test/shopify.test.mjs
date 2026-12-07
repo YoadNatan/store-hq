@@ -82,7 +82,7 @@ const save = (type, fields, id) => tool("save_record", { type, fields, id });
 
 let brand, product, goodSup;
 test("a brand without a store: the money approval and the owner's steps, once", async () => {
-  brand = await save("brand", { name: "הליכה רגועה", promise: "כלב שהולך לידך.\n\nערכה עם תוכנית אימון.", support_email: "hi@example.com", business_name: "עסק לדוגמה", shipping_days: "10–20 ימי עסקים", size_exchange: "החלפת מידה ראשונה עלינו." });
+  brand = await save("brand", { name: "הליכה רגועה", promise: "כלב שהולך לידך.\n\nערכה עם תוכנית אימון.", support_email: "hi@example.com", business_name: "עסק לדוגמה", business_id: "000000000", shipping_days: "10–20 ימי עסקים", size_exchange: "החלפת מידה ראשונה עלינו." });
   assert.equal(brand.status, "planning");
   const r = await tool("shopify_setup_store", { brand: brand.id });
   assert.equal(r.ok, false);
@@ -255,11 +255,12 @@ test("prepared before the store exists, built by itself on the first connection"
   const dry = await tool("shopify_push_product", { id: p1.id, dry_run: true });
   assert.match(dry.input.descriptionHtml, /<p>איך מודדים: היקף חזה\.<\/p><table class="storehq-size-guide"><thead><tr><th>מידה<\/th><th>היקף חזה<\/th><\/tr><\/thead><tbody><tr><td>S<\/td><td>40–50<\/td><\/tr><\/tbody><\/table>/);
   const before = calls.filter((c) => c.query && c.query.includes("productSet")).length;
-  const c = await tool("shopify_connect", { shop: "nachat-test.myshopify.com" });
+  const c = await tool("shopify_connect", { shop: b.id });
   assert.equal(c.ok, true, JSON.stringify(c));
   assert.equal(c.brand, b.id);
   assert.deepEqual(c.build.pushed, [p1.id]);
   assert.ok(c.build.failed.some((x) => x.startsWith(p2.id)));
+  assert.ok(c.build.setup.policies.missing.includes("business_name"), "no legal request while business details are missing");
   assert.equal(calls.filter((x) => x.query && x.query.includes("productSet")).length, before + 1);
   b = await tool("get_record", { type: "brand", id: b.id });
   assert.equal(b.shop, "nachat-test.myshopify.com");
