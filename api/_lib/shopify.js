@@ -646,7 +646,8 @@ async function setupStore(brandRef, opts, by) {
   await S.hset("cfg", `shopify_pages:${shop}`, written);
   for (const m of missing) checks.push(`• חסר במותג: ${m}`);
   // Policies (legal): only the exact text the owner approved.
-  const pr = await policyRequest(brand, by, true);
+  // No legal request while the business details are missing: they are part of the text, so it would change again.
+  const pr = await policyRequest(brand, by, false);
   let policies;
   if (pr.yes) {
     const res = [];
@@ -657,7 +658,8 @@ async function setupStore(brandRef, opts, by) {
     policies = { written: res, approval: pr.yes };
     done.push(`המדיניות נכתבה לחנות לפי האישור ${pr.yes}.`);
   } else if (pr.rejected) policies = { rejected: pr.rejected, note: "הנוסח הזה נדחה; לעדכן את פרטי המותג או את התבנית ולהריץ שוב." };
-  else policies = { waiting: pr.waiting };
+  else if (pr.waiting) policies = { waiting: pr.waiting };
+  else { policies = { missing: pr.missing }; owner.push(`פרטי העסק במותג (${pr.missing.join(", ")}): בלעדיהם אין נוסח מדיניות לאישור ואין עמוד יצירת קשר.`); }
   // Webhooks, so orders arrive by themselves.
   let webhooks;
   try { webhooks = await ensureWebhooks(shop, siteUrl()); } catch (e) { webhooks = { error: e.message.slice(0, 200) }; }
@@ -667,7 +669,7 @@ async function setupStore(brandRef, opts, by) {
   if (notPushed.length) checks.push(`• מוצרים שעוד לא בחנות: ${notPushed.join(", ")} (shopify_push_product)`);
   const report = [`חנות ${d.shop.name} (${shop}), נבדק ${new Date().toLocaleString("he-IL", { timeZone: "Asia/Jerusalem" })}`, "", "**בדיקות**", ...checks.map((c) => `- ${c}`),
     done.length ? "\n**מה עשיתי**" : "", ...done.map((x) => `- ${x}`),
-    `\n**מדיניות**\n- ${policies.waiting ? `מחכה לאישור משפטי ${policies.waiting}` : policies.rejected ? `נדחתה (${policies.rejected})` : `נכתבה (${policies.approval})`}`,
+    `\n**מדיניות**\n- ${policies.waiting ? `מחכה לאישור משפטי ${policies.waiting}` : policies.rejected ? `נדחתה (${policies.rejected})` : policies.missing ? `עוד לא נפתחה בקשת אישור: חסר במותג ${policies.missing.join(", ")}` : `נכתבה (${policies.approval})`}`,
     owner.length ? "\n**צריך אותך**" : "", ...owner.map((x) => `- ${x}`)].filter((x) => x !== "").join("\n");
   const fields = { setup_report: report.slice(0, 19000), checked: now() };
   if (["planning", "store_created", "connected"].includes(brand.status || "planning")) fields.status = "setup";
