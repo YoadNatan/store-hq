@@ -49,8 +49,10 @@ function shopify(url, opts) {
     if (query.includes("shopLocaleEnable")) { shopState.locales.push({ locale: "he", primary: false, published: false }); return { shopLocaleEnable: { shopLocale: { locale: "he", published: false }, userErrors: [] } }; }
     if (query.includes("theme(id")) return { theme: { files: { nodes: [{ filename: "layout/theme.liquid", body: { content: shopState.theme } }] } } };
     if (query.includes("themeFilesUpsert")) { shopState.theme = v.files[0].body.value; return { themeFilesUpsert: { upsertedThemeFiles: [{ filename: "layout/theme.liquid" }], userErrors: [] } }; }
-    if (query.includes("pageCreate")) { const p = { id: `gid://shopify/Page/${shopState.pages.length + 1}`, ...v.p }; shopState.pages.push(p); return { pageCreate: { page: { id: p.id, handle: p.handle }, userErrors: [] } }; }
-    if (query.includes("pageUpdate")) { const p = shopState.pages.find((x) => x.id === v.id); Object.assign(p, v.p); return { pageUpdate: { page: { id: p.id }, userErrors: [] } }; }
+    // Like Shopify, keep its own form of the HTML, not the exact text sent.
+    const norm = (o) => (o.body == null ? o : { ...o, body: `${String(o.body).replace(/\n/g, "")}\n` });
+    if (query.includes("pageCreate")) { const p = { id: `gid://shopify/Page/${shopState.pages.length + 1}`, ...norm(v.p) }; shopState.pages.push(p); return { pageCreate: { page: { id: p.id, handle: p.handle, body: p.body }, userErrors: [] } }; }
+    if (query.includes("pageUpdate")) { const p = shopState.pages.find((x) => x.id === v.id); Object.assign(p, norm(v.p)); return { pageUpdate: { page: { id: p.id, body: p.body }, userErrors: [] } }; }
     if (query.includes("shopPolicyUpdate")) { shopState.policies[v.p.type] = v.p.body; return { shopPolicyUpdate: { shopPolicy: { id: "x", type: v.p.type }, userErrors: [] } }; }
     if (query.includes("webhookSubscriptions")) return { webhookSubscriptions: { nodes: [] } };
     throw new Error(`fake shopify: unhandled ${query.slice(0, 60)}`);
@@ -195,6 +197,14 @@ test("setup: Hebrew, RTL check and patch, hidden pages, policies only after lega
   await save("brand", { returns_days: 30 }, brand.id);
   r = await tool("shopify_setup_store", { brand: brand.id });
   assert.ok(r.policies.waiting);
+  // Pages Shopify stored in its own form are still ours: a brand change rewrites them, and a rerun is quiet.
+  assert.match(shopState.pages.find((p) => p.handle === "faq").body, /30 ימים/);
+  assert.ok(r.checks.every((c) => !c.includes('"שאלות נפוצות" נערך')));
+  r = await tool("shopify_setup_store", { brand: brand.id });
+  assert.ok(r.checks.some((c) => c.includes('✓ עמוד "שאלות נפוצות" מעודכן')));
+  // refresh_pages rewrites a page Store HQ created even after a hand edit.
+  r = await tool("shopify_setup_store", { brand: brand.id, refresh_pages: true });
+  assert.notEqual(shopState.pages.find((p) => p.handle === "about").body, "<p>נערך ידנית</p>");
 });
 
 test("an order from the store says which supplier gets each line", async () => {
