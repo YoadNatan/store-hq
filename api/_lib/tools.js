@@ -260,8 +260,8 @@ const TOOLS = [
   {
     name: "shopify_setup_store", title: "Check and set up a brand's store", scope: "external",
     description: "For a brand without a store: opens the money approval for Shopify Basic, returns the owner's steps and what is already prepared (prepared: the pages, the legal request for the policies once the business details are filled, and each product's exact draft with what blocks it). The first connection of the store builds it by itself: every product of the brand as a draft, then this setup. For a connected store: checks currency (ILS), time zone, Hebrew as the default language (adds Hebrew if missing), whether the main theme sets right-to-left (rtl_patch: true patches layout/theme.liquid, keeping a backup), creates the pages (about, contact, FAQ, size guide) as hidden drafts from the brand record, registers order webhooks, and writes the policies (refund, shipping, privacy, terms, contact) only after the owner approved that exact text (opens the legal request otherwise). Saves the report on the brand.",
-    input_schema: obj({ brand: { type: "string", description: "Brand id (BR-…), name or shop." }, rtl_patch: { type: "boolean" } }, ["brand"]),
-    run: async (c, a) => SH.setupStore(a.brand, { rtl_patch: a.rtl_patch }, c.by),
+    input_schema: obj({ brand: { type: "string", description: "Brand id (BR-…), name or shop." }, rtl_patch: { type: "boolean" }, refresh_pages: { type: "boolean", description: "Rewrite the pages Store HQ created from the brand record even if their text changed in Shopify (overwrites manual edits)." } }, ["brand"]),
+    run: async (c, a) => SH.setupStore(a.brand, { rtl_patch: a.rtl_patch, refresh_pages: a.refresh_pages }, c.by),
   },
   {
     name: "competitor_check", title: "Check a competitor now", scope: "write",

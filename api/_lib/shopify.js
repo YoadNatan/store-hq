@@ -628,20 +628,26 @@ async function setupStore(brandRef, opts, by) {
   const { pages, missing } = pageTemplates(brand, products);
   const have = new Map((d.pages.nodes || []).map((p) => [p.handle, p]));
   const written = (await S.hget("cfg", `shopify_pages:${shop}`)) || {};
+  // Shopify rewrites the HTML it stores, so we keep two hashes per page: what we sent and what Shopify kept.
+  // Old entries are a plain string (the hash we sent); refresh_pages lets those be rewritten once.
+  const mark = (handle, sent, kept) => { written[handle] = { sent: hash(sent), kept: hash(kept == null ? sent : kept) }; };
   for (const pg of pages) {
     const cur = have.get(pg.handle);
+    const w = written[pg.handle];
     if (!cur) {
-      const r = await gql(shop, `mutation($p: PageCreateInput!) { pageCreate(page: $p) { page { id handle } userErrors { field message } } }`, { p: { title: pg.title, handle: pg.handle, body: pg.body, isPublished: false } });
+      const r = await gql(shop, `mutation($p: PageCreateInput!) { pageCreate(page: $p) { page { id handle body } userErrors { field message } } }`, { p: { title: pg.title, handle: pg.handle, body: pg.body, isPublished: false } });
       const e = userErrors(r.pageCreate);
-      if (e) checks.push(`✗ עמוד ${pg.title}: ${e}`); else { done.push(`עמוד "${pg.title}" נוצר כטיוטה מוסתרת.`); written[pg.handle] = hash(pg.body); }
-    } else if (cur.body !== pg.body) {
-      // Only rewrite pages we wrote and nobody changed since.
-      if (written[pg.handle] && written[pg.handle] === hash(cur.body)) {
-        const r = await gql(shop, `mutation($id: ID!, $p: PageUpdateInput!) { pageUpdate(id: $id, page: $p) { page { id } userErrors { field message } } }`, { id: cur.id, p: { title: pg.title, body: pg.body } });
-        const e = userErrors(r.pageUpdate);
-        if (e) checks.push(`✗ עמוד ${pg.title}: ${e}`); else { done.push(`עמוד "${pg.title}" עודכן מפרטי המותג.`); written[pg.handle] = hash(pg.body); }
-      } else checks.push(`• עמוד "${pg.title}" נערך ב-Shopify ידנית, לא דרסתי.`);
-    } else checks.push(`✓ עמוד "${pg.title}" מעודכן`);
+      if (e) checks.push(`✗ עמוד ${pg.title}: ${e}`); else { done.push(`עמוד "${pg.title}" נוצר כטיוטה מוסתרת.`); mark(pg.handle, pg.body, r.pageCreate.page?.body); }
+      continue;
+    }
+    const ours = w && typeof w === "object" && w.kept === hash(cur.body);
+    if (cur.body === pg.body || (ours && w.sent === hash(pg.body))) { checks.push(`✓ עמוד "${pg.title}" מעודכן`); continue; }
+    // Only rewrite pages we wrote and nobody changed since (or, with refresh_pages, any page Store HQ created).
+    if (ours || (w && opts.refresh_pages)) {
+      const r = await gql(shop, `mutation($id: ID!, $p: PageUpdateInput!) { pageUpdate(id: $id, page: $p) { page { id body } userErrors { field message } } }`, { id: cur.id, p: { title: pg.title, body: pg.body } });
+      const e = userErrors(r.pageUpdate);
+      if (e) checks.push(`✗ עמוד ${pg.title}: ${e}`); else { done.push(`עמוד "${pg.title}" עודכן מפרטי המותג.`); mark(pg.handle, pg.body, r.pageUpdate.page?.body); }
+    } else checks.push(`• עמוד "${pg.title}" נערך ב-Shopify ידנית, לא דרסתי${w ? " (refresh_pages: true כדי לכתוב אותו מחדש מפרטי המותג)" : ""}.`);
   }
   await S.hset("cfg", `shopify_pages:${shop}`, written);
   for (const m of missing) checks.push(`• חסר במותג: ${m}`);
