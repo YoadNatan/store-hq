@@ -188,7 +188,11 @@ async function finishInstall(query, req) {
 }
 // Try to connect without a click (client credentials). If the store is in another organization, say how instead.
 async function connect(shopIn, by) {
-  const shop = normShop(shopIn) || (await shopFor(await brandOf(shopIn)));
+  // A brand id ("BR-001") or name first: a bare word would otherwise read as "<word>.myshopify.com".
+  const b = /\./.test(String(shopIn || "")) ? null : await brandOf(shopIn);
+  const planned = b && !normShop(b.shop) && (/[a-z0-9][a-z0-9-]*\.myshopify\.com/i.exec(String(b.shop || "")) || [])[0];
+  const shop = b ? (planned ? normShop(planned) : await shopFor(b)) : normShop(shopIn);
+  if (!shop) throw bad("כתובת חנות לא תקינה: xxx.myshopify.com או מזהה מותג.");
   if (legacyOn() && shop === legacyShop()) return afterConnect(shop, siteUrl(), by);
   if (!appOn()) return { ok: false, shop, error: "חסרים SHOPIFY_CLIENT_ID ו-SHOPIFY_CLIENT_SECRET בהגדרות Vercel.", owner_steps: OWNER_APP_STEPS(siteUrl()) };
   try {

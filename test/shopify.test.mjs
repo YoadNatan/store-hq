@@ -255,7 +255,7 @@ test("prepared before the store exists, built by itself on the first connection"
   const dry = await tool("shopify_push_product", { id: p1.id, dry_run: true });
   assert.match(dry.input.descriptionHtml, /<p>איך מודדים: היקף חזה\.<\/p><table class="storehq-size-guide"><thead><tr><th>מידה<\/th><th>היקף חזה<\/th><\/tr><\/thead><tbody><tr><td>S<\/td><td>40–50<\/td><\/tr><\/tbody><\/table>/);
   const before = calls.filter((c) => c.query && c.query.includes("productSet")).length;
-  const c = await tool("shopify_connect", { shop: "nachat-test.myshopify.com" });
+  const c = await tool("shopify_connect", { shop: b.id });
   assert.equal(c.ok, true, JSON.stringify(c));
   assert.equal(c.brand, b.id);
   assert.deepEqual(c.build.pushed, [p1.id]);
