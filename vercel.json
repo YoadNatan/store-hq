@@ -22,6 +22,9 @@
     },
     "api/mcp.js": {
       "maxDuration": 300
+    },
+    "api/shopify.js": {
+      "maxDuration": 300
     }
   },
   "rewrites": [
