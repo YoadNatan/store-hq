@@ -45,7 +45,7 @@ npm test
 
 ## Scheduling
 
-`vercel.json` runs `/api/tick` once a day at 05:00 UTC (07:00/08:00 Israel), which is what the Hobby plan allows. `.github/workflows/tick.yml` adds a free hourly clock: GitHub Actions calls `/api/tick?mode=frequent` at minute 7 of every hour, so each agent waits for its own hour. It needs the repository secret `CRON_SECRET` (same value as in Vercel). While hourly ticks keep coming (within 3 hours), the daily Vercel tick waits for each agent's hour too; if they stop, it runs every agent due that day. On Pro you can instead set the Vercel cron to `0 * * * *` with `CRON_MODE=frequent`.
+`vercel.json` runs `/api/tick` once a day at 05:00 UTC (07:00/08:00 Israel), which is what the Hobby plan allows. `.github/workflows/tick.yml` adds a free hourly clock: GitHub Actions calls `/api/tick?mode=frequent` at minute 7 of every hour, so each agent waits for its own hour. It needs the repository secret `CRON_SECRET` (same value as in Vercel). While hourly ticks keep coming (within 3 hours), the daily Vercel tick waits for each agent's hour too; if they stop, it runs every agent due that day. An agent that is turned off is never started by the clock, only by hand. On Pro you can instead set the Vercel cron to `0 * * * *` with `CRON_MODE=frequent`.
 
 ## Shopify
 

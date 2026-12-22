@@ -11,7 +11,8 @@
 //
 // Schedules are in Israel time. The clock (api/tick.js) is Vercel cron once a day (Hobby plan, vercel.json) plus an
 // hourly GitHub Actions workflow (.github/workflows/tick.yml). In frequent mode each agent waits for its hour; in daily
-// mode (no hourly clock lately) a due agent runs at the daily tick whatever its hour.
+// mode (no hourly clock lately) a due agent runs at the daily tick whatever its hour. enabled=no means the clock never
+// starts the agent (schedule, chief's queue or continuing a partial run); a person can still run it by hand.
 "use strict";
 const S = require("./store.js");
 const M = require("./model.js");
@@ -530,10 +531,12 @@ async function tick(budgetMs, o = {}) {
     const r = await runAgent(a, { trigger: "schedule", budgetMs: Math.min(240000, left) });
     out.ran.push({ agent: a.id, status: r.status || r.reason });
   }
-  // Leftover time goes to runs that stopped early (one per agent, newest first).
+  // Leftover time goes to runs that stopped early (one per agent, newest first). An agent that is turned off is not
+  // continued by the clock; a person can still continue its run with the button.
+  const on = new Set((await M.list("agent")).filter((a) => a.enabled !== "no").map((a) => a.id));
   const seen = new Set();
   for (const p of await continuable()) {
-    if (seen.has(p.agent)) continue;
+    if (seen.has(p.agent) || !on.has(p.agent)) continue;
     seen.add(p.agent);
     const left = (budgetMs || 30000) - (Date.now() - t0);
     if (left < MIN_RUN_MS) { out.left++; continue; }

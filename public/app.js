@@ -1319,6 +1319,7 @@ function runBanner(r) {
   const name = (OV && OV.agent_names && OV.agent_names[r.agent]) || r.agent;
   const kids = [h("b", {}, "הריצה נעצרה לפני שסיימה. "), STOP_TEXT[stop] || "", " מה שהסוכן שמר עד אז נשאר ברשומות."];
   if (r.continued_by) kids.push(" היא הומשכה בריצה ", runLink(r.continued_by), ".");
+  else if (OV && (OV.agents_off || []).includes(r.agent)) kids.push(" הסוכן כבוי, אז היא תמשיך רק אם לוחצים על הכפתור.");
   else kids.push(" ההמשך ירוץ לבד בפעימה הבאה של השעון, או עכשיו בכפתור.");
   const btn = r.continued_by ? null : h("button", { class: "btn sm primary", onclick: async (e) => {
     const b = e.currentTarget; const old = [...b.childNodes];
@@ -1357,6 +1358,7 @@ async function agentView(a, shown) {
 }
 const DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 function scheduleText(a) {
+  if (a.enabled === "no") return "רק כשמפעילים";
   const hr = `${String(a.hour ?? 8).padStart(2, "0")}:00`;
   if (a.schedule === "hourly") return `כל שעה, מ-${hr}`;
   if (a.schedule === "daily") return `כל יום ב-${hr}`;
@@ -2413,7 +2415,7 @@ let ROUTING = 0;
 const SRC_ICON = { trends: "chart", amazon_reviews: "thumb", tiktok_ads: "play", tiktok_trends: "up", meta_ads: "eye", traffic: "users", minea: "search", kalodata: "wallet" };
 async function viewResearch() {
   const d = await tool("research_sources", {});
-  const chief = d.chief && d.chief.installed && d.chief.enabled ? d.chief : null;
+  const chief = d.chief && d.chief.installed ? d.chief : null;
   const running = d.recent.filter((r) => r.status === "running");
   if (running.length) setTimeout(async () => {
     if ($root.dataset.view !== "research") return;
@@ -2470,12 +2472,12 @@ function chiefCard(c) {
   const last = c.last;
   return h("div", { class: "card chief-card" }, h("div", { class: "card-body stack" },
     h("div", { class: "row-flex" }, h("span", { class: "avatar" }, icon("spark")),
-      h("div", { class: "grow" }, h("b", {}, "המנהל הראשי"), h("div", { class: "xs muted" }, "בוחר לבד מילות מפתח, קישורים ומתחרים, מריץ מחקר ומפעיל את הסוכנים. כל בוקר ב-8:00, ובכל רגע מכאן."))),
+      h("div", { class: "grow" }, h("b", {}, "המנהל הראשי"), h("div", { class: "xs muted" }, `בוחר לבד מילות מפתח, קישורים ומתחרים, מריץ מחקר ומפעיל את הסוכנים. ${c.enabled ? "כל בוקר ב-8:00, ובכל רגע מכאן." : "רץ רק כשלוחצים כאן."}`))),
     last ? h("a", { class: "chief-last small", href: `#run/${last.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", last.id); } },
       h("span", { class: "xs faint" }, `ריצה אחרונה · ${ago(last.at)} · ${label(runStatus(last.status))}`), h("span", { class: "clamp2", dir: "auto" }, last.summary || "")) : h("span", { class: "xs faint" }, "עוד לא רץ."),
     (c.queue || []).length ? h("div", { class: "stack-sm" }, h("span", { class: "xs muted" }, "בתור לשעה הקרובה:"), h("div", { class: "chips wrap" }, c.queue.map((q) => h("span", { class: "tag", title: q.note, dir: "auto" }, q.name)))) : null,
     h("div", { class: "row-flex" }, h("span", { class: "grow" }),
-      c.enabled ? h("button", { class: "btn primary", onclick: (e) => runChief(c, CHIEF_ALL, e.currentTarget) }, icon("spark", "sm"), "שהמנהל יחליט ויריץ") : h("span", { class: "xs muted" }, "כבוי במסך הסוכנים."))));
+      h("button", { class: "btn primary", onclick: (e) => runChief(c, CHIEF_ALL, e.currentTarget) }, icon("spark", "sm"), "שהמנהל יחליט ויריץ"))));
 }
 // Pick a source first (from a product or problem page), then the form.
 async function researchPicker(ctx) {
