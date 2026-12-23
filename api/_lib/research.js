@@ -284,7 +284,7 @@ async function sources() {
     manual: MANUAL.map((s) => ({ ...s, last: brief(last(s.key)) })),
     auto: [
       { name: "מתחרים: קטלוג ומחירים", how: "כל מתחרה נבדק לבד לפי התדירות שלו", href: "#competitor" },
-      { name: "מתחרים: מודעות ותנועה", how: apifyOn() ? "נאסף אוטומטית דרך Apify בכל בדיקה" : "בדיקה שבועית מוכנה בדפדפן (אין APIFY_TOKEN)", href: "#competitor" },
+      { name: "מתחרים: מודעות ותנועה", how: apifyOn() ? "נאסף דרך Apify רק כשלוחצים \"לבדוק עכשיו\" במתחרה" : "בדיקה שבועית מוכנה בדפדפן (אין APIFY_TOKEN)", href: "#competitor" },
       { name: "דירוג תנועה Cloudflare Radar", how: process.env.CLOUDFLARE_API_TOKEN ? "פעיל בכל בדיקת מתחרה" : "כבוי: חסר CLOUDFLARE_API_TOKEN", href: "#competitor" },
       ...(() => { const st = require("./sourcing.js").status(); return [
         { name: "ספקים ומשלוח לישראל: CJdropshipping API", how: st.cj.connected ? "פעיל: חיפוש, וריאציות ועלות משלוח לישראל (supplier_search, supplier_quote)" : "כבוי: חסר CJ_API_KEY", href: "#supplier" },

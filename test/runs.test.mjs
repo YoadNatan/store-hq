@@ -91,3 +91,21 @@ test("the tick marks runs cut off by the server and continues partial runs", asy
   assert.equal(marked.stop, "killed");
   assert.ok(marked.continued_by);
 });
+
+test("an agent that is turned off: the clock starts nothing for it, a person still can", async () => {
+  const S = createRequire(import.meta.url)("../api/_lib/store.js");
+  await tool("save_record", { type: "agent", id: agent.id, fields: { schedule: "daily", hour: 0, enabled: "no" } });
+  const old = await tool("list_records", { type: "run", limit: 1 });
+  const at = new Date(Date.now() - 3600e3).toISOString();
+  await S.hset("rec:run", "RN-901", { ...old.records[0], id: "RN-901", agent: agent.id, status: "partial", stop: "time_budget", started: at, finished: at, continues: 0, continued_by: undefined, continued_from: undefined, summary: "נשאר עוד." });
+  await S.hset("cfg", "agentq", [{ agent: agent.id, name: "x", note: "בדיקה", at: new Date().toISOString() }]);
+  await S.hset("cfg", "clock", {});
+  const reqs = fake(() => said("בוצע."));
+  const out = await AG.tick(250000, { frequent: true });
+  assert.deepEqual(out.ran, [], "no schedule, no queue, no continuing");
+  assert.equal(reqs.length, 0, "no paid call");
+  assert.equal((await AG.queueOf()).length, 0);
+  assert.ok((await app({ op: "tool", name: "get_overview", args: {} })).json.result.agents_off.includes(agent.id));
+  assert.equal((await tool("run_agent", { agent: agent.id, continue_run: "RN-901" })).status, "done");
+  assert.equal((await tool("run_agent", { agent: agent.id })).status, "done");
+});
