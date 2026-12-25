@@ -1,13 +1,15 @@
 // Store HQ · the research hub: every data source the research stage chose, in one place, each one a button.
-// A run starts an Apify actor and returns at once (runs take minutes, a request has seconds); the page asks again a
-// few seconds later (research_poll) and the clock collects whatever is still open. What comes back is summarised into a
-// `research` record (RS-): numbers, counts and our own paraphrases only. Review text, ad wording, titles and creative
-// are read in memory (Claude Haiku names themes, hook types and product kinds) and never stored.
-// Sources without an API (Minea, Kalodata) get a prepared browser check instead.
+// Nothing here is paid (owner's ask, 25.12.2026: no Apify). Two kinds of source:
+//   server   read by our own server in seconds (free.js): Amazon product pages, Google autocomplete, Tranco ranking.
+//   browser  sites that refuse servers (Google Trends, Meta Ad Library, TikTok) or have no API (Minea, Kalodata): a run
+//            prepares a check for Claude in the owner's browser, and its rows come back through research_poll {items}.
+// Either way the result is summarised into a `research` record (RS-): numbers, counts and our own paraphrases only.
+// Review text and ad wording are never stored.
 "use strict";
 const S = require("./store.js");
 const M = require("./model.js");
 const CMP = require("./competitors.js");
+const FREE = require("./free.js");
 
 const now = () => new Date().toISOString();
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
@@ -18,7 +20,6 @@ const pct = (part, all) => (all ? Math.round((100 * part) / all) : 0);
 const fmtN = (v) => (v == null ? "–" : Number(v).toLocaleString("en-US"));
 const ANGLE_HE = { question: "שאלה", bold_claim: "טענה נועזת", pattern_interrupt: "שבירת דפוס", before_after: "לפני/אחרי", pov: "נקודת מבט", problem_agitation: "הגברת הכאב", social_proof: "הוכחה חברתית", curiosity_gap: "פער סקרנות", demo: "הדגמה" };
 const FORMAT_HE = { video: "וידאו", image: "תמונה", carousel: "קרוסלה", other: "אחר" };
-const FORMAT_OF = { VIDEO: "video", IMAGE: "image", CAROUSEL: "carousel", DCO: "carousel", DPA: "carousel" };
 
 // Claude Haiku with a JSON schema. null without a key or on any error (the summary then says what it couldn't do).
 async function haiku(system, user, schema, maxTokens) {
@@ -34,88 +35,83 @@ async function haiku(system, user, schema, maxTokens) {
   } catch { return null; }
 }
 const ANGLES = () => M.TYPES.hook.fields.hook_type.options.map((o) => (typeof o === "string" ? o : o.value));
-// Per ad: its hook type and the kind of product it sells, in two or three Hebrew words of our own.
-async function adsRead(texts) {
-  if (!texts.length) return [];
-  const r = await haiku(
-    `For each ad, name its opening hook type (one of: ${ANGLES().join(", ")}) and the kind of product it sells in 1-3 plain Hebrew words (a generic category such as "רתמה לכלב", never a brand). Reply only with the list, in order. Do not quote or repeat the ads.`,
-    texts.map((t, i) => `<ad n="${i + 1}">${clip(t, 500)}</ad>`).join("\n"),
-    { type: "object", properties: { ads: { type: "array", items: { type: "object", properties: { angle: { type: "string", enum: ANGLES() }, product: { type: "string" } }, required: ["angle", "product"], additionalProperties: false } } }, required: ["ads"], additionalProperties: false },
-    3000);
-  return texts.map((_, i) => (r && r.ads && r.ads[i]) || null);
-}
-
 // ---------- the sources ----------
-// fields: what the form asks. input(params): the actor's input. sum(items, params): { summary, data, title }.
-const PET = "19000000000";
+// fields: what the form asks. run(params) (server sources) → { summary, data, headline } or { error }.
+// sum(items, params, total) + url(params) + collect(params) (browser sources): where to look, what each row holds.
+const STOP = "אם מופיע אימות רובוט, חסימה או בקשת התחברות: אל תנסה לעבור אותם. עצור וכתוב לי מה הופיע.";
+const COUNTRIES = [["US", "ארה״ב"], ["GB", "בריטניה"], ["IL", "ישראל"]];
 const SOURCES = [
   {
-    key: "trends", name: "Google Trends ישראל", actor: "apify~google-trends-scraper", area: "ביקוש",
+    key: "amazon_reviews", name: "ביקורות Amazon", area: "כאבים",
+    gives: "כל הדירוגים של המוצר: פיזור כוכבים, כמה נקנו בחודש האחרון, דירוג מכירות, ועל מה קונים מתלוננים (כמה מזכירים כל נושא לטובה ולרעה).",
+    cost: "חינם, כמה שניות",
+    fields: [{ k: "url", label: "קישור למוצר ב-Amazon", req: true, placeholder: "https://www.amazon.com/dp/…" }],
+    run: (p) => amazonRun(p),
+  },
+  {
+    key: "suggest", name: "מה מחפשים בגוגל בישראל", area: "ביקוש",
+    gives: "החיפושים שגוגל משלים בעברית סביב מונח: באילו מילים ישראלים משתמשים, מה הבעיה שהם מחפשים ומה כוונת הקנייה. בלי נפח חיפוש.",
+    cost: "חינם, כמה שניות",
+    fields: [{ k: "terms", label: "עד 5 מונחים (מופרדים בפסיק)", req: true, placeholder: "רתמה לכלב, וסט לכלב" }],
+    run: (p) => suggestRun(p),
+  },
+  {
+    key: "traffic", name: "דירוג תנועה לאתר (Tranco)", area: "תחרות",
+    gives: "המקום של האתר בדירוג העולמי ואיך הוא זז בחודש האחרון. דירוג יחסי, לא מספר ביקורים.",
+    cost: "חינם, מיידי",
+    fields: [{ k: "domain", label: "דומיין", req: true, placeholder: "petrix.co.il" }],
+    run: (p) => trafficRun(p),
+  },
+];
+// Through the owner's browser: Claude reads the public page there and hands back only the rows described in collect.
+const MANUAL = [
+  {
+    key: "trends", name: "Google Trends ישראל", area: "ביקוש",
     gives: "כמה מחפשים בישראל, מגמה מול שנה שעברה, עונתיות וחיפושים קשורים. עד 5 מונחים להשוואה.",
-    cost: "כ-0.05$ להרצה",
+    how: "Google חוסם שרתים, אז Claude קורא את זה בדפדפן שלך. חינם.",
     fields: [
       { k: "terms", label: "מונחי חיפוש (מופרדים בפסיק)", req: true, placeholder: "רתמה לכלב, אילוף כלבים, רצועה לכלב" },
       { k: "range", label: "תקופה", options: [["today 5-y", "5 שנים"], ["", "12 חודשים"], ["today 3-m", "3 חודשים"]] },
     ],
-    input: (p) => { const terms = splitTerms(p.terms).slice(0, 5); return { searchTerms: [terms.join(",")], isMultiple: true, geo: "IL", timeRange: p.range ?? "today 5-y", maxItems: 5 }; },
-    sum: trendsSum,
+    url: (p) => `https://trends.google.com/trends/explore?geo=IL&date=${encodeURIComponent(p.range || (p.range === "" ? "today 12-m" : "today 5-y"))}&q=${splitTerms(p.terms).slice(0, 5).map(encodeURIComponent).join(",")}`,
+    collect: () => `מהגרף "עניין לאורך זמן" (אפשר דרך כפתור ההורדה CSV): שורה לכל נקודת זמן, {date: "YYYY-MM-DD", values: [מספר לכל מונח, לפי הסדר]}. ערך "<1" הוא 0. ואם מוצגים חיפושים קשורים: {related: "החיפוש", value: מספר}.`,
+    sum: (items, p) => trendsSum(trendRows(items, p), p),
   },
   {
-    key: "amazon_reviews", name: "ביקורות Amazon", actor: "junglee~amazon-reviews-scraper", area: "כאבים",
-    gives: "דירוג, פיזור כוכבים והכאבים והשבחים החוזרים במוצר (מנוסח מחדש, בלי ציטוטים).",
-    cost: "בתוכנית החינמית: 10 ביקורות למוצר בהרצה",
-    fields: [
-      { k: "url", label: "קישור למוצר ב-Amazon", req: true, placeholder: "https://www.amazon.com/dp/…" },
-      { k: "critical", label: "רק ביקורות ביקורתיות (1–3 כוכבים)", options: [["", "הכל"], ["critical", "רק ביקורתיות"]] },
-    ],
-    input: (p) => ({ productUrls: [{ url: String(p.url).trim() }], maxReviews: 100, sort: "helpful", filterByRatings: [p.critical === "critical" ? "critical" : "allStars"], includeGdprSensitive: false }),
-    sum: amazonSum,
+    key: "meta_ads", name: "ספריית המודעות של Meta (ישראל)", area: "תחרות",
+    gives: "מי מפרסם בישראל על מילת מפתח: כמה מודעות, כמה מפרסמים, כמה זמן רצות, פורמטים וסוגי הוקים. בלי ניסוחים.",
+    how: "Meta חוסמת שרתים, אז Claude קורא את הספרייה הציבורית בדפדפן, בלי להתחבר לפייסבוק. חינם.",
+    fields: [{ k: "q", label: "מילת מפתח", req: true, placeholder: "רתמה לכלב" }],
+    url: (p) => CMP.ADLIB(String(p.q).trim()),
+    collect: () => `חשוב: רק בחלון שלא מחובר לפייסבוק. עד 50 מודעות פעילות, שורה לכל מודעה: {advertiser: "שם הדף", started: "YYYY-MM-DD", format: "video|image|carousel|other", angle: "${ANGLES().join("|")}"}. ובשדה total את מספר התוצאות שמוצג בראש הדף.`,
+    sum: (items, _p, total) => metaAdsSum(items, total),
   },
   {
-    key: "tiktok_ads", name: "המודעות המובילות ב-TikTok", actor: "codebyte~tiktok-creative-center-top-ads", area: "הוקים ומודעות",
+    key: "tiktok_ads", name: "המודעות המובילות ב-TikTok", area: "הוקים ומודעות",
     gives: "המודעות הכי חזקות בתחום חיות המחמד: אילו מוצרים, אילו סוגי הוקים, CTR ולייקים. רק מבנה וספירות.",
-    cost: "כ-0.10$ להרצה",
-    fields: [
-      { k: "country", label: "מדינה", options: [["US", "ארה״ב"], ["GB", "בריטניה"], ["IL", "ישראל"]] },
-      { k: "period", label: "תקופה", options: [["30", "30 יום"], ["180", "180 יום"], ["7", "7 ימים"]] },
-    ],
-    input: (p) => ({ country: [p.country || "US"], period: p.period || "30", industry: [PET], sort_by: "impression", limit: 50 }),
-    sum: tiktokAdsSum,
+    how: "Claude קורא את TikTok Creative Center בדפדפן שלך. חינם.",
+    fields: [{ k: "country", label: "מדינה", options: COUNTRIES }, { k: "period", label: "תקופה", options: [["30", "30 יום"], ["180", "180 יום"], ["7", "7 ימים"]] }],
+    url: () => "https://ads.tiktok.com/creative/creativeCenter/trends",
+    collect: (p) => `ב-Top Ads, סינון: תחום חיות מחמד (Pets), מדינה ${p.country || "US"}, ${p.period || 30} הימים האחרונים. עד 30 מודעות, שורה לכל אחת: {product: "סוג המוצר ב-1 עד 3 מילים שלך, לא מותג", angle: "${ANGLES().join("|")}", ctr: מספר באחוזים או null, likes: מספר או null}.`,
+    sum: (items) => tiktokAdsSum(items),
   },
   {
-    key: "tiktok_trends", name: "האשטגים חמים ב-TikTok", actor: "data_xplorer~tiktok-trends", area: "ביקוש",
+    key: "tiktok_trends", name: "האשטגים חמים ב-TikTok", area: "ביקוש",
     gives: "ההאשטגים שעולים עכשיו במדינה, עם צפיות ופוסטים. טוב לזיהוי טרנד מוקדם.",
-    cost: "כ-0.02$ להרצה",
+    how: "Claude קורא את TikTok Creative Center בדפדפן שלך. חינם.",
     fields: [
-      { k: "country", label: "מדינה", options: [["IL", "ישראל"], ["US", "ארה״ב"], ["GB", "בריטניה"]] },
+      { k: "country", label: "מדינה", options: [COUNTRIES[2], COUNTRIES[0], COUNTRIES[1]] },
       { k: "period", label: "תקופה", options: [["30", "30 יום"], ["7", "7 ימים"], ["90", "90 יום"]] },
       { k: "pets", label: "רק חיות מחמד", options: [["yes", "כן"], ["", "כל התחומים"]] },
     ],
-    input: (p) => ({ trendType: "hashtags", countryCode: p.country || "IL", hashtagPeriod: p.period || "30", industryId: p.pets === "" ? "" : PET, maxItems: 50 }),
-    sum: tiktokTrendsSum,
+    url: () => "https://ads.tiktok.com/creative/creativeCenter/trends",
+    collect: (p) => `ב-Trends, האשטגים, סינון: מדינה ${p.country || "IL"}, ${p.period || 30} הימים האחרונים${p.pets === "" ? "" : ", תחום חיות מחמד (Pets)"}. עד 30 שורות: {hashtag: "בלי #", rank: מספר, views: מספר או null, posts: מספר או null, up: true אם מסומן כעולה או חדש}.`,
+    sum: (items) => tiktokTrendsSum(items),
   },
-  {
-    key: "meta_ads", name: "ספריית המודעות של Meta (ישראל)", actor: "apify~facebook-ads-scraper", area: "תחרות",
-    gives: "מי מפרסם בישראל על מילת מפתח: כמה מודעות, כמה מפרסמים, כמה זמן רצות, פורמטים וסוגי הוקים. בלי ניסוחים.",
-    cost: "כ-0.25$ להרצה (50 מודעות)",
-    fields: [{ k: "q", label: "מילת מפתח", req: true, placeholder: "רתמה לכלב" }],
-    input: (p) => ({ startUrls: [{ url: CMP.ADLIB(String(p.q).trim()) }], resultsLimit: 50, activeStatus: "active" }),
-    sum: metaAdsSum,
-  },
-  {
-    key: "traffic", name: "תנועה לאתר (Similarweb)", actor: "tri_angle~fast-similarweb-scraper", area: "תחרות",
-    gives: "ביקורים בחודש ודירוג בישראל לאתר אחד (הערכה ציבורית). לאתרים קטנים אין נתון.",
-    cost: "כ-0.01$ להרצה",
-    fields: [{ k: "domain", label: "דומיין", req: true, placeholder: "petrix.co.il" }],
-    input: (p) => ({ websites: [domainOf(p.domain)] }),
-    sum: trafficSum,
-  },
-];
-// No API: a prepared check in the owner's browser (they signed up there themselves).
-const MANUAL = [
   { key: "minea", name: "Minea", area: "מוצרים ומודעות", url: "https://app.minea.com/", gives: "מוצרים ומודעות מנצחים בפייסבוק וטיקטוק, לפי מדינה ונישה.", how: "אין API ציבורי: Store HQ מכין בדיקה ל-Claude בדפדפן שלך, והתוצאות חוזרות לכאן כרשומת מחקר." },
   { key: "kalodata", name: "Kalodata", area: "מכירות", url: "https://www.kalodata.com/", gives: "מכירות משוערות של מוצרים ב-TikTok Shop.", how: "אין API ציבורי: Store HQ מכין בדיקה ל-Claude בדפדפן שלך, והתוצאות חוזרות לכאן כרשומת מחקר." },
 ];
+const MANUAL_BY = Object.fromEntries(MANUAL.map((s) => [s.key, s]));
 const BY_KEY = Object.fromEntries(SOURCES.map((s) => [s.key, s]));
 
 function splitTerms(s) { return String(s || "").split(/[,\n،]/).map((x) => x.trim()).filter(Boolean); }
@@ -162,66 +158,80 @@ function trendsSum(items, p) {
   };
 }
 
-async function amazonSum(items) {
-  const rows = items.filter((x) => x && !x.error && (x.ratingScore != null || x.reviewDescription || x.reviewTitle));
-  if (!rows.length) return { summary: "לא חזרו ביקורות (קישור לא נכון, מוצר בלי ביקורות, או חסימה זמנית). כדאי לנסות שוב או מוצר אחר.", data: { count: 0 } };
-  const stars = rows.map((r) => n(r.ratingScore)).filter((x) => x != null);
-  const dist = [5, 4, 3, 2, 1].map((s) => [s, stars.filter((x) => Math.round(x) === s).length]);
-  const avg = stars.length ? Math.round((10 * stars.reduce((a, b) => a + b, 0)) / stars.length) / 10 : null;
-  const prod = rows.find((r) => r.productTitle || r.product) || {};
-  const totalRatings = n(prod.countRatings ?? prod.reviewsCount ?? (prod.product && prod.product.reviewsCount));
-  const texts = rows.map((r) => `${n(r.ratingScore) || "?"}★ ${clip(r.reviewTitle, 80)} · ${clip(r.reviewDescription, 400)}`);
-  const t = await haiku(
-    "You read product reviews and report the recurring themes in plain Hebrew, in your own words (max 12 words each, never quote or copy a phrase, no names). kind: pain for complaints, praise for what buyers like. count: how many of the reviews mention it.",
-    texts.map((x, i) => `<review n="${i + 1}">${x}</review>`).join("\n"),
-    { type: "object", properties: { themes: { type: "array", items: { type: "object", properties: { theme: { type: "string" }, kind: { type: "string", enum: ["pain", "praise"] }, count: { type: "integer" } }, required: ["theme", "kind", "count"], additionalProperties: false } } }, required: ["themes"], additionalProperties: false });
-  const themes = t && Array.isArray(t.themes) ? t.themes.slice(0, 10).map((x) => ({ theme: clip(x.theme, 90), kind: x.kind, count: Math.min(rows.length, Math.max(0, Number(x.count) || 0)) })).sort((a, b) => b.count - a.count) : null;
-  const pains = (themes || []).filter((x) => x.kind === "pain"), praise = (themes || []).filter((x) => x.kind === "praise");
+// The rows a browser check of Google Trends hands back, in the shape trendsSum reads.
+function trendRows(items, p) {
+  const names = splitTerms(p.terms).slice(0, 5);
+  const pts = items.filter((x) => Array.isArray(x.values) && Date.parse(x.date)).map((x) => ({ time: String(Date.parse(x.date) / 1000), value: x.values.slice(0, names.length) }));
+  return [{ searchTerm: names.join(","), interestOverTime_timelineData: pts, relatedQueries_top: items.filter((x) => x.related).map((x) => ({ query: x.related, value: x.value })) }];
+}
+
+const TOPIC_HE = { quality: "איכות", functionality: "תפקוד", "ease of use": "קלות שימוש", "pull control": "שליטה במשיכה", effectiveness: "יעילות", fit: "התאמה ומידה", size: "מידה", sizing: "מידות", comfort: "נוחות", durability: "עמידות", "value for money": "תמורה למחיר", appearance: "מראה", "noise level": "רעש", "ease of cleaning": "קלות ניקוי", safety: "בטיחות", adjustability: "כוונון", weight: "משקל", smell: "ריח", odor: "ריח", color: "צבע", design: "עיצוב", stability: "יציבות", strength: "חוזק", leakage: "דליפות", "battery life": "סוללה", power: "עוצמה", material: "חומר", "material quality": "איכות החומר", "calming effect": "השפעה מרגיעה", "pet safety": "בטיחות לחיה", sturdiness: "יציבות וחוזק" };
+const topicHe = (t) => TOPIC_HE[String(t).toLowerCase()] || t;
+async function amazonRun(p) {
+  const d = await FREE.amazon(p.url);
+  if (!d.ok) return { error: d.error };
+  // What exactly bothers buyers in the topics they complain about, in our own words. The page's text stays in memory.
+  const bad = d.topics.filter((t) => t.negative >= 5).sort((a, b) => b.negative_pct - a.negative_pct).slice(0, 5);
+  const r = bad.length && d.said ? await haiku(
+    "You get the review section of a product page. For each topic listed, say what buyers complain about, in plain Hebrew and your own words (max 12 words, never quote or copy a phrase, no names). Use only what the section says; when it says nothing about a topic, return an empty detail.",
+    `Topics: ${bad.map((t) => t.topic).join(", ")}\n<section>${d.said}</section>`,
+    { type: "object", properties: { details: { type: "array", items: { type: "object", properties: { topic: { type: "string" }, detail: { type: "string" } }, required: ["topic", "detail"], additionalProperties: false } } }, required: ["details"], additionalProperties: false }) : null;
+  const detail = Object.fromEntries(((r && r.details) || []).map((x) => [String(x.topic).toLowerCase(), clip(x.detail, 90)]));
+  const topics = d.topics.map((t) => ({ ...t, name: topicHe(t.topic), detail: detail[t.topic.toLowerCase()] || "" }));
+  const worst = bad.map((b) => topics.find((t) => t.topic === b.topic));
+  const line = (t) => `- ${t.name}: ${t.negative_pct}% שליליות (${fmtN(t.negative)} מתוך ${fmtN(t.positive + t.negative)} שהזכירו)${t.detail ? `. ${t.detail}` : ""}`;
   return {
     summary: [
-      `${rows.length} ביקורות נקראו${avg != null ? `, ממוצע ${avg}★` : ""}${totalRatings ? ` (במוצר ${fmtN(totalRatings)} דירוגים)` : ""}. פיזור: ${dist.map(([s, c]) => `${s}★ ${c}`).join(" · ")}.`,
-      pains.length ? `כאבים חוזרים:\n${pains.map((x) => `- ${x.theme} (${x.count}/${rows.length})`).join("\n")}` : "",
-      praise.length ? `מה אוהבים:\n${praise.map((x) => `- ${x.theme} (${x.count}/${rows.length})`).join("\n")}` : "",
-      themes ? "" : "את הנושאים לא סיכמתי (אין מפתח Claude זמין). הספירות למעלה מדויקות.",
-      rows.length <= 10 ? "מדגם קטן (מגבלת התוכנית החינמית של Apify): סימן כיוון, לא הוכחה." : "",
+      `${d.avg != null ? `${d.avg}★` : "אין ממוצע"}${d.total_ratings != null ? ` על סמך ${fmtN(d.total_ratings)} דירוגים` : ""}.${d.dist ? ` פיזור: ${d.dist.map(([s, c]) => `${s}★ ${c}%`).join(" · ")}.` : ""}`,
+      d.bought_month ? `נקנו ${d.bought_month} בחודש האחרון, לפי Amazon.` : "",
+      d.ranks.length ? `דירוג מכירות: ${d.ranks.map((x) => `#${fmtN(x.rank)} ב-${x.category}`).join(" · ")}.` : "",
+      worst.length ? `על מה מתלוננים:\n${worst.map(line).join("\n")}` : "Amazon לא מציג נושאים מהביקורות למוצר הזה.",
     ].filter(Boolean).join("\n"),
-    data: { count: rows.length, avg, dist, total_ratings: totalRatings, themes },
-    headline: pains[0] ? `כאב מוביל: ${pains[0].theme}` : avg != null ? `ממוצע ${avg}★ ב-${rows.length} ביקורות` : `${rows.length} ביקורות`,
+    data: { count: d.total_ratings || 0, avg: d.avg, total_ratings: d.total_ratings, dist: d.dist, dist_pct: true, bought_month: d.bought_month, ranks: d.ranks, topics },
+    headline: worst[0] ? `כאב מוביל: ${worst[0].name} (${worst[0].negative_pct}% שליליות)` : d.avg != null ? `${d.avg}★, ${fmtN(d.total_ratings)} דירוגים` : "",
+    read: d.total_ratings || 0,
   };
 }
 
-async function tiktokAdsSum(items) {
-  const rows = items.filter((x) => x && !x.error);
-  if (!rows.length) return { summary: "TikTok לא החזיר מודעות לסינון הזה.", data: { count: 0 } };
-  const text = (r) => [r.ad_title, r.title, r.brand_name ? "" : "", r.video_info && r.video_info.desc].filter(Boolean).join(" · ");
-  const read = await adsRead(rows.map(text));
-  const products = countBy(read.map((x) => x && x.product && clip(x.product, 30)));
-  const angles = countBy(read.map((x) => x && x.angle));
-  const ctr = median(rows.map((r) => n(r.ctr)));
-  const likes = median(rows.map((r) => n(r.like ?? r.likes)));
-  const objectives = countBy(rows.map((r) => r.objective_key || r.objective));
+async function suggestRun(p) {
+  const terms = await FREE.suggest(splitTerms(p.terms));
+  if (terms.every((t) => !t.count && t.failed)) return { error: "Google לא ענה להשלמות החיפוש. אפשר לנסות שוב מאוחר יותר." };
+  terms.sort((a, b) => b.count - a.count);
+  const lines = terms.map((t) => (t.count
+    ? `- **${t.term}**: ${t.count} חיפושים סביבו (כוונת קנייה ${t.intents.buy}, בעיה ${t.intents.problem}, מידה והתאמה ${t.intents.fit}). למשל: ${t.queries.slice(0, 6).join(", ")}`
+    : `- **${t.term}**: ${t.failed ? "לא התקבלה תשובה" : "אין השלמות, סימן לחיפוש דליל"}`));
+  return {
+    summary: ["אלה חיפושים אמיתיים שגוגל משלים בעברית בישראל. המספר הוא כמה ניסוחים שונים נמצאו, לא כמה אנשים מחפשים.", ...lines].join("\n"),
+    data: { terms }, headline: terms[0].count ? `${terms[0].term}: ${terms[0].count} ניסוחי חיפוש` : "אין השלמות למונחים האלה",
+    read: terms.reduce((a, t) => a + t.count, 0),
+  };
+}
+
+const okAngle = (a) => (ANGLES().includes(a) ? a : null);
+function tiktokAdsSum(items) {
+  const rows = items.filter((x) => x && (x.product || x.angle || x.ctr != null));
+  if (!rows.length) return { summary: "הבדיקה לא החזירה מודעות לסינון הזה.", data: { count: 0 } };
+  const products = countBy(rows.map((x) => x.product && clip(x.product, 30)));
+  const angles = countBy(rows.map((x) => okAngle(x.angle)));
+  const ctr = median(rows.map((r) => (r.ctr == null ? null : n(r.ctr))));
+  const likes = median(rows.map((r) => (r.likes == null ? null : n(r.likes))));
   return {
     summary: [
-      `${rows.length} מודעות מובילות בתחום חיות המחמד${ctr != null ? `, CTR חציוני ${ctr < 1 ? Math.round(ctr * 1000) / 10 : Math.round(ctr * 10) / 10}%` : ""}${likes != null ? `, לייקים חציוני ${fmtN(likes)}` : ""}.`,
+      `${rows.length} מודעות מובילות בתחום חיות המחמד${ctr != null ? `, CTR חציוני ${ctr}%` : ""}${likes != null ? `, לייקים חציוני ${fmtN(likes)}` : ""}.`,
       products.length ? `מה מוכרים: ${products.slice(0, 8).map(([k, c]) => `${k} ${c}`).join(" · ")}` : "",
       angles.length ? `סוגי הוקים: ${angles.slice(0, 6).map(([k, c]) => `${ANGLE_HE[k] || k} ${pct(c, rows.length)}%`).join(" · ")}` : "",
-      objectives.length ? `מטרות קמפיין: ${objectives.slice(0, 4).map(([k, c]) => `${k} ${c}`).join(" · ")}` : "",
-      read.some(Boolean) ? "" : "מוצרים והוקים לא סווגו (אין מפתח Claude זמין).",
     ].filter(Boolean).join("\n"),
-    data: { count: rows.length, products, angles, ctr_median: ctr, likes_median: likes, objectives },
+    data: { count: rows.length, products, angles, ctr_median: ctr, ctr_pct: true, likes_median: likes },
     headline: products[0] ? `הכי הרבה מודעות: ${products[0][0]} (${products[0][1]})` : `${rows.length} מודעות`,
   };
 }
 
 function tiktokTrendsSum(items) {
   const rows = items.filter((x) => x && !x.error).map((r) => ({
-    tag: clip(r.hashtag_name || r.hashtagName || r.hashtag || r.name || "", 40),
-    views: n(r.video_views ?? r.videoViews ?? r.views),
-    posts: n(r.publish_cnt ?? r.publishCnt ?? r.posts ?? r.postCount),
-    rank: n(r.rank),
-    up: r.rank_diff_type === 1 || r.rankDiffType === 1 || r.is_new === true || r.isNew === true,
+    tag: clip(String(r.hashtag || "").replace(/^#/, ""), 40),
+    views: r.views == null ? null : n(r.views), posts: r.posts == null ? null : n(r.posts), rank: r.rank == null ? null : n(r.rank), up: r.up === true,
   })).filter((r) => r.tag);
-  if (!rows.length) return { summary: "TikTok לא החזיר האשטגים לסינון הזה.", data: { count: 0 } };
+  if (!rows.length) return { summary: "הבדיקה לא החזירה האשטגים לסינון הזה.", data: { count: 0 } };
   rows.sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999) || (b.views || 0) - (a.views || 0));
   const top = rows.slice(0, 20);
   return {
@@ -231,21 +241,14 @@ function tiktokTrendsSum(items) {
   };
 }
 
-async function metaAdsSum(items) {
-  const ads = items.filter((x) => x && !x.error && (x.adArchiveID || x.adArchiveId || x.snapshot));
+function metaAdsSum(items, totalSeen) {
+  const ads = items.filter((x) => x && (x.advertiser || x.started));
   if (!ads.length) return { summary: "לא נמצאו מודעות פעילות בישראל למילה הזו. או שאין תחרות בפרסום, או שהמילה לא מופיעה בטקסט המודעות.", data: { count: 0 } };
-  const day = 864e5;
-  const started = ads.map((a) => Date.parse(a.startDateFormatted || (a.startDate ? new Date(a.startDate * 1000).toISOString() : "")) || null);
-  const ages = started.filter(Boolean).map((t) => Math.round((Date.now() - t) / day));
-  const advertisers = countBy(ads.map((a) => clip(a.pageName, 40)));
-  const formats = countBy(ads.map((a) => FORMAT_OF[String((a.snapshot && a.snapshot.displayFormat) || "").toUpperCase()] || "other"));
-  const total = Math.max(ads.length, ...ads.map((a) => Number(a.totalCount) || 0));
-  const read = await adsRead(ads.map((a) => {
-    const sn = a.snapshot || {};
-    const b = sn.body && (sn.body.text || (sn.body.markup && sn.body.markup.__html));
-    return [sn.title, b].filter(Boolean).join(" · ").replace(/<[^>]+>/g, " ");
-  }));
-  const angles = countBy(read.map((x) => x && x.angle));
+  const ages = ads.map((a) => Date.parse(a.started)).filter(Boolean).map((t) => Math.max(0, Math.round((Date.now() - t) / 864e5)));
+  const advertisers = countBy(ads.map((a) => a.advertiser && clip(a.advertiser, 40)));
+  const formats = countBy(ads.map((a) => (FORMAT_HE[a.format] ? a.format : "other")));
+  const total = Math.max(ads.length, n(totalSeen) || 0);
+  const angles = countBy(ads.map((a) => okAngle(a.angle)));
   const longest = ages.length ? Math.max(...ages) : null;
   return {
     summary: [
@@ -261,31 +264,33 @@ async function metaAdsSum(items) {
   };
 }
 
-function trafficSum(items, p) {
-  const t = CMP.trafficOf(items);
+async function trafficRun(p) {
   const d = domainOf(p.domain);
-  if (!t || (t.visits == null && t.rank == null)) return { summary: `ל-${d} אין נתוני תנועה ב-Similarweb (בדרך כלל: פחות מ-5,000 ביקורים בחודש).`, data: { domain: d } };
+  const t = await FREE.tranco(d);
+  if (!t.ok) return { error: t.error };
+  if (t.rank == null) return { summary: `${d} לא מופיע בדירוג Tranco, סימן לאתר קטן.`, data: { domain: d }, headline: "אתר קטן, מחוץ לדירוג", read: 0 };
+  const move = t.before ? Math.round((100 * (t.before - t.rank)) / t.before) : null;
+  const word = move == null ? "" : Math.abs(move) < 3 ? " יציב בחודש האחרון." : ` ${move > 0 ? "עלה" : "ירד"} ${Math.abs(move)}% בדירוג מאז ${t.before_date} (היה במקום ${fmtN(t.before)}).`;
   return {
-    summary: `${d}: ${t.visits != null ? `כ-${fmtN(t.visits)} ביקורים בחודש` : "אין הערכת ביקורים"}${t.crank ? `, מקום ${fmtN(t.crank)} בישראל` : ""}${t.rank ? `, מקום ${fmtN(t.rank)} בעולם` : ""}. הערכה ציבורית, לא נתון של האתר.`,
-    data: { domain: d, ...t }, headline: t.visits != null ? `כ-${fmtN(t.visits)} ביקורים בחודש` : `מקום ${fmtN(t.crank || t.rank)}`,
+    summary: `${d}: מקום ${fmtN(t.rank)} בעולם לפי Tranco (${t.date}).${word} זה דירוג יחסי, לא מספר ביקורים.`,
+    data: { domain: d, rank: t.rank, before: t.before, move }, headline: `מקום ${fmtN(t.rank)} בעולם${move != null && Math.abs(move) >= 3 ? `, ${move > 0 ? "עולה" : "יורד"}` : ""}`, read: 1,
   };
 }
 
 // ---------- runs ----------
-const apifyOn = () => !!process.env.APIFY_TOKEN;
 async function sources() {
-  const auto = await require("./agents.js").autoRuns();
   const all = await M.list("research");
   const last = (k) => all.filter((r) => r.source === k).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0] || null;
   const brief = (r) => (r ? { id: r.id, title: r.title, status: r.status, created: r.created, headline: r.headline || "" } : null);
   return {
     chief: await require("./agents.js").chiefInfo().catch(() => null),
-    sourcing: require("./sourcing.js").status(), apify: apifyOn(), claude: !!process.env.ANTHROPIC_API_KEY, radar: !!process.env.CLOUDFLARE_API_TOKEN,
-    sources: SOURCES.map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: s.cost, fields: s.fields, on: apifyOn(), last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
-    manual: MANUAL.map((s) => ({ ...s, last: brief(last(s.key)) })),
+    sourcing: require("./sourcing.js").status(), claude: !!process.env.ANTHROPIC_API_KEY, radar: !!process.env.CLOUDFLARE_API_TOKEN,
+    sources: SOURCES.map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: s.cost, fields: s.fields, on: true, last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
+    manual: MANUAL.map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, how: s.how, fields: s.fields, last: brief(last(s.key)) })),
     auto: [
       { name: "מתחרים: קטלוג ומחירים", how: "כל מתחרה נבדק לבד לפי התדירות שלו", href: "#competitor" },
-      { name: "מתחרים: מודעות ותנועה", how: apifyOn() ? (auto ? "נאסף אוטומטית דרך Apify בבדיקה השבועית" : "הריצות האוטומטיות כבויות: נאסף דרך Apify רק כשלוחצים \"לבדוק עכשיו\" במתחרה") : "בדיקה שבועית מוכנה בדפדפן (אין APIFY_TOKEN)", href: "#competitor" },
+      { name: "מתחרים: דירוג תנועה (Tranco)", how: "חינם, בכל בדיקת מתחרה", href: "#competitor" },
+      { name: "מתחרים: מודעות וביקורים", how: "בדיקה שבועית אחת מוכנה ל-Claude בדפדפן, לכל המתחרים יחד", href: "#action" },
       { name: "דירוג תנועה Cloudflare Radar", how: process.env.CLOUDFLARE_API_TOKEN ? "פעיל בכל בדיקת מתחרה" : "כבוי: חסר CLOUDFLARE_API_TOKEN", href: "#competitor" },
       ...(() => { const st = require("./sourcing.js").status(); return [
         { name: "ספקים ומשלוח לישראל: CJdropshipping API", how: st.cj.connected ? "פעיל: חיפוש, וריאציות ועלות משלוח לישראל (supplier_search, supplier_quote)" : "כבוי: חסר CJ_API_KEY", href: "#supplier" },
@@ -311,7 +316,9 @@ async function ideas() {
     const prob = problems.find((q) => q.id === x.problem);
     const mine = (src) => lastFor(src, (r) => r.product === x.id);
     const t = mine("trends"), m = mine("meta_ads"), az = mine("amazon_reviews");
+    const sg = mine("suggest");
     if (i < 3) {
+      if (!sg || ageDays(sg) > 30) gaps.push({ source: "suggest", product: x.id, why: `לא נבדק מה מחפשים בגוגל בישראל סביב ${x.name}` });
       if (!t || ageDays(t) > 30) gaps.push({ source: "trends", product: x.id, why: t ? `Google Trends ל-${x.name} בן ${ageDays(t)} ימים` : `אין Google Trends ל-${x.name}` });
       if (!m || ageDays(m) > 14) gaps.push({ source: "meta_ads", product: x.id, why: m ? `בדיקת מודעות Meta ל-${x.name} בת ${ageDays(m)} ימים` : `לא נבדקו מודעות Meta בישראל ל-${x.name}` });
       if (!az) gaps.push({ source: "amazon_reviews", product: x.id, why: `אין ניתוח ביקורות Amazon ל-${x.name}` });
@@ -322,32 +329,35 @@ async function ideas() {
   const comps = competitors.filter((c) => c.status !== "dropped" && c.status !== "ignored").map((c) => {
     const dom = c.url ? domainOf(c.url) : "";
     const tr = dom ? lastFor("traffic", (r) => { try { return domainOf(JSON.parse(r.query || "{}").domain) === dom; } catch { return false; } }) : null;
-    if (dom && (!tr || ageDays(tr) > 30) && c.traffic_visits == null) gaps.push({ source: "traffic", competitor: c.id, why: `אין נתון תנועה ל-${c.name} (${dom})` });
+    if (dom && (!tr || ageDays(tr) > 30) && c.traffic_visits == null && !c.traffic_rank) gaps.push({ source: "traffic", competitor: c.id, why: `אין נתון תנועה ל-${c.name} (${dom})` });
     return { id: c.id, name: c.name, domain: dom || null, threat: c.threat ?? null, est_orders_month: c.est_orders_month ?? null, traffic: tr ? `${tr.id} לפני ${ageDays(tr)} ימים` : null };
   });
   const ta = lastFor("tiktok_ads"), tt = lastFor("tiktok_trends");
   if (!ta || ageDays(ta) > 30) gaps.push({ source: "tiktok_ads", why: ta ? `המודעות המובילות ב-TikTok נבדקו לפני ${ageDays(ta)} ימים` : "המודעות המובילות ב-TikTok לא נבדקו" });
   if (!tt || ageDays(tt) > 7) gaps.push({ source: "tiktok_trends", why: tt ? `האשטגים חמים נבדקו לפני ${ageDays(tt)} ימים` : "האשטגים חמים בישראל לא נבדקו" });
+  for (const g of gaps) if (MANUAL_BY[g.source]) g.via = "browser";
   const used = await agentRunsToday();
   return {
-    apify: apifyOn(), left_today: Math.max(0, AGENT_DAILY - used), daily_limit: AGENT_DAILY, repeat_days: REPEAT_DAYS,
+    left_today: Math.max(0, AGENT_DAILY - used), daily_limit: AGENT_DAILY, repeat_days: REPEAT_DAYS,
     products: prods, competitors: comps, gaps,
     done: recent.slice(0, 25).map((r) => ({ id: r.id, source: r.source, input: r.query || "", status: r.status, created: r.created, product: r.product || null, headline: r.headline || "" })),
-    tips: "Hebrew search terms: 1-3 word categories Israelis type (long problem phrases have ~no volume). Trends: add one known anchor term so numbers compare. Amazon: a /dp/ link of the best-selling item of the same kind (web_search), critical=critical for pains. Link every run to its product or problem.",
+    tips: "Hebrew search terms: 1-3 word categories Israelis type (long problem phrases have ~no volume). Trends: add one known anchor term so numbers compare. Amazon: a /dp/ link of the best-selling item of the same kind (web_search), the page gives complaint topics by itself. Sources suggest, amazon_reviews and traffic answer at once; gaps marked via=browser only prepare a check the owner has to run, so choose those rarely. Link every run to its product or problem.",
   };
 }
 
-const titleFor = (s, p) => `${s.name}: ${clip(s.key === "trends" ? splitTerms(p.terms).join(", ") : s.key === "amazon_reviews" ? String(p.url).replace(/^https?:\/\/(www\.)?/, "") : s.key === "meta_ads" ? p.q : s.key === "traffic" ? domainOf(p.domain) : `${p.country || ""} ${p.period ? `${p.period} יום` : ""}`, 70)}`;
+const titleFor = (s, p) => `${s.name}: ${clip(s.key === "trends" || s.key === "suggest" ? splitTerms(p.terms).join(", ") : s.key === "amazon_reviews" ? String(p.url).replace(/^https?:\/\/(www\.)?/, "") : s.key === "meta_ads" ? p.q : s.key === "traffic" ? domainOf(p.domain) : `${p.country || ""} ${p.period ? `${p.period} יום` : ""}`, 70)}`;
 
-// Agents (the chief manager above all) run research by themselves: a daily cap keeps the Apify bill small, and the
-// same source with the same input within REPEAT_DAYS returns the earlier record instead of paying again.
+// Agents (the chief manager above all) run research by themselves: a daily cap keeps the reading polite, the same source
+// with the same input within REPEAT_DAYS returns the earlier record, and an agent never piles up browser checks: one
+// waiting check per source, because each costs the owner's time.
 const AGENT_DAILY = 8;
 const REPEAT_DAYS = 3;
 const israelDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(d ? new Date(d) : new Date());
 const normQuery = (source, p) => {
   const x = p || {};
   if (source === "trends") return splitTerms(x.terms).map((t) => t.toLowerCase()).sort().join(",") + `|${x.range ?? "today 5-y"}`;
-  if (source === "amazon_reviews") { const m = String(x.url || "").match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i); return `${m ? m[1].toUpperCase() : String(x.url || "").trim()}|${x.critical || ""}`; }
+  if (source === "amazon_reviews") { const m = String(x.url || "").match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i); return m ? m[1].toUpperCase() : String(x.url || "").trim(); }
+  if (source === "suggest") return splitTerms(x.terms).map((t) => t.toLowerCase()).sort().join(",");
   if (source === "traffic") return domainOf(x.domain);
   if (source === "meta_ads" || source === "minea" || source === "kalodata") return String(x.q || "").trim().toLowerCase();
   return `${x.country || ""}|${x.period || ""}|${x.pets ?? ""}`;
@@ -356,88 +366,85 @@ const byAgent = (r) => String(r.created_by || "").startsWith("agent:");
 async function agentRunsToday() { const d = israelDay(); return (await M.list("research")).filter((r) => byAgent(r) && r.created && israelDay(r.created) === d).length; }
 async function start(a, by) {
   const s = BY_KEY[a.source];
+  const m = MANUAL_BY[a.source];
   const p = a.params || {};
-  if (String(by || "").startsWith("agent:") && (s || MANUAL.some((x) => x.key === a.source))) {
+  if (!s && !m) throw Object.assign(new Error(`Unknown source ${a.source}. Sources: ${[...SOURCES, ...MANUAL].map((x) => x.key).join(", ")}.`), { status: 400 });
+  for (const f of (s || m).fields || []) if (f.req && !String(p[f.k] || "").trim()) throw Object.assign(new Error(`חסר: ${f.label}`), { status: 400 });
+  if (String(by || "").startsWith("agent:")) {
     const key = normQuery(a.source, p);
     const since = Date.now() - REPEAT_DAYS * 86400000;
-    const prev = (await M.list("research")).find((r) => r.source === a.source && r.status !== "failed" && Date.parse(r.created || 0) > since && (() => { try { return normQuery(a.source, JSON.parse(r.query || "{}")) === key; } catch { return false; } })());
-    if (prev) return { ok: true, id: prev.id, status: prev.status, reused: true, note: `Same input ran ${prev.created.slice(0, 10)} (${prev.id}): use it (research_poll if still running) instead of paying again.` };
+    const all = await M.list("research");
+    const prev = all.find((r) => r.source === a.source && r.status !== "failed" && Date.parse(r.created || 0) > since && (() => { try { return normQuery(a.source, JSON.parse(r.query || "{}")) === key; } catch { return false; } })());
+    if (prev) return { ok: true, id: prev.id, status: prev.status, reused: true, note: `Same input ran ${prev.created.slice(0, 10)} (${prev.id}): use it instead of running again.` };
+    if (m) { const open = all.find((r) => r.source === a.source && r.status === "waiting"); if (open) return { ok: false, error: `A browser check for ${a.source} already waits for the owner (${open.id}). Don't add another; use the server sources (${SOURCES.map((x) => x.key).join(", ")}) meanwhile.` }; }
     if ((await agentRunsToday()) >= AGENT_DAILY) return { ok: false, error: `Daily limit for automatic research reached (${AGENT_DAILY}). Leave the rest for tomorrow and say so in your summary.` };
   }
-  if (!s) {
-    const m = MANUAL.find((x) => x.key === a.source);
-    if (m) return manualCheck(m, p, a, by);
-    throw Object.assign(new Error(`Unknown source ${a.source}. Sources: ${[...SOURCES, ...MANUAL].map((x) => x.key).join(", ")}.`), { status: 400 });
-  }
-  for (const f of s.fields) if (f.req && !String(p[f.k] || "").trim()) throw Object.assign(new Error(`חסר: ${f.label}`), { status: 400 });
-  if (!apifyOn()) return { ok: false, error: "Apify לא מחובר: חסר APIFY_TOKEN בהגדרות Vercel." };
+  if (m) return manualCheck(m, p, a, by);
   const rec = await M.save("research", { title: titleFor(s, p), source: s.key, query: JSON.stringify(p), product: a.product || undefined, problem: a.problem || undefined }, null, by || "app");
-  const r = await CMP.apify(`acts/${s.actor}/runs`, s.input(p));
-  const id = r.json && r.json.data && r.json.data.id;
-  if (!id) {
-    await M.setSystem("research", rec.id, { status: "failed", summary: `Apify לא התחיל את ההרצה (${r.status}).` }, by || "app");
-    return { ok: false, id: rec.id, error: `Apify ${r.status}` };
-  }
-  await S.setJSON(`rsjob:${rec.id}`, { run: id, at: now(), source: s.key, params: p });
   await M.setSystem("research", rec.id, { status: "running" }, by || "app");
-  return { ok: true, id: rec.id, status: "running", note: "ההרצה התחילה. לרוב מסתיימת תוך 1–3 דקות; השעון אוסף אותה גם אם הדף נסגר." };
+  const out = await s.run(p).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
+  if (out.error) {
+    await M.setSystem("research", rec.id, { status: "failed", summary: out.error, finished: now() }, by || "app");
+    return { ok: false, id: rec.id, status: "failed", error: out.error };
+  }
+  return { ok: true, ...(await finish(rec.id, out, out.read, by)) };
 }
 
-async function runState(runId) {
-  const r = await CMP.apify(`actor-runs/${runId}`);
-  const st = r.json && r.json.data && r.json.data.status;
-  if (!st || st === "READY" || st === "RUNNING") return { pending: true };
-  if (st !== "SUCCEEDED") return { failed: st };
-  const items = await CMP.apify(`datasets/${r.json.data.defaultDatasetId}/items?clean=true&limit=200`);
-  return { items: Array.isArray(items.json) ? items.json : [] };
-}
-
-async function poll(id, by) {
-  const rec = await M.get("research", id);
-  if (!rec) throw Object.assign(new Error(`No research ${id}.`), { status: 404 });
-  const job = await S.getJSON(`rsjob:${id}`);
-  if (!job) return { id, status: rec.status, headline: rec.headline || "", summary: rec.summary || "" };
-  const st = await runState(job.run).catch((e) => ({ failed: e.message }));
-  if (st.pending) {
-    if (Date.now() - Date.parse(job.at) < 30 * 60e3) return { id, status: "running" };
-    st.failed = "לא הסתיים תוך 30 דקות";
-  }
-  await S.del(`rsjob:${id}`);
-  if (st.failed) {
-    await M.setSystem("research", id, { status: "failed", summary: `ההרצה ב-Apify נכשלה (${st.failed}). אפשר להריץ שוב.` }, by || "app");
-    return { id, status: "failed" };
-  }
-  const s = BY_KEY[job.source];
-  const out = await s.sum(st.items, job.params || {});
-  await M.setSystem("research", id, { status: "done", summary: out.summary, headline: out.headline || "", data: out.data, items_read: st.items.length, finished: now() }, by || "app");
-  await require("./notify.js").emit("research", { title: `מחקר הסתיים: ${s.name}`, body: out.headline || clip(out.summary, 140), url: `/#research/${id}`, tag: `rs-${id}`, ref: id, by: by || "app" }).catch(() => {});
+async function finish(id, out, read, by) {
+  await M.setSystem("research", id, { status: "done", summary: out.summary, headline: out.headline || "", data: out.data, items_read: read || 0, finished: now() }, by || "app");
   return { id, status: "done", headline: out.headline || "", summary: out.summary };
 }
 
-// The clock: read every open run (cheap GETs).
-async function collect(by) {
-  const out = [];
-  for (const r of (await M.list("research")).filter((x) => x.status === "running")) out.push(await poll(r.id, by).catch((e) => ({ id: r.id, error: e.message })));
+// A run's state; with items, the rows a browser check read (only for the browser sources), summarised here so every
+// record has the same shape and nothing but numbers, categories and names of advertisers is kept.
+async function poll(id, by, items, total) {
+  const rec = await M.get("research", id);
+  if (!rec) throw Object.assign(new Error(`No research ${id}.`), { status: 404 });
+  if (!Array.isArray(items)) return { id, status: rec.status, headline: rec.headline || "", summary: rec.summary || "" };
+  const s = MANUAL_BY[rec.source];
+  if (!s || !s.sum) throw Object.assign(new Error(`${id} (${rec.source}) doesn't take items: only ${MANUAL.filter((x) => x.sum).map((x) => x.key).join(", ")}.`), { status: 400 });
+  let p = {}; try { p = JSON.parse(rec.query || "{}"); } catch { /* an old record */ }
+  const rows = items.filter((x) => x && typeof x === "object").slice(0, 400);
+  const out = await finish(id, s.sum(rows, p, total), rows.length, by);
+  const act = (await M.list("action")).find((x) => String(x.browser_prompt || "").includes(id) && !["done", "skipped"].includes(x.status));
+  if (act) await M.save("action", { status: "done", result: out.headline || clip(out.summary, 200) }, act.id, by || "app").catch(() => null);
+  await require("./notify.js").emit("research", { title: `מחקר הסתיים: ${s.name}`, body: out.headline || clip(out.summary, 140), url: `/#research/${id}`, tag: `rs-${id}`, ref: id, by: by || "app" }).catch(() => {});
   return out;
 }
 
-// Minea / Kalodata: a prepared check in the owner's browser that reads only numbers and categories, and saves them
+// The clock: a server run takes seconds, so one still "running" after 10 minutes was cut off (or is an old Apify run).
+async function collect(by) {
+  const out = [];
+  for (const r of (await M.list("research")).filter((x) => x.status === "running" && Date.now() - Date.parse(x.updated || x.created || 0) > 10 * 60e3)) {
+    await S.del(`rsjob:${r.id}`);
+    await M.setSystem("research", r.id, { status: "failed", summary: "ההרצה נקטעה באמצע. אפשר להריץ שוב." }, by || "app");
+    out.push({ id: r.id, status: "failed" });
+  }
+  return out;
+}
+
+// Browser sources: a prepared check in the owner's browser that reads only numbers and categories, and saves them
 // here through the connector. One open action per source; asking again updates it.
 async function manualCheck(m, p, a, by) {
-  const topic = String(p.q || p.topic || "חיות מחמד: רתמות, רצועות ואילוף").trim();
-  const rec = await M.save("research", { title: `${m.name}: ${clip(topic, 60)}`, source: m.key, query: JSON.stringify({ q: topic }), product: a.product || undefined, problem: a.problem || undefined }, null, by || "app");
-  await M.setSystem("research", rec.id, { status: "waiting", summary: "מחכה לבדיקה בדפדפן (פעולה מוכנה)." }, by || "app");
+  const rows = !!m.sum;
+  const topic = rows ? titleFor(m, p).slice(m.name.length + 2).trim() : String(p.q || p.topic || "חיות מחמד: רתמות, רצועות ואילוף").trim();
+  const url = typeof m.url === "function" ? m.url(p) : m.url;
   const title = `בדיקה ב-${m.name}: ${clip(topic, 50)}`;
   const existing = (await M.list("action")).find((x) => x.title === title && !["done", "skipped"].includes(x.status));
+  const rec = await M.save("research", { title: `${m.name}: ${clip(topic, 60)}`, source: m.key, query: JSON.stringify(rows ? p : { q: topic }), product: a.product || undefined, problem: a.problem || undefined }, null, by || "app");
+  await M.setSystem("research", rec.id, { status: "waiting", summary: "מחכה לבדיקה בדפדפן (פעולה מוכנה)." }, by || "app");
+  const prompt = rows
+    ? `פתח ${url}\n${m.collect(p)}\nבסוף קרא לכלי research_poll של Store HQ עם id: "${rec.id}", items: השורות${m.key === "meta_ads" ? ", total" : ""}. אל תעתיק ניסוחים, תמונות או סרטונים, ואל תלחץ על מודעות. אל תמציא מספר שלא רואים בדף. ${STOP}`
+    : `אני מחובר ל-${m.name}. חפש "${topic}" (ישראל אם יש סינון מדינה, אחרת ארה״ב), 30 הימים האחרונים. אסוף רק מספרים וקטגוריות: 10 המוצרים המובילים (סוג מוצר במילים שלך, לא שם מותג), טווח מחיר, מכירות או הכנסות משוערות, כמה מודעות וכמה זמן הן רצות, וסוג ההוק (שאלה, הדגמה, לפני/אחרי וכו׳). אל תעתיק ניסוחים, תמונות או סרטונים. בסוף שמור את הסיכום בעברית ב-Store HQ ברשומה ${rec.id} (save_record, type research, fields: summary, headline, status=done). אל תלחץ על שום רכישה או הרשמה.`;
   const fields = {
-    title, kind: "check", area: "research", status: "ready", minutes: 10, channel: "none",
+    title, kind: "check", area: "research", status: "ready", minutes: rows ? 3 : 10, channel: "none",
     why: `${m.gives} התוצאות נשמרות ברשומת המחקר ${rec.id}.`,
-    links: `${m.name} | ${m.url}`,
-    steps: `1. להיכנס ל-${m.name} עם המשתמש שלך.\n2. להדביק ל-Claude בדפדפן את ההנחיה למטה.\n3. Claude ממלא את ${rec.id} דרך Store HQ.`,
-    browser_prompt: `אני מחובר ל-${m.name}. חפש "${topic}" (ישראל אם יש סינון מדינה, אחרת ארה״ב), 30 הימים האחרונים. אסוף רק מספרים וקטגוריות: 10 המוצרים המובילים (סוג מוצר במילים שלך, לא שם מותג), טווח מחיר, מכירות או הכנסות משוערות, כמה מודעות וכמה זמן הן רצות, וסוג ההוק (שאלה, הדגמה, לפני/אחרי וכו׳). אל תעתיק ניסוחים, תמונות או סרטונים. בסוף שמור את הסיכום בעברית ב-Store HQ ברשומה ${rec.id} (save_record, type research, fields: summary, headline, status=done). אל תלחץ על שום רכישה או הרשמה.`,
+    links: `${m.name} | ${url}`,
+    steps: `1. ${rows ? "לפתוח שיחה עם Claude בדפדפן (Claude in Chrome) עם המחבר Store HQ." : `להיכנס ל-${m.name} עם המשתמש שלך.`}\n2. להדביק את ההנחיה למטה.\n3. Claude ממלא את ${rec.id} דרך Store HQ.`,
+    browser_prompt: prompt,
   };
   const act = await M.save("action", fields, existing ? existing.id : null, by || "app");
   return { ok: true, id: rec.id, action: act.id, status: "waiting", note: `הכנתי בדיקה ל-Claude בדפדפן (${act.id}).` };
 }
 
-module.exports = { SOURCES, MANUAL, AGENT_DAILY, sources, ideas, normQuery, start, poll, collect, trendsSum, amazonSum, tiktokAdsSum, tiktokTrendsSum, metaAdsSum, trafficSum, splitTerms, domainOf };
+module.exports = { SOURCES, MANUAL, AGENT_DAILY, sources, ideas, normQuery, start, poll, collect, trendsSum, tiktokAdsSum, tiktokTrendsSum, metaAdsSum, splitTerms, domainOf };

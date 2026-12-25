@@ -240,7 +240,7 @@ test("MCP: challenge, OAuth with PKCE, tools", async () => {
   assert.equal(init.json.result.serverInfo.name, "store-hq");
   const list = await req("/api/mcp", { method: "POST", headers: auth, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) });
   const names = list.json.result.tools.map((t) => t.name);
-  for (const n of ["get_overview", "save_record", "score_product", "run_agent", "research_apify"]) assert.ok(names.includes(n), n);
+  for (const n of ["get_overview", "save_record", "score_product", "run_agent", "research_run"]) assert.ok(names.includes(n), n);
   const call = await req("/api/mcp", { method: "POST", headers: auth, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_overview", arguments: {} } }) });
   assert.equal(call.json.result.isError, false);
   assert.ok(call.json.result.structuredContent.counts);

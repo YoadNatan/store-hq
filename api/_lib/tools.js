@@ -1,6 +1,6 @@
 // Store HQ · the tools. One list serves three callers: Claude through the MCP connector (api/mcp.js), the agents
 // (agents.js) and "Ask Claude" inside the app (api/chat.js). Each tool says who may use it:
-//   scope   read | write | external (calls Apify/Shopify, costs money or quota) | delete
+//   scope   read | write | external (calls Shopify, costs money or quota) | delete
 //   agents  false keeps it away from agents (deleting, starting other agents)
 //   chief   true: only the chief manager agent ("המנהל הראשי") gets it (queueing other agents)
 "use strict";
@@ -222,12 +222,6 @@ const TOOLS = [
     run: async (c, a) => require("./studio.js").write(a, c),
   },
   {
-    name: "research_apify", title: "Run an Apify scraper", scope: "external",
-    description: `Run one of the approved Apify actors and get its items: ${I.apifyAllowed().join(", ")}. Uses the Apify plan's quota (free plan: Amazon reviews ≈ 1 product × 10 reviews a run). Keep only aggregated insights from what comes back; never store review text or competitor creative.`,
-    input_schema: obj({ actor: { type: "string" }, input: { type: "object", additionalProperties: true }, max_items: { type: "integer", minimum: 1, maximum: 200 } }, ["actor", "input"]),
-    run: async (_c, a) => I.apifyRun(a.actor, a.input, a.max_items),
-  },
-  {
     name: "sync_shopify_orders", title: "Sync orders from Shopify", scope: "external",
     description: "Pull the latest orders from Shopify into the orders list (no customer names or contact details). Each order gets fulfil_via: which supplier gets each line (product → its supplier). Without brand: every connected store.",
     input_schema: obj({ limit: { type: "integer", minimum: 1, maximum: 100 }, brand: { type: "string", description: "Brand id (BR-…) or shop domain." } }),
@@ -266,12 +260,12 @@ const TOOLS = [
   {
     name: "competitor_check", title: "Check a competitor now", scope: "write",
     description: "Read a competitor's public catalogue (Shopify or WooCommerce) and record what changed since the last check: products in total and the ones that compete with ours (the record's match words), their price range, new products, removed ones and price moves. Saves the result on the competitor record (changes, history) and tells the team about new products and price moves. It also counts reviews on the relevant product pages and estimates orders a month from their growth (an estimate with its method, never a claim), reads the traffic rank (Cloudflare Radar, when set up), and recomputes the competition score of the linked products. A site that refuses the server gets a prepared browser check (an action with a browser_prompt); its result comes back here as items (with platform and total). The clock checks every competitor weekly by itself (check_days). Keep only facts; never store their wording, reviews or pictures.",
-    input_schema: obj({ id: { type: "string", description: "Competitor id (CM-…)." }, platform: { type: "string" }, total: { type: "integer", description: "Products on the site, when items holds only the relevant ones." }, items: { type: "array", maxItems: 3000, description: "Only from a browser check: the catalogue items (title, price, compare, type, url, in_stock…).", items: { type: "object", additionalProperties: true } }, intel: { type: "boolean", description: "Also start the automatic ads and traffic collection now (Apify; read by the next tick), even if it ran this week." } }, ["id"]),
-    run: async (c, a) => require("./competitors.js").check(a.id, { items: a.items, platform: a.platform, total: a.total, intel: a.intel }, c.by),
+    input_schema: obj({ id: { type: "string", description: "Competitor id (CM-…)." }, platform: { type: "string" }, total: { type: "integer", description: "Products on the site, when items holds only the relevant ones." }, items: { type: "array", maxItems: 3000, description: "Only from a browser check: the catalogue items (title, price, compare, type, url, in_stock…).", items: { type: "object", additionalProperties: true } } }, ["id"]),
+    run: async (c, a) => require("./competitors.js").check(a.id, { items: a.items, platform: a.platform, total: a.total }, c.by),
   },
   {
     name: "competitor_intel", title: "Record a competitor's ads and traffic", scope: "write",
-    description: "Record what was seen in public places for one competitor: its active Meta Ad Library ads (per ad only the start date, the format video|image|carousel|other and the abstract hook type), the number of active ads, a public traffic estimate (visits a month, with its source) and followers. Never pass ad wording, images, people or comments. Works out how long the oldest ad has run (30+ days = a sign it sells), new ads in 30 days, formats and hook types, alerts the team on jumps, and recomputes the linked products' competition score. With APIFY_TOKEN set the server collects this by itself every week (public Ad Library and Similarweb, logged out, through Apify; the ad text is read in memory only to name the hook type); otherwise the weekly browser action \"מודיעין מתחרים שבועי\" feeds it.",
+    description: "Record what was seen in public places for one competitor: its active Meta Ad Library ads (per ad only the start date, the format video|image|carousel|other and the abstract hook type), the number of active ads, a public traffic estimate (visits a month, with its source) and followers. Never pass ad wording, images, people or comments. Works out how long the oldest ad has run (30+ days = a sign it sells), new ads in 30 days, formats and hook types, alerts the team on jumps, and recomputes the linked products' competition score. It comes from the weekly browser check that covers every competitor.",
     input_schema: obj({
       id: { type: "string", description: "Competitor id (CM-…)." },
       ads: { type: "array", maxItems: 300, items: obj({ started: { type: "string", description: "YYYY-MM-DD" }, format: { type: "string", enum: ["video", "image", "carousel", "other"] }, angle: { type: "string", enum: ["question", "bold_claim", "pattern_interrupt", "before_after", "pov", "problem_agitation", "social_proof", "curiosity_gap", "demo"] } }) },
@@ -296,21 +290,21 @@ const TOOLS = [
   },
   {
     name: "research_sources", title: "Research sources and recent runs", scope: "read",
-    description: "Every research and data source Store HQ can use (Google Trends Israel, Amazon reviews, TikTok top ads, TikTok trending hashtags, Meta Ad Library Israel by keyword, Similarweb traffic; Minea and Kalodata through a prepared browser check), whether each is connected, what it gives and costs, its input fields, its last run, the automatic sources (competitor checks), and the 20 latest research runs.",
+    description: "Every research and data source Store HQ can use, all free. sources answer at once from the server (Amazon product page: full star spread, bought last month, best-seller rank and complaint topics; Google autocomplete for Israel; Tranco site ranking). manual ones prepare a check for Claude in the owner's browser (Google Trends Israel, Meta Ad Library Israel, TikTok top ads and hashtags, Minea, Kalodata). For each: what it gives, input fields, last run; plus the automatic sources and the 20 latest research runs.",
     input_schema: obj({}),
     run: async () => require("./research.js").sources(),
   },
   {
     name: "research_run", title: "Run a research source", scope: "external",
-    description: "Start one research source and save the result as a research record (RS-…). source: trends {terms: up to 5, comma separated; range: \"today 5-y\"|\"\"(12 months)|\"today 3-m\"}, amazon_reviews {url; critical: \"critical\" for 1-3 stars only}, tiktok_ads {country US|GB|IL; period 7|30|180}, tiktok_trends {country IL|US|GB; period 7|30|90; pets: \"yes\"|\"\"}, meta_ads {q: keyword}, traffic {domain}, minea|kalodata {q} (prepares a browser check). Apify runs take 1-3 minutes: the answer is the record id with status running; read it with research_poll (or the clock collects it). Uses the Apify quota. Only numbers, counts and our own paraphrases are saved (themes, hook types, product kinds named by Claude Haiku in memory): never review text, ad wording or pictures. Link product/problem so the result shows on their pages.",
-    input_schema: obj({ source: { type: "string", enum: ["trends", "amazon_reviews", "tiktok_ads", "tiktok_trends", "meta_ads", "traffic", "minea", "kalodata"] }, params: { type: "object", additionalProperties: true }, product: { type: "string", description: "Product id (PD-…) this research is for." }, problem: { type: "string", description: "Problem id (PR-…)." } }, ["source", "params"]),
+    description: "Run one research source and save the result as a research record (RS-…). At once, from the server: amazon_reviews {url: a /dp/ link}, suggest {terms: up to 5 Hebrew terms, comma separated: what Israelis type in Google around them, no volumes}, traffic {domain: Tranco rank and its move, not visits}. Through a prepared check in the owner's browser (status waiting, costs the owner a few minutes, so only when it matters): trends {terms: up to 5; range: \"today 5-y\"|\"\"(12 months)|\"today 3-m\"}, meta_ads {q: keyword}, tiktok_ads {country US|GB|IL; period 7|30|180}, tiktok_trends {country IL|US|GB; period 7|30|90; pets: \"yes\"|\"\"}, minea|kalodata {q}. All free. Only numbers, counts and our own paraphrases are saved: never review text, ad wording or pictures. Link product/problem so the result shows on their pages.",
+    input_schema: obj({ source: { type: "string", enum: ["amazon_reviews", "suggest", "trends", "tiktok_ads", "tiktok_trends", "meta_ads", "traffic", "minea", "kalodata"] }, params: { type: "object", additionalProperties: true }, product: { type: "string", description: "Product id (PD-…) this research is for." }, problem: { type: "string", description: "Problem id (PR-…)." } }, ["source", "params"]),
     run: async (c, a) => require("./research.js").start(a, c.by),
   },
   {
     name: "research_poll", title: "Read a research run", scope: "write",
-    description: "Check a research run (RS-…) started with research_run: while Apify still runs it says running; when it finished it summarises the result into the record and returns the summary.",
-    input_schema: obj({ id: { type: "string" } }, ["id"]),
-    run: async (c, a) => require("./research.js").poll(a.id, c.by),
+    description: "Read a research run (RS-…). From a browser check only (trends, meta_ads, tiktok_ads, tiktok_trends): pass items, the rows read on the page exactly as the check asks (numbers, dates, categories; never ad wording), and total for meta_ads; they are summarised into the record and the prepared action closes.",
+    input_schema: obj({ id: { type: "string" }, items: { type: "array", maxItems: 400, items: { type: "object", additionalProperties: true } }, total: { type: "integer", minimum: 0 } }, ["id"]),
+    run: async (c, a) => require("./research.js").poll(a.id, c.by, a.items, a.total),
   },
   {
     name: "research_ideas", title: "What research the business needs now", scope: "read",
@@ -356,7 +350,7 @@ const TOOLS = [
   },
   {
     name: "set_auto_runs", title: "Automatic runs on or off", scope: "write", agents: false,
-    description: "The main switch for everything the clock starts by itself on paid APIs: scheduled agents, the chief's queue, continuing partial runs and the weekly Apify competitor checks. Off: only a person starts runs. On: the agents with enabled=yes follow their schedule again (returned in agents). get_overview shows the state as auto_runs. Only when the owner asked for it.",
+    description: "The main switch for everything the clock starts by itself on paid APIs: scheduled agents, the chief's queue, and continuing partial runs. (Competitor checks are free and always run.) Off: only a person starts runs. On: the agents with enabled=yes follow their schedule again (returned in agents). get_overview shows the state as auto_runs. Only when the owner asked for it.",
     input_schema: obj({ on: { type: "boolean" } }, ["on"]),
     run: async (c, a) => require("./agents.js").setAutoRuns(a.on, c.by),
   },

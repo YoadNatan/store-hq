@@ -41,7 +41,7 @@ const LABELS = {
   planning: "בתכנון", store_created: "חנות נפתחה", connected: "מחובר לשופיפיי", setup: "בהקמה",
   il: "ישראל", global: "עולם", direct: "ישיר", indirect: "עקיף", watching: "במעקב", ignored: "לא רלוונטי", marketplace_seller: "מוכר במרקטפלייס", content: "אתר תוכן", app: "אפליקציה",
   free: "חינם", paid: "בתשלום", unknown: "לא ידוע", interactive: "מוצא מידה", cm_table: "טבלה בס״מ", basic: "בסיסי",
-  trends: "Google Trends", amazon_reviews: "ביקורות Amazon", tiktok_ads: "מודעות TikTok", tiktok_trends: "טרנדים ב-TikTok", meta_ads: "מודעות Meta", traffic: "תנועה לאתר", minea: "Minea", kalodata: "Kalodata", carousel: "קרוסלה",
+  trends: "Google Trends", amazon_reviews: "ביקורות Amazon", suggest: "חיפושים בגוגל", tiktok_ads: "מודעות TikTok", tiktok_trends: "טרנדים ב-TikTok", meta_ads: "מודעות Meta", traffic: "תנועה לאתר", minea: "Minea", kalodata: "Kalodata", carousel: "קרוסלה",
   now: "עכשיו", at_risk: "בסיכון", late: "באיחור", next: "בהמשך",
 };
 const label = (v) => LABELS[v] || (/^stopped \(/.test(String(v)) ? "נעצרה באמצע" : v);
@@ -2086,7 +2086,7 @@ async function checkCompetitor(id, btn, after) {
   const old = [...btn.childNodes];
   btn.disabled = true; btn.replaceChildren(h("span", { class: "spin" }), "בודק…");
   try {
-    const r = await tool("competitor_check", { id, intel: true });
+    const r = await tool("competitor_check", { id });
     if (r.ok) toast(r.changes && r.changes[0] ? r.changes[0] : "נבדק");
     else toast(r.action ? `האתר חוסם קריאה מהשרת. הוכנה בדיקה בדפדפן (${r.action}) במסך "מוכן לביצוע".` : r.why || "הבדיקה לא הצליחה", { bad: !r.action, ms: 8000 });
     if (after) after();
@@ -2411,7 +2411,6 @@ async function viewSettings() {
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("link"), h("h3", {}, "שירותים")), h("div", { class: "card-body" }, h("ul", { class: "svc" },
         st(i.store, "מסד נתונים", "מחברים Upstash מ-Vercel Marketplace. בלי זה הנתונים לא נשמרים."),
         st(i.anthropic, "Claude API לסוכנים ולעוזר", "ANTHROPIC_API_KEY"),
-        st(i.apify, "Apify למחקר", "APIFY_TOKEN"),
         st(i.shopify_app, "Shopify (אפליקציית Store HQ)", "SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET מאפליקציה ב-Shopify Dev Dashboard. הצעדים: בדף המותג ← \"מה צריך כדי לפתוח חנות\"."),
         st(i.shopify_webhooks, "Shopify webhooks להזמנות", "נרשמים לבד כשחנות מתחברת"),
         st(i.cron_secret, "תזמון סוכנים", "CRON_SECRET")))),
@@ -2430,8 +2429,8 @@ async function viewSettings() {
 let ROUTING = 0;
 // ---------- research hub ----------
 // Every research source in one place, each a button; a run becomes a research record (RS-) that also shows on the
-// product's and the problem's pages. Apify runs take a minute or three: the record's page asks until it is done.
-const SRC_ICON = { trends: "chart", amazon_reviews: "thumb", tiktok_ads: "play", tiktok_trends: "up", meta_ads: "eye", traffic: "users", minea: "search", kalodata: "wallet" };
+// product's and the problem's pages. Server sources answer in seconds; the others wait for a check in the owner's browser.
+const SRC_ICON = { trends: "chart", amazon_reviews: "thumb", suggest: "search", tiktok_ads: "play", tiktok_trends: "up", meta_ads: "eye", traffic: "users", minea: "search", kalodata: "wallet" };
 async function viewResearch() {
   const d = await tool("research_sources", {});
   const chief = d.chief && d.chief.installed ? d.chief : null;
@@ -2459,8 +2458,7 @@ async function viewResearch() {
   return [
     h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "מחקר ונתונים"), h("div", { class: "sub" }, "כל כלי המחקר במקום אחד. כל הרצה נשמרת, מסוכמת בעברית ומופיעה גם בדף המוצר.")),
       h("button", { class: "btn sm", onclick: () => openAssistant({ prompt: "איזה מחקר הכי כדאי להריץ עכשיו למוצר המוביל, ולמה? תציע מקור וקלט מדויק.", ctx: { view: "research" } }) }, icon("spark", "sm"), "מה להריץ?")),
-    d.apify ? null : h("div", { class: "banner warn" }, icon("alert"), h("p", {}, "Apify לא מחובר (חסר APIFY_TOKEN), אז ההרצות כבויות. Minea ו-Kalodata עובדים דרך הדפדפן.")),
-    d.claude ? null : h("div", { class: "banner info" }, icon("info"), h("p", {}, "בלי מפתח Claude הסיכומים כוללים רק ספירות, בלי נושאים וסוגי הוקים.")),
+    d.claude ? null : h("div", { class: "banner info" }, icon("info"), h("p", {}, "בלי מפתח Claude הסיכום של Amazon מראה כמה מתלוננים על כל נושא, בלי פירוט במילים.")),
     chiefCard(d.chief),
     h("section", {}, h("div", { class: "section-title" }, h("h2", {}, "להריץ עכשיו")), h("div", { class: "src-grid" }, d.sources.map((x) => card(x, false)))),
     h("section", {}, h("div", { class: "section-title" }, h("h2", {}, "דרך הדפדפן שלך")), h("div", { class: "src-grid" }, d.manual.map((x) => card(x, true)))),
@@ -2506,7 +2504,7 @@ async function researchPicker(ctx) {
     ...d.manual.map((x) => h("button", { class: "btn block src-pick", onclick: () => { m.close(true).then(() => researchSheet(x, ctx, true)); } }, icon(SRC_ICON[x.key], "sm"), h("span", { class: "grow" }, h("b", {}, x.name), h("span", { class: "xs muted" }, " · דרך הדפדפן"))))) });
 }
 function researchSheet(x, ctx = {}, manual) {
-  const fields = manual ? [{ k: "q", label: "מה לחפש", placeholder: "רתמה לכלב" }] : x.fields;
+  const fields = x.fields || [{ k: "q", label: "מה לחפש", placeholder: "רתמה לכלב" }];
   const inputs = {};
   const form = h("form", { class: "stack", onsubmit: async (e) => {
     e.preventDefault();
@@ -2516,7 +2514,7 @@ function researchSheet(x, ctx = {}, manual) {
     try {
       const r = await tool("research_run", { source: x.key, params, product: ctx.product || undefined, problem: ctx.problem || undefined });
       if (!r.ok) { toast(r.error || "לא התחיל", { bad: true }); btn.disabled = false; btn.replaceChildren("להריץ"); return; }
-      haptic(12); toast(manual ? "הבדיקה מוכנה ב\"מוכן לביצוע\"" : "ההרצה התחילה. אפשר לסגור, התוצאה תישמר.");
+      haptic(12); toast(manual ? "הבדיקה מוכנה ב\"מוכן לביצוע\"" : "המחקר מוכן");
       await m.close(true);
       openRecordById("research", r.id);
       if ($root.dataset.view === "research") route({ quiet: true });
@@ -2557,14 +2555,16 @@ function researchData(r) {
     if ((d.related || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "חיפושים קשורים"), h("div", { class: "chips wrap" }, [...new Set(d.related.map((x) => x.query))].slice(0, 14).map((q) => h("span", { class: "tag", dir: "auto" }, q)))));
   }
   if (r.source === "amazon_reviews" && d.count) {
-    out.push(kp([["ביקורות שנקראו", fmt(d.count)], ["ממוצע", d.avg != null ? `${d.avg}★` : null], ["דירוגים במוצר", d.total_ratings ? fmt(d.total_ratings) : null]]));
-    if (d.dist) out.push(h("div", { class: "block" }, h("h4", {}, "פיזור כוכבים"), barList(d.dist.map(([s_, c]) => [`${s_}★`, c]))));
+    out.push(kp([["ביקורות שנקראו", d.topics ? null : fmt(d.count)], ["ממוצע", d.avg != null ? `${d.avg}★` : null], ["דירוגים במוצר", d.total_ratings ? fmt(d.total_ratings) : null], ["נקנו בחודש האחרון", d.bought_month ? h("span", { class: "ltr" }, d.bought_month) : null], ["דירוג מכירות", (d.ranks || [])[0] ? h("span", { class: "ltr" }, `#${fmt(d.ranks[0].rank)}`) : null]]));
+    if ((d.topics || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "כמה מהמזכירים מתלוננים"), barList([...d.topics].sort((a, b) => b.negative_pct - a.negative_pct).map((t) => [t.name, t.negative_pct, `${t.negative_pct}%`]), { tone: "bad" })));
+    if (d.dist) out.push(h("div", { class: "block" }, h("h4", {}, "פיזור כוכבים"), barList(d.dist.map(([s_, c]) => (d.dist_pct ? [`${s_}★`, c, `${c}%`] : [`${s_}★`, c])))));
     const th = d.themes || [];
     if (th.some((x) => x.kind === "pain")) out.push(h("div", { class: "block" }, h("h4", {}, "כאבים חוזרים"), barList(th.filter((x) => x.kind === "pain").map((x) => [x.theme, x.count, `${x.count}/${d.count}`]), { tone: "bad" })));
     if (th.some((x) => x.kind === "praise")) out.push(h("div", { class: "block" }, h("h4", {}, "מה אוהבים"), barList(th.filter((x) => x.kind === "praise").map((x) => [x.theme, x.count, `${x.count}/${d.count}`]), { tone: "good" })));
   }
+  if (r.source === "suggest") for (const t of d.terms || []) if (t.count) out.push(h("div", { class: "block" }, h("h4", { dir: "auto" }, `${t.term} (${t.count})`), h("div", { class: "chips wrap" }, t.queries.map((q) => h("span", { class: "tag", dir: "auto" }, q)))));
   if (r.source === "tiktok_ads" && d.count) {
-    out.push(kp([["מודעות", fmt(d.count)], ["CTR חציוני", d.ctr_median != null ? `${d.ctr_median < 1 ? Math.round(d.ctr_median * 1000) / 10 : d.ctr_median}%` : null], ["לייקים חציוני", d.likes_median != null ? fmt(d.likes_median) : null]]));
+    out.push(kp([["מודעות", fmt(d.count)], ["CTR חציוני", d.ctr_median != null ? `${d.ctr_median < 1 && !d.ctr_pct ? Math.round(d.ctr_median * 1000) / 10 : d.ctr_median}%` : null], ["לייקים חציוני", d.likes_median != null ? fmt(d.likes_median) : null]]));
     if ((d.products || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "מה מוכרים"), barList(d.products.slice(0, 10))));
     if ((d.angles || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "סוגי הוקים"), barList(d.angles.map(([k, c]) => [ANG(k), c]))));
   }
@@ -2575,14 +2575,14 @@ function researchData(r) {
     if ((d.angles || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "סוגי הוקים"), barList(d.angles.map(([k, c]) => [ANG(k), c]))));
     if ((d.formats || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "פורמטים"), barList(d.formats.map(([k, c]) => [label(k), c]))));
   }
-  if (r.source === "traffic" && d.domain) out.push(kp([["ביקורים בחודש", d.visits != null ? `~${fmt(d.visits)}` : "אין נתון"], ["מקום בישראל", d.crank ? fmt(d.crank) : null], ["מקום בעולם", d.rank ? fmt(d.rank) : null]]));
+  if (r.source === "traffic" && d.domain) out.push(kp([["ביקורים בחודש", d.visits != null ? `~${fmt(d.visits)}` : null], ["מקום בישראל", d.crank ? fmt(d.crank) : null], ["מקום בעולם", d.rank ? fmt(d.rank) : "מחוץ לדירוג"], ["לפני חודש", d.before ? fmt(d.before) : null]]));
   return out;
 }
 function researchView(r, shown, ctx) {
   ["summary", "headline", "data", "query", "items_read", "finished", "status", "source"].forEach((k) => shown.add(k));
   const box = h("div", { class: "stack-lg" });
   const paint = (x) => box.replaceChildren(...[
-    x.status === "running" ? h("div", { class: "banner info" }, h("span", { class: "spin" }), h("p", {}, "רץ ב-Apify (לרוב 1–3 דקות). אפשר לסגור: התוצאה תישמר ותגיע התראה.")) : null,
+    x.status === "running" ? h("div", { class: "banner info" }, h("span", { class: "spin" }), h("p", {}, "רץ עכשיו, לרוב כמה שניות.")) : null,
     x.status === "waiting" ? h("div", { class: "banner info" }, icon("send"), h("p", {}, "מחכה לבדיקה בדפדפן. הפעולה המוכנה נמצאת ב\"מוכן לביצוע\".")) : null,
     x.headline ? h("div", { class: "banner good" }, icon("bulb"), h("p", { dir: "auto" }, h("b", {}, x.headline))) : null,
     ...researchData(x),

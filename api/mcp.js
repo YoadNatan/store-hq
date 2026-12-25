@@ -19,7 +19,7 @@ const INSTRUCTIONS = `Store HQ runs the owner's Israeli Shopify dropshipping bra
 - Hebrew in, Hebrew out, records too.
 - Hooks keep only abstract structure: never a competitor's wording, footage, images or brand. Creative is our own.
 - Never invent evidence or numbers; score products only from evidence (score_product).
-- research_apify and sync_shopify_orders use paid quotas; run_agent runs Claude on the owner's API key. Use them when the owner asks or the task clearly needs it. Delete only when asked.
+- research sources are free (research_run); sync_shopify_orders uses the store's API quota; run_agent runs Claude on the owner's API key. Use them when the owner asks or the task clearly needs it. Delete only when asked.
 ${AG.RULES.split("\n").slice(1).join("\n")}`;
 
 const ok = (id, result) => ({ jsonrpc: "2.0", id, result });

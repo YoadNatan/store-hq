@@ -24,7 +24,6 @@ npm test
 | `OWNER_PASSCODE` | the owner's passcode to sign in (and to approve Claude's connection); everyone else signs in with their own email and password, set through an invite link from the Users screen | yes |
 | `CRON_SECRET` | random; Vercel sends it to `/api/tick` | for scheduled agents |
 | `ANTHROPIC_API_KEY` | Claude API key for agents and "Ask Claude" | for agents |
-| `APIFY_TOKEN` | Apify API token | for research agents |
 | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | the Store HQ app from the Shopify Dev Dashboard (see "Shopify" below) | when a store exists |
 | `GEMINI_API_KEY` | Google AI Studio key (billing on) for the picture studio; pictures are made only within an approved monthly budget | for pictures |
 | `BLOB_READ_WRITE_TOKEN` | set by Vercel when a Blob store is connected (Storage → Blob); keeps pictures on a CDN. Without it they are kept in Redis | recommended with pictures |
@@ -73,6 +72,7 @@ supplier gets each line.
 - `api/_lib/agents.js` agent templates, the Claude tool loop, schedules, Ask Claude
 - `api/_lib/oauth.js`, `api/mcp.js` Claude's connector
 - `api/_lib/actions.js` prepared actions ("מוכן לביצוע"): supplier outreach (draft → one approval → one-tap send → follow-ups → reply read into the supplier), `fetch_page`
-- `api/_lib/integrations.js` Apify, Shopify orders
+- `api/_lib/integrations.js` Shopify orders
+- `api/_lib/free.js` the free research readers (Amazon page, Google autocomplete, Tranco)
 - `api/_lib/shopify.js` Shopify stores: connecting, products as drafts, store setup, approvals for publish and policies
 - `public/` the page (Hebrew, RTL)
