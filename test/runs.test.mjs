@@ -81,8 +81,11 @@ test("the tick marks runs cut off by the server and continues partial runs", asy
   const stuck = { ...old.records[0], id: "RN-900", status: "running", started: new Date(Date.now() - 20 * 60000).toISOString(), finished: undefined, continued_by: undefined, continued_from: undefined, summary: "" };
   await S.hset("rec:run", stuck.id, stuck);
   const reqs = fake(() => said("המשכתי וסיימתי."));
+  const off = await AG.tick(250000, {});
+  assert.deepEqual([off.auto, off.stale, off.ran], [false, ["RN-900"], []], "main switch off: the run is marked, nothing starts");
+  assert.equal(reqs.length, 0);
+  await tool("set_auto_runs", { on: true });
   const out = await AG.tick(250000, {});
-  assert.deepEqual(out.stale, ["RN-900"]);
   const cont = out.ran.find((x) => x.continued === "RN-900");
   assert.ok(cont, JSON.stringify(out));
   assert.equal(cont.status, "done");

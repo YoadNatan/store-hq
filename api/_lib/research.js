@@ -274,6 +274,7 @@ function trafficSum(items, p) {
 // ---------- runs ----------
 const apifyOn = () => !!process.env.APIFY_TOKEN;
 async function sources() {
+  const auto = await require("./agents.js").autoRuns();
   const all = await M.list("research");
   const last = (k) => all.filter((r) => r.source === k).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0] || null;
   const brief = (r) => (r ? { id: r.id, title: r.title, status: r.status, created: r.created, headline: r.headline || "" } : null);
@@ -284,7 +285,7 @@ async function sources() {
     manual: MANUAL.map((s) => ({ ...s, last: brief(last(s.key)) })),
     auto: [
       { name: "מתחרים: קטלוג ומחירים", how: "כל מתחרה נבדק לבד לפי התדירות שלו", href: "#competitor" },
-      { name: "מתחרים: מודעות ותנועה", how: apifyOn() ? "נאסף דרך Apify רק כשלוחצים \"לבדוק עכשיו\" במתחרה" : "בדיקה שבועית מוכנה בדפדפן (אין APIFY_TOKEN)", href: "#competitor" },
+      { name: "מתחרים: מודעות ותנועה", how: apifyOn() ? (auto ? "נאסף אוטומטית דרך Apify בבדיקה השבועית" : "הריצות האוטומטיות כבויות: נאסף דרך Apify רק כשלוחצים \"לבדוק עכשיו\" במתחרה") : "בדיקה שבועית מוכנה בדפדפן (אין APIFY_TOKEN)", href: "#competitor" },
       { name: "דירוג תנועה Cloudflare Radar", how: process.env.CLOUDFLARE_API_TOKEN ? "פעיל בכל בדיקת מתחרה" : "כבוי: חסר CLOUDFLARE_API_TOKEN", href: "#competitor" },
       ...(() => { const st = require("./sourcing.js").status(); return [
         { name: "ספקים ומשלוח לישראל: CJdropshipping API", how: st.cj.connected ? "פעיל: חיפוש, וריאציות ועלות משלוח לישראל (supplier_search, supplier_quote)" : "כבוי: חסר CJ_API_KEY", href: "#supplier" },

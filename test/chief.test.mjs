@@ -55,6 +55,7 @@ test("only the chief gets queue_agent; other agents, the connector and the app d
 
 test("queue_agent queues once per agent, refuses itself and stops at the daily limit", async () => {
   scout = (await tool("install_agent", { template: "supplier_scout" })).agent;
+  await tool("set_auto_runs", { on: true });
   const ctx = { via: "agent", by: `agent:${chief.id}`, chief: true };
   const q1 = await T.call(ctx, "queue_agent", { agent: scout.id, note: "לחפש ספק ל-PD-001", why: "אין ספק" });
   assert.ok(q1.ok, q1.error);
@@ -62,6 +63,12 @@ test("queue_agent queues once per agent, refuses itself and stops at the daily l
   const q2 = await T.call(ctx, "queue_agent", { agent: "צייד ספקים", note: "לחפש ספק ל-PD-001 ול-PD-005" });
   assert.equal(q2.result.queue.length, 1);
   assert.equal((await AG.queueOf())[0].note, "לחפש ספק ל-PD-001 ול-PD-005");
+  await tool("set_auto_runs", { on: false });
+  assert.equal((await AG.queueOf()).length, 0, "turning off empties the queue");
+  const off = await T.call(ctx, "queue_agent", { agent: scout.id, note: "x" });
+  assert.match(off.error, /turned off/);
+  await tool("set_auto_runs", { on: true });
+  await T.call(ctx, "queue_agent", { agent: "צייד ספקים", note: "לחפש ספק ל-PD-001 ול-PD-005", why: "אין ספק" });
   const self = await T.call(ctx, "queue_agent", { agent: chief.id, note: "x" });
   assert.equal(self.ok, false);
   const other = await T.call({ via: "agent", by: "agent:AG-x" }, "queue_agent", { agent: scout.id, note: "x" });

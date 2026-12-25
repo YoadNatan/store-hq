@@ -834,6 +834,7 @@ async function overview() {
     recent_runs: runs.filter((r) => Date.parse(r.started || 0) >= dayAgo).slice(0, 12).map((r) => ({ id: r.id, agent: r.agent, agent_name: agentName(r.agent), status: r.status, started: r.started, summary: String(r.summary || "").slice(0, 400) })),
     agents_active: agents.filter((a) => a.enabled !== "no").length,
     agent_names: Object.fromEntries(agents.map((a) => [a.id, a.name])),
+    auto_runs: ((await S.hget("cfg", "autoruns")) || {}).on === true,
     agents_off: agents.filter((a) => a.enabled === "no").map((a) => a.id),
     open_tasks_count: tasks.length,
     open_tasks: tasks.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")).slice(0, 10).map((t) => ({ id: t.id, title: t.title, status: t.status, due: t.due, area: t.area })),

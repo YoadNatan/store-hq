@@ -322,11 +322,17 @@ test("automatic collection: Ad Library and Similarweb through Apify, started by 
     await tool("competitor_check", { id: shop.id, intel: true });
     assert.ok(apifyCalls.some((x) => x.body && x.body.startUrls && /view_all_page_id=5551234567/.test(x.body.startUrls[0].url)));
     await CMP.intelCollect("app");
-    // the clock's own check reads the catalogue but never starts a paid run
+    // automatic runs off: the clock's own check reads the catalogue but starts no paid run; on: it does
     apifyCalls.length = 0;
     await rq("../api/_lib/model.js").setSystem("competitor", shop.id, { last_checked: day(8), ads_checked: day(8) }, "test");
     assert.ok((await CMP.checkDue(5000, "app")).some((x) => x.id === shop.id && x.ok));
     assert.equal(apifyCalls.filter((x) => x.body).length, 0);
+    await tool("set_auto_runs", { on: true });
+    await rq("../api/_lib/model.js").setSystem("competitor", shop.id, { last_checked: day(8), ads_checked: day(8) }, "test");
+    await CMP.checkDue(5000, "app");
+    assert.ok(apifyCalls.some((x) => x.body));
+    await CMP.intelCollect("app");
+    await tool("set_auto_runs", { on: false });
     // no weekly browser action while collection is automatic
     const A = (await tool("list_records", { type: "action" })).records || [];
     void A;

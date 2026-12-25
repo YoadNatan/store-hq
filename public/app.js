@@ -761,7 +761,7 @@ async function viewOverview() {
     h("div", { class: "card-body" }, runs.length ? h("ul", { class: "timeline" }, runs.map((r) => h("li", {},
       h("span", { class: `avatar ${r.status === "failed" ? "bad" : ""}` }, icon(r.status === "failed" ? "alert" : "bot")),
       h("a", { href: `#run/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", r.id); } }, h("div", { class: "row-flex" }, h("span", { class: "who" }, r.agent_name), r.status !== "done" ? runPill(r.status) : null, h("span", { class: "xs faint" }, ago(r.started))),
-        h("div", { class: "what", dir: "auto" }, lastParagraph(r.summary)))))) : h("p", { class: "muted small" }, `לא היו ריצות ביממה האחרונה. ${o.agents_active || 0} סוכנים פעילים.`)));
+        h("div", { class: "what", dir: "auto" }, lastParagraph(r.summary)))))) : h("p", { class: "muted small" }, `לא היו ריצות ביממה האחרונה. ${o.auto_runs ? `${o.agents_active || 0} סוכנים פעילים.` : "הריצות האוטומטיות כבויות."}`)));
   const kpis = h("div", { class: "kpis" },
     k("מוצרים בצנרת", inPipe, "#product", Object.entries(stages).map(([st, n]) => `${label(st)} ${n}`).join(" · ")),
     k("ניסויים רצים", o.tests.running, "#experiment", o.tests.spend ? `הוצאה ${money(o.tests.spend)}` : "עוד לא התחילו"),
@@ -1319,6 +1319,7 @@ function runBanner(r) {
   const name = (OV && OV.agent_names && OV.agent_names[r.agent]) || r.agent;
   const kids = [h("b", {}, "הריצה נעצרה לפני שסיימה. "), STOP_TEXT[stop] || "", " מה שהסוכן שמר עד אז נשאר ברשומות."];
   if (r.continued_by) kids.push(" היא הומשכה בריצה ", runLink(r.continued_by), ".");
+  else if (OV && !OV.auto_runs) kids.push(" הריצות האוטומטיות כבויות, אז היא תמשיך רק אם לוחצים על הכפתור.");
   else if (OV && (OV.agents_off || []).includes(r.agent)) kids.push(" הסוכן כבוי, אז היא תמשיך רק אם לוחצים על הכפתור.");
   else kids.push(" ההמשך ירוץ לבד בפעימה הבאה של השעון, או עכשיו בכפתור.");
   const btn = r.continued_by ? null : h("button", { class: "btn sm primary", onclick: async (e) => {
@@ -1949,14 +1950,31 @@ async function runAgent(agent, btn) {
   } catch (e) { toast(e.message, { bad: true }); }
   if (btn) { btn.disabled = false; btn.replaceChildren(...old); }
 }
+// The main switch: everything the clock starts by itself on paid APIs. The agents' own switches choose who takes part.
+function autoRunsCard(agents) {
+  const on = !!OV.auto_runs;
+  const mine = agents.filter((a) => a.enabled !== "no" && a.schedule !== "manual").length;
+  const flip = async (e) => {
+    const b = e.currentTarget;
+    if (!on && !(await confirmDialog("להפעיל את הריצות האוטומטיות?", `${mine} סוכנים יחזרו לרוץ לפי התזמון שלהם, על חשבון ה-API שלך. מתחילים בפעימה הבאה של השעון.`, "להפעיל"))) return;
+    b.disabled = true;
+    try { await tool("set_auto_runs", { on: !on }); toast(on ? "הריצות האוטומטיות כובו" : "הריצות האוטומטיות הופעלו"); } catch (x) { toast(x.message, { bad: true }); }
+    route({ quiet: true });
+  };
+  return h("div", { class: "card agent auto-runs" },
+    h("h2", {}, "ריצות אוטומטיות"),
+    h("button", { class: `switch ${on ? "on" : ""}`, role: "switch", "aria-checked": on ? "true" : "false", "aria-label": "ריצות אוטומטיות", disabled: ME.admin ? null : "true", onclick: flip }),
+    h("p", { class: "small muted" }, on ? `פועלות. ${mine} סוכנים רצים לבד לפי התזמון שלהם.` : `כבויות. שום סוכן לא רץ לבד, ואפשר להפעיל כל אחד ידנית. בהדלקה יחזרו לרוץ ${mine} הסוכנים שמסומנים למטה.`));
+}
 async function viewAgents() {
-  const [{ records: agents }, { records: runs }] = await Promise.all([get("list", { type: "agent" }), get("list", { type: "run", limit: 15 })]);
+  const [{ records: agents }, { records: runs }, ov] = await Promise.all([get("list", { type: "agent" }), get("list", { type: "run", limit: 15 }), get("overview")]);
+  OV = ov;
   const installed = new Set(agents.map((a) => a.name));
   const missing = SCHEMA.templates.filter((t) => !installed.has(t.name));
   const integ = SCHEMA.integrations;
   agents.sort((a, b) => (a.enabled === "no") - (b.enabled === "no") || (b.name === "המנהל הראשי") - (a.name === "המנהל הראשי") || String(b.last_run || "").localeCompare(String(a.last_run || "")));
   const card = (a) => {
-    const sw = h("button", { class: `switch ${a.enabled !== "no" ? "on" : ""}`, role: "switch", "aria-checked": a.enabled !== "no" ? "true" : "false", "aria-label": `${a.name} פעיל`, onclick: async () => {
+    const sw = h("button", { class: `switch ${a.enabled !== "no" ? "on" : ""}`, role: "switch", "aria-checked": a.enabled !== "no" ? "true" : "false", "aria-label": `${a.name}: משתתף בריצות האוטומטיות`, onclick: async () => {
       const next = a.enabled === "no" ? "yes" : "no";
       try { await tool("save_record", { type: "agent", id: a.id, fields: { enabled: next } }); a.enabled = next; sw.classList.toggle("on", next === "yes"); sw.setAttribute("aria-checked", next === "yes" ? "true" : "false"); toast(next === "yes" ? `${a.name} הופעל` : `${a.name} כובה`); } catch (x) { toast(x.message, { bad: true }); }
     } });
@@ -1967,13 +1985,14 @@ async function viewAgents() {
       h("button", { class: "btn sm", onclick: (e) => runAgent(a, e.currentTarget) }, icon("play", "sm"), "הרצה"));
   };
   return [
-    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "סוכנים ואוטומציות"), h("div", { class: "sub" }, `${agents.filter((a) => a.enabled !== "no").length} פעילים. לפני כל ריצה הם קוראים את הלקחים, ומעבירים אליך רק כסף, פרסום, משפט ומותג.`)),
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "סוכנים ואוטומציות"), h("div", { class: "sub" }, `לפני כל ריצה הם קוראים את הלקחים, ומעבירים אליך רק כסף, פרסום, משפט ומותג.`)),
       h("button", { class: "btn", onclick: () => openRecord("agent", null) }, icon("plus", "sm"), "סוכן מותאם")),
     integ.anthropic ? null : h("div", { class: "banner" }, icon("alert"), h("p", {}, "הסוכנים כבויים עד שמוסיפים ANTHROPIC_API_KEY בהגדרות Vercel.")),
     missing.length && ME.admin ? h("div", { class: "card pad stack" }, h("b", {}, `${missing.length} סוכנים מוכנים שעוד לא הותקנו`), h("div", { class: "row-flex" },
       missing.map((t) => h("button", { class: "btn sm", onclick: async () => { await tool("install_agent", { template: t.key }); toast(`${t.name} הותקן`); route(); } }, icon("plus", "sm"), t.name)),
       missing.length > 1 ? h("button", { class: "btn sm primary", onclick: async () => { if (!(await confirmDialog("להתקין את כולם?", "כל סוכן ירוץ לפי התזמון שלו על חשבון ה-API שלך.", "להתקין"))) return; await tool("install_all_agents", {}); route(); } }, "להתקין את כולם") : null)) : null,
-    h("div", { class: "agents" }, agents.map(card)),
+    autoRunsCard(agents),
+    h("div", { class: `agents ${OV.auto_runs ? "" : "paused"}` }, agents.map(card)),
     h("div", { class: "section-title" }, h("h2", {}, "ריצות אחרונות")),
     runs.length ? h("div", { class: "rows" }, runs.map((r) => h("a", { class: "rec-row", href: `#run/${r.id}`, onclick: (e) => { e.preventDefault(); openRecord("run", r); } },
       h("span", { class: `avatar ${r.status === "failed" ? "bad" : ""}` }, icon(r.status === "failed" ? "alert" : "bot")),
