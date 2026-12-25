@@ -1,32 +1,10 @@
-// Store HQ · outside services: Apify (research scrapers) and Shopify orders. Each one is off until its keys are set,
+// Store HQ · outside services: Shopify orders. It is off until its keys are set,
 // and says so instead of failing. Customer names, emails, phones and addresses are never stored: an order keeps its
 // number, date, total, items, statuses, tracking and city.
 "use strict";
 const crypto = require("crypto");
 const H = require("./http.js");
 const M = require("./model.js");
-
-// ---------- Apify ----------
-// Only these actors may run (the ones the research stage chose). APIFY_ACTORS adds more, comma-separated.
-const APIFY_ACTORS = ["apify/google-trends-scraper", "junglee/amazon-reviews-scraper", "codebyte/tiktok-creative-center-top-ads", "data_xplorer/tiktok-trends", "apify/rag-web-browser"];
-const apifyAllowed = () => [...APIFY_ACTORS, ...H.env("APIFY_ACTORS").split(",").map((s) => s.trim()).filter(Boolean)];
-
-async function apifyRun(actor, input, maxItems) {
-  const tok = H.env("APIFY_TOKEN");
-  if (!tok) return { ok: false, error: "Apify לא מחובר: חסר APIFY_TOKEN בהגדרות Vercel." };
-  if (!apifyAllowed().includes(actor)) return { ok: false, error: `Actor not allowed: ${actor}. Allowed: ${apifyAllowed().join(", ")}.` };
-  const id = actor.replace("/", "~");
-  const u = `https://api.apify.com/v2/acts/${encodeURIComponent(id)}/run-sync-get-dataset-items?timeout=240&clean=true&limit=${Math.min(Number(maxItems) || 50, 200)}`;
-  const r = await fetch(u, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify(input || {}) });
-  const text = await r.text();
-  if (!r.ok) return { ok: false, error: `Apify ${r.status}: ${text.slice(0, 300)}` };
-  let items; try { items = JSON.parse(text); } catch { items = []; }
-  // Keep the answer small enough for Claude's context.
-  if (!Array.isArray(items)) items = [];
-  const size = JSON.stringify(items).length;
-  const keep = size > 60000 ? Math.max(1, Math.floor((items.length * 60000) / size)) : items.length;
-  return { ok: true, count: items.length, items: items.slice(0, keep), truncated: keep < items.length };
-}
 
 // ---------- Shopify orders (the store connection itself is in shopify.js) ----------
 const SH = () => require("./shopify.js");
@@ -137,7 +115,6 @@ function status() {
   return {
     anthropic: !!(H.env("ANTHROPIC_API_KEY") || process.env.SHQ_FAKE_CLAUDE),
     store: require("./store.js").remote(),
-    apify: !!H.env("APIFY_TOKEN"),
     shopify: shopifyOn(),
     shopify_app: SH().appOn(),
     shopify_webhooks: !!(H.env("SHOPIFY_WEBHOOK_SECRET") || H.env("SHOPIFY_CLIENT_SECRET")),
@@ -148,4 +125,4 @@ function status() {
   };
 }
 
-module.exports = { apifyRun, apifyAllowed, shopifyOn, shopifySyncOrders, shopifyVerify, orderFromWebhook, upsertOrder, brandIdOf, status };
+module.exports = { shopifyOn, shopifySyncOrders, shopifyVerify, orderFromWebhook, upsertOrder, brandIdOf, status };

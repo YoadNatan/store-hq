@@ -3,7 +3,7 @@
 //
 // A run is a manual tool-use loop on the Messages API (model AGENT_MODEL, Claude Opus 5.5 by default, adaptive
 // thinking, effort AGENT_EFFORT or medium, server-side refusal fallbacks on), plus Anthropic's web search when the
-// agent has web on. Agents can read and write the app's records and run the approved Apify actors; they can't delete,
+// agent has web on. Agents can read and write the app's records and run the free research sources; they can't delete,
 // change agents or start other agents (the chief manager only queues them, see queueAgent). Every run is a "run" record with its steps and token usage.
 //
 // Before each run Claude gets the standing rules and the latest learnings, so the agents learn from what the business
@@ -13,7 +13,7 @@
 // hourly GitHub Actions workflow (.github/workflows/tick.yml). In frequent mode each agent waits for its hour; in daily
 // mode (no hourly clock lately) a due agent runs at the daily tick whatever its hour.
 // Automatic runs have one main switch (autoRuns, off until the owner turns it on). While it is off the clock starts
-// nothing that costs money: no schedule, no chief's queue, no continuing a partial run, no Apify run. While it is on,
+// nothing that costs money: no schedule, no chief's queue, no continuing a partial run. While it is on,
 // an agent with enabled=no still sits out. A person can always run an agent by hand.
 "use strict";
 const S = require("./store.js");
@@ -51,7 +51,7 @@ const TEMPLATES = [
     key: "product_scorer", name: "מנקד מוצרים", schedule: "daily", hour: 9, web: "yes",
     instructions: `נקד מוצרים במודל product-scorer.
 1. מצא מוצרים בשלב idea/research בלי ציון או עם ציון חלקי (list_records product).
-2. לכל אחד אסוף ראיות לכל קריטריון (חיפוש ברשת, Google Trends ישראל דרך apify/google-trends-scraper, unit_economics למרווח במחיר ש״ח ריאלי כולל מע״מ ומשלוח).
+2. לכל אחד אסוף ראיות לכל קריטריון (חיפוש ברשת, research_run: suggest לשפת החיפוש בישראל ו-amazon_reviews לתלונות, נתוני trends ו-meta_ads שכבר נאספו, unit_economics למרווח במחיר ש״ח ריאלי כולל מע״מ ומשלוח).
 3. קבע ציונים רק מראיות (score_product), עם הסיכון העיקרי והבדיקה הזולה ביותר. אל תנחש קריטריון בלי ראיה.
 4. אם יש 5+ מוצרים שהוכרעו בניסויים, הרץ recalibrate_scoring.
 5. סכם: הדירוג המעודכן ומה הייתי בודק עכשיו.`,
@@ -95,11 +95,12 @@ const TEMPLATES = [
 
 1. תמונת מצב: get_overview, get_phases, list_approvals (pending ו-changes), list_agent_runs (limit 15), research_ideas.
 2. מחקר לפי הצורך: research_ideas מראה מה חסר (gaps), מה כבר רץ (done) ומה נשאר מהתקציב היומי. בחר עד 4 הרצות שיענו על השאלה הכי חשובה עכשיו (בדרך כלל: האם יש ביקוש ותחרות למוצרים המובילים, ומה הכאבים בהם). בחר את הקלט בעצמך:
-   - trends: עד 5 מונחים קצרים בעברית כמו שישראלים מחפשים בפועל (קטגוריה, 1–3 מילים: "רתמה לכלב", לא משפט כאב ארוך). השווה מונח חדש מול מונח עוגן מוכר כדי שהמספרים יהיו בני השוואה.
-   - meta_ads: מילת מפתח אחת בעברית של קטגוריית המוצר.
-   - amazon_reviews: קישור /dp/ למוצר הנמכר ביותר מאותו סוג (מצא ב-web_search, עדיף אלפי ביקורות), critical כשמחפשים כאבים.
-   - traffic: הדומיין של מתחרה מרשומות competitor שאין לו נתון תנועה עדכני.
-   - tiktok_ads / tiktok_trends: פעם בחודש / בשבוע, אם חסר.
+   - suggest: עד 5 מונחים קצרים בעברית. מיידי: מראה באילו מילים מחפשים בישראל, בלי נפח.
+   - trends (דרך הדפדפן של יועד, רק כשבאמת צריך): עד 5 מונחים קצרים בעברית כמו שישראלים מחפשים בפועל (קטגוריה, 1–3 מילים: "רתמה לכלב", לא משפט כאב ארוך). השווה מונח חדש מול מונח עוגן מוכר כדי שהמספרים יהיו בני השוואה.
+   - meta_ads (דרך הדפדפן של יועד): מילת מפתח אחת בעברית של קטגוריית המוצר.
+   - amazon_reviews: קישור /dp/ למוצר הנמכר ביותר מאותו סוג (מצא ב-web_search, עדיף אלפי ביקורות). מיידי: כל הדירוגים, קניות בחודש ונושאי התלונות.
+   - traffic: הדומיין של מתחרה מרשומות competitor שאין לו נתון תנועה עדכני. דירוג, לא ביקורים.
+   - tiktok_ads / tiktok_trends (דרך הדפדפן של יועד): פעם בחודש / בשבוע, אם חסר.
    קשר כל הרצה ל-product או problem. אל תריץ שוב מה שרץ באותו קלט בימים האחרונים. בסוף הריצה research_poll על מה שהתחלת (אם עוד רץ, השעון יאסוף).
 3. אחרי שיש תוצאות (כולל מהרצות קודמות שהסתיימו): עדכן את המוצר או הבעיה שהן נוגעות להן (הערה קצרה עם מזהה RS-), ואם זה משנה ציון בקש מ"מנקד מוצרים" לנקד מחדש.
 4. ניהול הסוכנים: מצא ריצות שנכשלו או נעצרו, משימות שתקועות, וממצאים שדורשים עבודה. לכל דבר כזה הפעל את הסוכן המתאים עם queue_agent והערה מדויקת (מה לעשות, על אילו מזהים, ולמה). עד 4 בתור ביום; לא את עצמך.

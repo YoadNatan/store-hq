@@ -16,7 +16,7 @@ before(async () => {
   const r = await fetch(`${base}/api/session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ passcode: "store-dev" }) });
   cookie = r.headers.get("set-cookie").split(";")[0];
 });
-after(() => { delete process.env.APIFY_TOKEN; server.close(); });
+after(() => { server.close(); });
 const app = async (body) => { const r = await fetch(`${base}/api/app`, { method: "POST", headers: { "Content-Type": "application/json", cookie }, body: JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
 const tool = async (name, args) => { const r = await app({ op: "tool", name, args }); if (r.status !== 200) throw new Error(`${name}: ${r.json && r.json.error}`); return r.json.result; };
 const { createRequire } = await import("node:module");
@@ -113,23 +113,20 @@ test("research_ideas lists gaps, links already found and competitors' domains", 
   assert.equal(src.chief.id, chief.id);
 });
 
-test("agents don't pay twice for the same research and stop at the daily cap; the owner isn't limited", async () => {
-  process.env.APIFY_TOKEN = "t";
-  let started = 0;
-  CMP._setFetch(async (url) => { const u = new URL(url); if (/\/runs$/.test(u.pathname)) { started++; return { status: 201, json: { data: { id: `r${started}` } } }; } return { status: 200, json: { data: { status: "RUNNING" } } }; });
+test("agents reuse the same research, keep one browser check per source and stop at the daily cap; the owner isn't limited", async () => {
+  CMP._setFetch(async () => ({ status: 200, text: JSON.stringify({ ranks: [{ date: "2026-12-24", rank: 500 }] }) }));
   const ctx = { via: "agent", by: `agent:${chief.id}`, chief: true };
   const a = await T.call(ctx, "research_run", { source: "trends", params: { terms: "רתמה לכלב, אילוף כלבים" } });
-  assert.ok(a.ok && a.result.ok, JSON.stringify(a));
+  assert.equal(a.result.status, "waiting", JSON.stringify(a));
   const b = await T.call(ctx, "research_run", { source: "trends", params: { terms: "אילוף כלבים,רתמה לכלב" } });
   assert.equal(b.result.reused, true);
   assert.equal(b.result.id, a.result.id);
-  assert.equal(started, 1);
-  const terms = ["א", "ב", "ג", "ד", "ה", "ו", "ז"];
-  for (const t of terms) assert.ok((await T.call(ctx, "research_run", { source: "meta_ads", params: { q: t } })).result.ok);
-  const over = await T.call(ctx, "research_run", { source: "meta_ads", params: { q: "ח" } });
+  const c = await T.call(ctx, "research_run", { source: "trends", params: { terms: "וסט לכלב" } });
+  assert.equal(c.result.ok, false);
+  assert.match(c.result.error, /already waits/);
+  for (let i = 0; i < 7; i++) assert.equal((await T.call(ctx, "research_run", { source: "traffic", params: { domain: `s${i}.example` } })).result.status, "done");
+  const over = await T.call(ctx, "research_run", { source: "traffic", params: { domain: "s9.example" } });
   assert.equal(over.result.ok, false);
   assert.match(over.result.error, /Daily limit/);
-  const owner = await tool("research_run", { source: "meta_ads", params: { q: "ח" } });
-  assert.equal(owner.ok, true);
-  assert.equal(started, 9);
+  assert.equal((await tool("research_run", { source: "traffic", params: { domain: "s9.example" } })).ok, true);
 });
