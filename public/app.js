@@ -2392,7 +2392,26 @@ function meBox() {
       h("button", { class: "btn sm", onclick: async () => { err.textContent = ""; try { await post({ op: "me_update", current: cur.input.value, password: pw.input.value }); cur.input.value = ""; pw.input.value = ""; toast("הסיסמה הוחלפה"); } catch (x) { err.textContent = x.message; } } }, "החלפת סיסמה"))) : null,
     err));
 }
+// The backup for research without a quota: a small program on the owner's computer (public/collector/).
+async function collectorBox() {
+  const c = await get("collector", {}).catch(() => null);
+  if (!c) return null;
+  const out = h("div", { class: "stack" });
+  const make = h("button", { class: "btn sm", onclick: async () => {
+    try {
+      const r = await post({ op: "collector_pair" });
+      out.replaceChildren(h("p", { class: "small" }, `פותחים Terminal ב-Mac, מדביקים ולוחצים Enter. הפקודה טובה ל-${r.minutes} דקות ולפעם אחת.`),
+        h("div", { class: "copyline" }, h("code", {}, r.command), h("button", { class: "btn sm", onclick: () => copyText(r.command, "הפקודה") }, "העתקה")));
+    } catch (e) { toast(e.message, { bad: true }); }
+  } }, c.connected ? "חיבור מחדש" : "חיבור המחשב הזה");
+  return h("div", { class: "card" }, h("div", { class: "card-head" }, icon("chart"), h("h3", {}, "אוסף מחקר במחשב שלך"), c.connected ? h("span", { class: `tag ${c.alive ? "good" : ""}` }, c.alive ? "מחובר" : "לא נראה כמה ימים") : null), h("div", { class: "card-body stack" },
+    h("p", { class: "small" }, "כשהקרדיט של Apify נגמר, המחשב קורא את Google Trends ואת ספריית המודעות של Meta בחלון Chrome נפרד שלא מחובר לשום חשבון. בלי מכסה, כל עוד המחשב דלוק."),
+    c.connected ? h("p", { class: "small muted" }, `${c.name} · נראה לאחרונה ${ago(c.seen)}`) : null,
+    h("div", { class: "row-flex" }, make, c.connected ? h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDialog("לנתק את האוסף?", "המחשב לא יוכל לשלוח נתונים עד שתחבר אותו מחדש.", "לנתק", true))) return; await post({ op: "collector_off" }); route(); } }, "ניתוק") : null),
+    out));
+}
 async function viewSettings() {
+  const collector = ME.admin ? await collectorBox() : null;
   const i = SCHEMA.integrations;
   const st = (on, name, how) => h("li", {}, icon(on ? "checkc" : "info", on ? "ok" : "off"), h("div", {}, h("b", {}, name), on ? null : h("div", { class: "small muted" }, how)));
   const w = SCHEMA.weights;
@@ -2408,6 +2427,7 @@ async function viewSettings() {
         h("div", { class: "copyline" }, h("code", {}, SCHEMA.mcp_url), h("button", { class: "btn sm", onclick: () => navigator.clipboard.writeText(SCHEMA.mcp_url).then(() => toast("הכתובת הועתקה")) }, "העתקה")),
         h("p", { class: "xs muted" }, "Claude יבקש להתחבר: נכנסים עם האימייל והסיסמה שלך (הבעלים: קוד הגישה) ומאשרים. כל אחד מחבר את ה-Claude שלו. אותו חיבור עובד ב-claude.ai, באפליקציות וב-Claude Code."),
         !ME.admin ? null : Object.keys(SCHEMA.grants).length ? h("ul", { class: "svc" }, Object.entries(SCHEMA.grants).map(([g, x]) => h("li", {}, icon("link"), h("div", { class: "grow small" }, `${SCHEMA.people[x.u || "owner"] || ""} · חובר ${stamp(new Date(x.created).toISOString())}, רוענן ${ago(new Date(x.refreshed).toISOString())}`), h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDialog("לנתק את החיבור?", "Claude לא יוכל לגשת עד שתחבר מחדש.", "לנתק", true))) return; await post({ op: "disconnect", grant: g }); boot("settings"); } }, "ניתוק")))) : h("p", { class: "small muted" }, "אין חיבורים פעילים."))),
+      collector,
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("link"), h("h3", {}, "שירותים")), h("div", { class: "card-body" }, h("ul", { class: "svc" },
         st(i.store, "מסד נתונים", "מחברים Upstash מ-Vercel Marketplace. בלי זה הנתונים לא נשמרים."),
         st(i.anthropic, "Claude API לסוכנים ולעוזר", "ANTHROPIC_API_KEY"),
@@ -2587,11 +2607,11 @@ function researchView(r, shown, ctx) {
   ["summary", "headline", "data", "query", "items_read", "finished", "status", "source"].forEach((k) => shown.add(k));
   const box = h("div", { class: "stack-lg" });
   const paint = (x) => box.replaceChildren(...[
-    x.status === "running" ? h("div", { class: "banner info" }, h("span", { class: "spin" }), h("p", {}, "רץ עכשיו, לרוב 1–3 דקות. אפשר לסגור: התוצאה תישמר ותגיע התראה.")) : null,
+    x.status === "running" ? h("div", { class: "banner info" }, h("span", { class: "spin" }), h("p", {}, x.summary || "רץ עכשיו, לרוב 1–3 דקות. אפשר לסגור: התוצאה תישמר ותגיע התראה.")) : null,
     x.status === "waiting" ? h("div", { class: "banner info" }, icon("send"), h("p", {}, "מחכה לבדיקה בדפדפן. הפעולה המוכנה נמצאת ב\"מוכן לביצוע\".")) : null,
     x.headline ? h("div", { class: "banner good" }, icon("bulb"), h("p", { dir: "auto" }, h("b", {}, x.headline))) : null,
     ...researchData(x),
-    x.summary ? h("div", { class: "block" }, h("h4", {}, "הסיכום"), h("div", { class: "card" }, md(x.summary))) : null,
+    x.summary && x.status !== "running" ? h("div", { class: "block" }, h("h4", {}, "הסיכום"), h("div", { class: "card" }, md(x.summary))) : null,
   ].filter(Boolean));
   paint(r);
   if (r.status === "running") {

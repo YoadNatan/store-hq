@@ -25,6 +25,7 @@ const M = require("./model.js");
 const FREE = require("./free.js");
 const AUTO = require("./auto.js");
 const APIFY = require("./apify.js");
+const COL = require("./collector.js");
 
 const bad = (m, status) => Object.assign(new Error(m), { status: status || 400, code: "bad_input" });
 const now = () => new Date().toISOString();
@@ -439,7 +440,7 @@ const ADS_COST = 0.18, VISITS_COST = 0.01;
 const older = (iso, days) => !iso || Date.now() - Date.parse(iso) > days * 864e5;
 const pageOf = (c) => (/^\d{5,}$/.test(String(c.fb_page || "")) ? String(c.fb_page) : null);
 const adsUrl = (c) => (pageOf(c) ? `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=IL&media_type=all&search_type=page&view_all_page_id=${pageOf(c)}` : ADLIB(domainOf(c.url) || c.name));
-const jobKey = (id) => `cmpjob:${id}`;
+const jobKey = (id) => `cmpjob:${id}`, colKey = (id) => `cmpcol:${id}`;
 const mayPay = async (o) => !o.clock || (await require("./agents.js").autoRuns());
 
 // What a search returned → what is saved. page: the search was of the advertiser's own page, so everything is theirs.
@@ -493,6 +494,8 @@ async function autoIntel(c, o, by) {
   const open = await S.getJSON(jobKey(c.id));
   if (open) return collectIntel(c, open, o, by);
   const d = domainOf(c.url), page = pageOf(c), got = blank();
+  const col = await S.getJSON(colKey(c.id));
+  if (col && older(col.at, COL.ALIVE_DAYS)) await S.del(colKey(c.id));
   let ads = older(c.ads_checked, o.clock ? ADS_DAYS_CLOCK : ADS_DAYS), visits = !!d && older(c.visits_checked, VISITS_DAYS);
   if ((ads || visits) && APIFY.on() && (await mayPay(o))) {
     const runs = {};
@@ -509,6 +512,11 @@ async function autoIntel(c, o, by) {
   if (ads && AUTO.serpOn()) {
     try { await adsSeen(c, await AUTO.metaAds(page ? { page_id: page } : { q: d || c.name }), page, o, got); } catch (e) { got.notes.push(`מודעות: ${e.message}`); }
   }
+  // Free and without a quota: the owner's computer reads the public page when it is on.
+  if (ads && !AUTO.serpOn() && !col && (await COL.can("meta_ads"))) {
+    await S.setJSON(colKey(c.id), { at: now(), url: `${adsUrl(c)}&locale=en_US`, page, clock: !!o.clock });
+    if (!got.notes.length) await M.setSystem("competitor", c.id, { intel_status: "מודעות: מחכה לאוסף במחשב" }, by || "app");
+  }
   if (visits && AUTO.visitsOn()) {
     const v = await AUTO.visits(d);
     if (v.ok) got.fields.visits_checked = now();
@@ -518,11 +526,21 @@ async function autoIntel(c, o, by) {
   return saveSeen(c, got, by);
 }
 
+// What the collector read for this competitor: { ads, total }, or { error }.
+async function fromCollector(id, r) {
+  const job = await S.getJSON(colKey(id)), c = await M.get("competitor", id);
+  await S.del(colKey(id));
+  if (!job || !c) return null;
+  const got = blank();
+  if (r.error) got.notes.push(`מודעות: ${r.error}`); else await adsSeen(c, r, job.page, { clock: job.clock }, got);
+  return saveSeen(c, got, "app");
+}
+
 // One weekly look for every competitor at once: the Ad Library and a public traffic estimate, in the owner's browser.
 const INTEL_TITLE = "מודיעין מתחרים שבועי: מודעות ותנועה";
 const SIMILARWEB = (d) => `https://www.similarweb.com/website/${d}/`;
 async function intelTask(force) {
-  if (!force && (APIFY.on() || AUTO.serpOn())) return null; // collected from the server
+  if (!force && (APIFY.on() || AUTO.serpOn() || (await COL.status()).alive)) return null; // collected from the server
   const rows = (await M.list("competitor")).filter((c) => c.status !== "ignored" && (c.url || c.ad_library_url));
   if (!rows.length) return null;
   const cfg = (await S.hget("cfg", "intel")) || {};
@@ -667,4 +685,4 @@ async function compare(productId) {
   return { product: { id: p.id, name: p.name }, ours, competitors: theirs, insights, market: m };
 }
 
-module.exports = { _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, ownAds, anglesOf, market, marketOf, reviewsIn, pageReviews, estimateSales };
+module.exports = { fromCollector, _setFetch, fetchCatalog, check, checkDue, compare, browserSnippet, matcher, fromAny, ADLIB, intel, intelTask, ownAds, anglesOf, market, marketOf, reviewsIn, pageReviews, estimateSales };

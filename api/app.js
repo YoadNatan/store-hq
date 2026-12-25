@@ -11,6 +11,8 @@
 //   POST /api/app {op:"chat_new", model?, effort?}  an empty conversation (so the screen has its id while it waits)
 //   POST /api/app {op:"chat_update", id, title?, model?, effort?, pinned?} · {op:"chat_delete", id}
 //   POST /api/app {op:"disconnect", grant}      end a Claude connection
+//   GET  /api/app?op=collector · POST {op:"collector_pair"} → { command } · {op:"collector_off"}   (admins) the computer's collector
+//   POST /api/app {op:"collector", action}      the collector itself, with its own Authorization header (collector.js)
 //   GET  /api/app?op=users                      the team (admins)
 //   POST /api/app {op:"user_create", name, role, email?} → { user, link }   (admins) an invite link to send them
 //   POST /api/app {op:"user_update", id, name?, email?, role?} · {op:"user_reinvite", id} · {op:"user_remove", id}  (admins)
@@ -40,6 +42,7 @@ const P = require("./_lib/push.js");
 const U = require("./_lib/users.js");
 const NT = require("./_lib/notify.js");
 const S = require("./_lib/store.js");
+const C = require("./_lib/collector.js");
 
 // A streamed answer: one JSON object per line, flushed as it happens, with a ping every 10s so nothing on the way
 // closes a quiet connection. If the screen went away before the end (phone locked, app closed), the person gets a
@@ -86,6 +89,11 @@ module.exports = async (req, res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     return res.end(f.buf);
   }
+  // The collector on the owner's computer has its own token, good for its work only.
+  if (req.method === "POST" && req.headers.authorization) {
+    try { return H.send(res, 200, await C.handle(req, await H.readJson(req))); }
+    catch (e) { if (!e.status) console.error("collector:", e.message); return H.send(res, e.status || 500, { error: e.status ? e.message : "error" }); }
+  }
   const who = await A.requireUser(req, res);
   if (!who) return;
   const ctx = { via: "app", by: who.by, name: who.name, admin: who.admin };
@@ -127,6 +135,7 @@ module.exports = async (req, res) => {
           res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(f.name)}"`);
           return res.end(Buffer.from(f.data, "base64"));
         }
+        case "collector": return H.send(res, 200, await C.status());
         case "pulse": {
           const [unread, approvals, chats] = await Promise.all([NT.unread(who.me), M.list("approval", { status: "pending" }), CH.list(who)]);
           return H.send(res, 200, { unread, approvals: approvals.length, awaiting: chats.chats.filter((c) => c.awaiting).map((c) => c.id), at: new Date().toISOString() });
@@ -154,6 +163,12 @@ module.exports = async (req, res) => {
       case "chat_new": return H.send(res, 200, await CH.create(b, who));
       case "chat_update": return H.send(res, 200, await CH.update(String(b.id), b, who));
       case "chat_delete": return H.send(res, 200, await CH.remove(String(b.id), who));
+      case "collector_pair": {
+        admin();
+        const { code, minutes } = await C.pair();
+        return H.send(res, 200, { command: `curl -fsSL ${H.siteOf(req)}/collector/install.sh | bash -s -- ${H.siteOf(req)} ${code}`, minutes });
+      }
+      case "collector_off": admin(); return H.send(res, 200, await C.disconnect());
       case "disconnect": admin(); await O.revoke(String(b.grant)); return H.send(res, 200, { ok: true });
       // The team (users.js)
       case "user_create": admin(); return H.send(res, 200, inviteLink(req, await U.create(b, who.by)));
