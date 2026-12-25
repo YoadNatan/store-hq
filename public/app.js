@@ -41,7 +41,7 @@ const LABELS = {
   planning: "בתכנון", store_created: "חנות נפתחה", connected: "מחובר לשופיפיי", setup: "בהקמה",
   il: "ישראל", global: "עולם", direct: "ישיר", indirect: "עקיף", watching: "במעקב", ignored: "לא רלוונטי", marketplace_seller: "מוכר במרקטפלייס", content: "אתר תוכן", app: "אפליקציה",
   free: "חינם", paid: "בתשלום", unknown: "לא ידוע", interactive: "מוצא מידה", cm_table: "טבלה בס״מ", basic: "בסיסי",
-  trends: "Google Trends", amazon_reviews: "ביקורות Amazon", suggest: "חיפושים בגוגל", tiktok_ads: "מודעות TikTok", tiktok_trends: "טרנדים ב-TikTok", meta_ads: "מודעות Meta", traffic: "תנועה לאתר", minea: "Minea", kalodata: "Kalodata", carousel: "קרוסלה",
+  trends: "Google Trends", amazon_reviews: "ביקורות Amazon", suggest: "חיפושים בגוגל", tiktok_ads: "מודעות TikTok", tiktok_trends: "טרנדים ב-TikTok", tiktok_videos: "סרטונים ב-TikTok", meta_ads: "מודעות Meta", traffic: "תנועה לאתר", minea: "Minea", kalodata: "Kalodata", carousel: "קרוסלה",
   now: "עכשיו", at_risk: "בסיכון", late: "באיחור", next: "בהמשך",
 };
 const label = (v) => LABELS[v] || (/^stopped \(/.test(String(v)) ? "נעצרה באמצע" : v);
@@ -2146,7 +2146,7 @@ async function competitorView(c, shown, ctx) {
     k("איום", c.threat ? `${c.threat}/5` : "–")));
   out.push(h("div", { class: "row-flex wrap" }, FLAG_FIELDS.map(([f, l]) => h("span", { class: `tag ${c[f] === "yes" || c[f] === "free" || c[f] === "interactive" ? "good" : ""}` }, `${l}: ${label(c[f] || "unknown")}`)),
     c.free_shipping_over != null ? h("span", { class: "tag" }, `משלוח חינם מעל ${money(c.free_shipping_over)}`) : null));
-  ["ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "intel_status", "fb_page", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count", "store_reviews"].forEach((f) => shown.add(f));
+  ["visits_checked", "ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "intel_status", "fb_page", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count", "store_reviews"].forEach((f) => shown.add(f));
   const intelK = [
     k("הזמנות בחודש (הערכה)", c.est_orders_month != null ? `~${fmt(c.est_orders_month)}` : "–"),
     k("מכירות בחודש (הערכה)", c.est_revenue_month != null ? `~${money(c.est_revenue_month)}` : "–"),
@@ -2430,7 +2430,7 @@ let ROUTING = 0;
 // ---------- research hub ----------
 // Every research source in one place, each a button; a run becomes a research record (RS-) that also shows on the
 // product's and the problem's pages. Server sources answer in seconds; the others wait for a check in the owner's browser.
-const SRC_ICON = { trends: "chart", amazon_reviews: "thumb", suggest: "search", tiktok_ads: "play", tiktok_trends: "up", meta_ads: "eye", traffic: "users", minea: "search", kalodata: "wallet" };
+const SRC_ICON = { trends: "chart", amazon_reviews: "thumb", suggest: "search", tiktok_ads: "play", tiktok_trends: "up", tiktok_videos: "play", meta_ads: "eye", traffic: "users", minea: "search", kalodata: "wallet" };
 async function viewResearch() {
   const d = await tool("research_sources", {});
   const chief = d.chief && d.chief.installed ? d.chief : null;
@@ -2569,6 +2569,10 @@ function researchData(r) {
     if ((d.angles || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "סוגי הוקים"), barList(d.angles.map(([k, c]) => [ANG(k), c]))));
   }
   if (r.source === "tiktok_trends" && (d.top || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "האשטגים מובילים"), barList(d.top.slice(0, 15).map((t) => [`#${t.tag}${t.up ? " ↑" : ""}`, t.views || 0, t.views != null ? fmt(t.views) : "–"]))));
+  if (r.source === "tiktok_videos" && d.count) {
+    out.push(kp([["צפיות לסרטון טיפוסי", d.plays_median != null ? fmt(d.plays_median) : null], ["שמרו או שיתפו", d.engaged_pct != null ? `${d.engaged_pct}%` : null], ["סרטונים שנקראו", fmt(d.count)], ["חדשים ב-90 יום", fmt(d.new_90d)]]));
+    if ((d.tags || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "האשטגים חוזרים"), barList(d.tags.map(([k, c]) => [`#${k}`, c]))));
+  }
   if (r.source === "meta_ads" && d.count) {
     out.push(kp([["מודעות פעילות", fmt(d.total)], ["מפרסמים", fmt((d.advertisers || []).length)], ["הוותיקה (ימים)", d.longest_days != null ? fmt(d.longest_days) : null], ["רצות 30+ ימים", fmt(d.running_30d)]]));
     if ((d.advertisers || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "מפרסמים"), barList(d.advertisers.slice(0, 10))));
