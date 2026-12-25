@@ -1,7 +1,8 @@
 // Store HQ · the research hub: every data source the research stage chose, in one place, each one a button.
 // Nothing here is billed. Sites that refuse servers (Google Trends, Meta Ad Library, TikTok, Similarweb) are read through
 // Apify's free monthly credit first (APIFY_SRC, apify.js; a run takes minutes and research_poll or the clock reads it).
-// When the credit doesn't cover a run, or Apify refuses it, the run goes to the backup by itself (owner's ask 26.12.2026):
+// When the credit doesn't cover a run, or Apify refuses it, the run goes to the backup by itself (owner's ask 26.12.2026): a
+// key in auto.js, else the collector on the owner's computer (collector.js: trends, meta_ads), else a browser check.
 //   server   read by our own server in seconds (free.js): Amazon product pages, Google autocomplete, Tranco ranking.
 //   browser  sites that refuse servers (Google Trends, Meta Ad Library, TikTok) or have no API (Minea, Kalodata): a run
 //            prepares a check for Claude in the owner's browser, and its rows come back through research_poll {items}.
@@ -16,6 +17,7 @@ const CMP = require("./competitors.js");
 const FREE = require("./free.js");
 const AUTO = require("./auto.js");
 const APIFY = require("./apify.js");
+const COL = require("./collector.js");
 
 const now = () => new Date().toISOString();
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
@@ -178,6 +180,12 @@ const FREE_SUFFIX = "$ מהקרדיט החינמי של Apify, 1–3 דקות";
 async function apifyNow(auto) {
   const out = new Set();
   for (const [k, a] of Object.entries(APIFY_SRC)) if (await APIFY.can(k, a.cost, auto)) out.add(k);
+  return out;
+}
+// Which of the browser sources the collector on the owner's computer can take.
+async function collectorNow() {
+  const out = new Set();
+  for (const m of browserSources()) if (await COL.can(m.key)) out.add(m.key);
   return out;
 }
 // Per ad: its hook type and the kind of product, in our own words. The text stays in memory.
@@ -395,7 +403,10 @@ async function rankRun(d) {
 
 // ---------- runs ----------
 async function sources() {
-  const [au, ap, now_] = await Promise.all([AUTO.status(), APIFY.balance(), apifyNow(false)]);
+  const [au, ap, now_, col] = await Promise.all([AUTO.status(), APIFY.balance(), apifyNow(false), COL.status()]);
+  const colNow = await collectorNow();
+  const here = (k) => now_.has(k) || colNow.has(k);
+  const costOf = (s) => (now_.has(s.key) ? `עד ${APIFY_SRC[s.key].cost}${FREE_SUFFIX}` : s.cost || "חינם, דרך המחשב שלך, עד 10 דקות כשהוא דלוק");
   const all = await M.list("research");
   const last = (k) => all.filter((r) => r.source === k).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0] || null;
   const brief = (r) => (r ? { id: r.id, title: r.title, status: r.status, created: r.created, headline: r.headline || "" } : null);
@@ -403,12 +414,13 @@ async function sources() {
     chief: await require("./agents.js").chiefInfo().catch(() => null),
     sourcing: require("./sourcing.js").status(), claude: !!process.env.ANTHROPIC_API_KEY, radar: !!process.env.CLOUDFLARE_API_TOKEN,
     apify: ap,
-    sources: [...serverSources(), ...browserSources().filter((s) => now_.has(s.key))].map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: now_.has(s.key) ? `עד ${APIFY_SRC[s.key].cost}${FREE_SUFFIX}` : s.cost, fields: s.fields, on: true, last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
-    manual: browserSources().filter((s) => !now_.has(s.key)).map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, how: s.how, fields: s.fields, last: brief(last(s.key)) })),
+    sources: [...serverSources(), ...browserSources().filter((s) => here(s.key))].map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: costOf(s), fields: s.fields, on: true, last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
+    manual: browserSources().filter((s) => !here(s.key)).map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, how: s.how, fields: s.fields, last: brief(last(s.key)) })),
     auto: [
       { name: "מתחרים: קטלוג ומחירים", how: "כל מתחרה נבדק לבד לפי התדירות שלו", href: "#competitor" },
       { name: "מתחרים: דירוג תנועה (Tranco)", how: "חינם, בכל בדיקת מתחרה", href: "#competitor" },
       { name: "Apify (המקור הראשון)", how: !ap.on ? "כבוי: חסר APIFY_TOKEN" : ap.left == null ? "מחובר, היתרה לא התקבלה" : `נוצלו ${ap.used.toFixed(2)}$ מתוך ${ap.limit}$ החודש${ap.renews ? `, מתחדש ב-${ap.renews.split("-").reverse().join(".")}` : ""}${now_.size ? "" : ". נגמר, אז הגיבוי פעיל"}`, href: "#research" },
+      { name: "גיבוי: אוסף במחשב שלך (Google Trends ומודעות Meta)", how: !col.connected ? "לא מחובר. מחברים פעם אחת בהגדרות" : `${col.name}: ${col.alive ? "מחובר" : "לא נראה כמה ימים"}, נראה לאחרונה ${new Date(col.seen).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}`, href: "#settings" },
       { name: "מתחרים: מודעות וביקורים", how: ap.on || au.serp.on ? "בכל לחיצה על בדיקת מתחרה, אם עבר שבוע. לבד רק כשהריצות האוטומטיות דלוקות" : "בדיקה שבועית אחת מוכנה ל-Claude בדפדפן", href: ap.on || au.serp.on ? "#competitor" : "#action" },
       ...(au.serp.on ? [{ name: "גיבוי: SerpApi", how: `פעיל · ${au.serp.used} מתוך ${au.serp.limit} חיפושים חינם החודש`, href: "#research" }] : []),
       ...(au.visits.on ? [{ name: "גיבוי: ביקורים בחודש (Vaneform)", how: `פעיל · ${au.visits.used} מתוך ${au.visits.limit} החודש`, href: "#competitor" }] : []),
@@ -427,7 +439,8 @@ async function sources() {
 const AMAZON_RE = /https?:\/\/(?:www\.)?amazon\.[a-z.]+\/(?:[^\s"'<>]*?\/)?(?:dp|gp\/product)\/[A-Z0-9]{10}/gi;
 async function ideas() {
   const viaApify = await apifyNow(true);
-  const browser = browserSources().filter((m) => !viaApify.has(m.key));
+  const viaCol = await collectorNow();
+  const browser = browserSources().filter((m) => !viaApify.has(m.key) && !viaCol.has(m.key));
   const [products, problems, competitors, runs] = await Promise.all([M.list("product"), M.list("problem"), M.list("competitor"), M.list("research")]);
   const live = products.filter((x) => x.stage !== "killed" && !x.veto).sort((a, b) => (b.score || 0) - (a.score || 0)).slice(0, 6);
   const recent = runs.filter((r) => r.status !== "failed").sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
@@ -500,20 +513,28 @@ async function start(a, by) {
   const agent = String(by || "").startsWith("agent:");
   // Amazon isn't in APIFY_SRC: our own server reads all its ratings for free, Apify's free plan gave 10 reviews.
   const ap = APIFY_SRC[a.source], useApify = !!ap && (await APIFY.can(a.source, ap.cost, agent));
+  const useCol = !!m && !useApify && (await COL.can(a.source));
   if (agent) {
     const key = normQuery(a.source, p);
     const since = Date.now() - REPEAT_DAYS * 86400000;
     const all = await M.list("research");
     const prev = all.find((r) => r.source === a.source && r.status !== "failed" && Date.parse(r.created || 0) > since && (() => { try { return normQuery(a.source, JSON.parse(r.query || "{}")) === key; } catch { return false; } })());
     if (prev) return { ok: true, id: prev.id, status: prev.status, reused: true, note: `Same input ran ${prev.created.slice(0, 10)} (${prev.id}): use it instead of running again.` };
-    if (m && !useApify) { const open = all.find((r) => r.source === a.source && r.status === "waiting"); if (open) return { ok: false, error: `A browser check for ${a.source} already waits for the owner (${open.id}). Don't add another; use the server sources (${serverSources().map((x) => x.key).join(", ")}) meanwhile.` }; }
+    if (m && !useApify && !useCol) { const open = all.find((r) => r.source === a.source && r.status === "waiting"); if (open) return { ok: false, error: `A browser check for ${a.source} already waits for the owner (${open.id}). Don't add another; use the server sources (${serverSources().map((x) => x.key).join(", ")}) meanwhile.` }; }
     if ((await agentRunsToday()) >= AGENT_DAILY) return { ok: false, error: `Daily limit for automatic research reached (${AGENT_DAILY}). Leave the rest for tomorrow and say so in your summary.` };
   }
   const run = useApify ? await APIFY.start(a.source, ap.actor, ap.input(p), ap.cost) : null;
-  if (!run && m) return manualCheck(m, p, a, by);
+  const col = !run && !!m && (await COL.can(a.source));
+  if (!run && !col && m) return manualCheck(m, p, a, by);
   const rec = await M.save("research", { title: titleFor(s || m, p), source: a.source, query: JSON.stringify(p), product: a.product || undefined, problem: a.problem || undefined }, null, by || "app");
   if (run) await S.setJSON(`rsjob:${rec.id}`, { run, at: now() });
   await M.setSystem("research", rec.id, { status: "running" }, by || "app");
+  if (col) {
+    await S.setJSON(`rsjob:${rec.id}`, { collector: true, url: `${m.url(p)}${a.source === "trends" ? "&hl=en-US" : "&locale=en_US"}`, at: now() });
+    const note = "מחכה למחשב שלך: האוסף קורא את הדף בתוך 10 דקות כשהמחשב דלוק, והתוצאה תישמר כאן.";
+    await M.setSystem("research", rec.id, { status: "running", summary: note }, by || "app");
+    return { ok: true, id: rec.id, status: "running", note };
+  }
   if (run) return { ok: true, id: rec.id, status: "running", note: "ההרצה התחילה ב-Apify, לרוב 1–3 דקות. התוצאה נאספת גם אם הדף נסגר." };
   const out = await s.run(p).catch((e) => ({ error: String(e.message || e).slice(0, 200) }));
   if (out.error) {
@@ -552,6 +573,10 @@ async function poll(id, by, items, total) {
 // otherwise running it again uses the browser check, because the source rests from Apify for a day.
 async function readRun(rec, job, by) {
   const id = rec.id, ap = APIFY_SRC[rec.source];
+  if (job.collector) {
+    if (Date.now() - Date.parse(job.at) < COL.ALIVE_DAYS * 864e5) return { id, status: "running" };
+    return fromCollector(id, { error: "המחשב לא היה זמין כמה ימים, אז הדף לא נקרא. אפשר להריץ שוב." });
+  }
   let p = {}; try { p = JSON.parse(rec.query || "{}"); } catch { /* an old record */ }
   let st = await APIFY.read(rec.source, job.run);
   if (st.pending) { if (Date.now() - Date.parse(job.at) < 30 * 60e3) return { id, status: "running" }; st = { failed: "timeout" }; }
@@ -566,6 +591,18 @@ async function readRun(rec, job, by) {
   const r = await finish(id, out, st.items ? st.items.length : out.read, by);
   await require("./notify.js").emit("research", { title: `מחקר הסתיים: ${rec.title}`, body: r.headline || clip(r.summary, 140), url: `/#research/${id}`, tag: `rs-${id}`, ref: id, by: by || "app" }).catch(() => {});
   return r;
+}
+
+// What the collector read for a waiting run: { rows } of Trends or { ads, total } of the Ad Library, or { error }.
+async function fromCollector(id, r) {
+  const rec = await M.get("research", id);
+  await S.del(`rsjob:${id}`);
+  if (!rec || rec.status !== "running") return null;
+  let p = {}; try { p = JSON.parse(rec.query || "{}"); } catch { /* an old record */ }
+  if (r.error) { await M.setSystem("research", id, { status: "failed", summary: r.error, finished: now() }, "app"); return { id, status: "failed", summary: r.error }; }
+  const out = await finish(id, r.ads ? await adsOut(r) : trendsSum(trendRows(r.rows, p), p), (r.ads || r.rows).length, "app");
+  await require("./notify.js").emit("research", { title: `מחקר הסתיים: ${rec.title}`, body: out.headline || clip(out.summary, 140), url: `/#research/${id}`, tag: `rs-${id}`, ref: id, by: rec.created_by || "app" }).catch(() => {});
+  return out;
 }
 
 // The clock: read the open Apify runs. A server run takes seconds, so one still "running" after 10 minutes was cut off.
@@ -605,4 +642,4 @@ async function manualCheck(m, p, a, by) {
   return { ok: true, id: rec.id, action: act.id, status: "waiting", note: `הכנתי בדיקה ל-Claude בדפדפן (${act.id}).` };
 }
 
-module.exports = { SOURCES, MANUAL, AGENT_DAILY, sources, ideas, normQuery, start, poll, collect, trendsSum, tiktokAdsSum, tiktokTrendsSum, metaAdsSum, splitTerms, domainOf };
+module.exports = { fromCollector, SOURCES, MANUAL, AGENT_DAILY, sources, ideas, normQuery, start, poll, collect, trendsSum, tiktokAdsSum, tiktokTrendsSum, metaAdsSum, splitTerms, domainOf };
