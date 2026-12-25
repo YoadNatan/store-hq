@@ -2411,6 +2411,7 @@ async function viewSettings() {
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("link"), h("h3", {}, "שירותים")), h("div", { class: "card-body" }, h("ul", { class: "svc" },
         st(i.store, "מסד נתונים", "מחברים Upstash מ-Vercel Marketplace. בלי זה הנתונים לא נשמרים."),
         st(i.anthropic, "Claude API לסוכנים ולעוזר", "ANTHROPIC_API_KEY"),
+        st(i.apify, "Apify למחקר", "APIFY_TOKEN. בלי זה מחקר Google Trends, Meta ו-TikTok עובר לגיבוי."),
         st(i.shopify_app, "Shopify (אפליקציית Store HQ)", "SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET מאפליקציה ב-Shopify Dev Dashboard. הצעדים: בדף המותג ← \"מה צריך כדי לפתוח חנות\"."),
         st(i.shopify_webhooks, "Shopify webhooks להזמנות", "נרשמים לבד כשחנות מתחברת"),
         st(i.cron_secret, "תזמון סוכנים", "CRON_SECRET")))),
@@ -2429,7 +2430,7 @@ async function viewSettings() {
 let ROUTING = 0;
 // ---------- research hub ----------
 // Every research source in one place, each a button; a run becomes a research record (RS-) that also shows on the
-// product's and the problem's pages. Server sources answer in seconds; the others wait for a check in the owner's browser.
+// product's and the problem's pages. Our own sources answer in seconds, Apify runs take a minute or three; the others wait for a check in the owner's browser.
 const SRC_ICON = { trends: "chart", amazon_reviews: "thumb", suggest: "search", tiktok_ads: "play", tiktok_trends: "up", tiktok_videos: "play", meta_ads: "eye", traffic: "users", minea: "search", kalodata: "wallet" };
 async function viewResearch() {
   const d = await tool("research_sources", {});
@@ -2514,7 +2515,7 @@ function researchSheet(x, ctx = {}, manual) {
     try {
       const r = await tool("research_run", { source: x.key, params, product: ctx.product || undefined, problem: ctx.problem || undefined });
       if (!r.ok) { toast(r.error || "לא התחיל", { bad: true }); btn.disabled = false; btn.replaceChildren("להריץ"); return; }
-      haptic(12); toast(manual ? "הבדיקה מוכנה ב\"מוכן לביצוע\"" : "המחקר מוכן");
+      haptic(12); toast(r.status === "waiting" ? "הבדיקה מוכנה ב\"מוכן לביצוע\"" : r.status === "running" ? "ההרצה התחילה. אפשר לסגור, התוצאה תישמר." : "המחקר מוכן");
       await m.close(true);
       openRecordById("research", r.id);
       if ($root.dataset.view === "research") route({ quiet: true });
@@ -2586,7 +2587,7 @@ function researchView(r, shown, ctx) {
   ["summary", "headline", "data", "query", "items_read", "finished", "status", "source"].forEach((k) => shown.add(k));
   const box = h("div", { class: "stack-lg" });
   const paint = (x) => box.replaceChildren(...[
-    x.status === "running" ? h("div", { class: "banner info" }, h("span", { class: "spin" }), h("p", {}, "רץ עכשיו, לרוב כמה שניות.")) : null,
+    x.status === "running" ? h("div", { class: "banner info" }, h("span", { class: "spin" }), h("p", {}, "רץ עכשיו, לרוב 1–3 דקות. אפשר לסגור: התוצאה תישמר ותגיע התראה.")) : null,
     x.status === "waiting" ? h("div", { class: "banner info" }, icon("send"), h("p", {}, "מחכה לבדיקה בדפדפן. הפעולה המוכנה נמצאת ב\"מוכן לביצוע\".")) : null,
     x.headline ? h("div", { class: "banner good" }, icon("bulb"), h("p", { dir: "auto" }, h("b", {}, x.headline))) : null,
     ...researchData(x),

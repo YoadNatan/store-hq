@@ -24,6 +24,7 @@ const S = require("./store.js");
 const M = require("./model.js");
 const FREE = require("./free.js");
 const AUTO = require("./auto.js");
+const APIFY = require("./apify.js");
 
 const bad = (m, status) => Object.assign(new Error(m), { status: status || 400, code: "bad_input" });
 const now = () => new Date().toISOString();
@@ -410,7 +411,7 @@ async function intel(id, o = {}, by) {
   return { id, name: c.name, ...fields, ads_history: undefined, alerts: lines };
 }
 
-// ---------- the same, collected from the server (auto.js, when its free keys are set) ----------
+// ---------- the same, collected from the server: Apify first, then auto.js when its free keys are set ----------
 const words = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
 // The competitor's own ads among a keyword search's results: its domain in the ad's link, or its name as the page.
 function ownAds(c, ads) {
@@ -432,46 +433,96 @@ async function anglesOf(texts) {
     return types.length === texts.length ? types : texts.map(() => null);
   } catch { return texts.map(() => null); }
 }
-const ADS_DAYS = 6, VISITS_DAYS = 25; // the visit estimate changes once a month
+// Ads: a person's check asks again after 6 days; the clock every second weekly check, so Apify's month lasts.
+const ADS_DAYS = 6, ADS_DAYS_CLOCK = 13, VISITS_DAYS = 25; // the visit estimate changes once a month
+const ADS_COST = 0.18, VISITS_COST = 0.01;
 const older = (iso, days) => !iso || Date.now() - Date.parse(iso) > days * 864e5;
-// o.clock: started by the clock, so no paid Claude call for the hook types unless automatic runs are on.
-async function autoIntel(c, o, by) {
-  const at = now(), seen = {}, notes = [], fields = {};
-  if (AUTO.serpOn() && older(c.ads_checked, ADS_DAYS)) {
-    try {
-      const page = /^\d{5,}$/.test(String(c.fb_page || "")) ? String(c.fb_page) : null;
-      const r = await AUTO.metaAds(page ? { page_id: page } : { q: domainOf(c.url) || c.name });
-      const mine = page ? r.ads : ownAds(c, r.ads);
-      if (page || mine.length) {
-        const angles = o.clock && !(await require("./agents.js").autoRuns()) ? [] : await anglesOf(mine.map((a) => a.text));
-        seen.ads = mine.map((a, i) => ({ started: a.started, format: a.format, angle: angles[i] || null }));
-        seen.ads_active = page ? r.total : mine.length;
-        const pages = [...new Set(mine.map((a) => a.page_id).filter(Boolean))];
-        if (!page && pages.length === 1) fields.fb_page = pages[0]; // the next check counts the whole page
-        notes.push(`${seen.ads_active} מודעות פעילות`);
-      } else { fields.ads_checked = at; notes.push("לא נמצאו מודעות שלו בחיפוש (לא הוכחה שאין)"); }
-    } catch (e) { notes.push(`מודעות: ${e.message}`); }
-  }
-  const d = domainOf(c.url);
-  if (AUTO.visitsOn() && d && older(c.visits_checked, VISITS_DAYS)) {
-    const v = await AUTO.visits(d);
-    if (v.ok) fields.visits_checked = at;
-    if (v.ok && v.visits != null) { seen.traffic_visits = v.visits; seen.traffic_source = AUTO.visitsSource(v); notes.push(`כ-${n0(v.visits)} ביקורים בחודש`); }
-    else notes.push(v.ok ? "אין הערכת ביקורים (אתר קטן מדי)" : `ביקורים: ${v.error}`);
-  }
-  if (!notes.length) return null;
+const pageOf = (c) => (/^\d{5,}$/.test(String(c.fb_page || "")) ? String(c.fb_page) : null);
+const adsUrl = (c) => (pageOf(c) ? `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=IL&media_type=all&search_type=page&view_all_page_id=${pageOf(c)}` : ADLIB(domainOf(c.url) || c.name));
+const jobKey = (id) => `cmpjob:${id}`;
+const mayPay = async (o) => !o.clock || (await require("./agents.js").autoRuns());
+
+// What a search returned → what is saved. page: the search was of the advertiser's own page, so everything is theirs.
+async function adsSeen(c, r, page, o, got) {
+  const mine = page ? r.ads : ownAds(c, r.ads);
+  if (!page && !mine.length) { got.fields.ads_checked = now(); got.notes.push("לא נמצאו מודעות שלו בחיפוש (לא הוכחה שאין)"); return; }
+  const angles = (await mayPay(o)) ? await anglesOf(mine.map((a) => a.text)) : [];
+  got.seen.ads = mine.map((a, i) => ({ started: a.started, format: a.format, angle: angles[i] || null }));
+  got.seen.ads_active = page ? r.total : mine.length;
+  const pages = [...new Set(mine.map((a) => a.page_id).filter(Boolean))];
+  if (!page && pages.length === 1) got.fields.fb_page = pages[0]; // the next check counts the whole page
+  got.notes.push(`${got.seen.ads_active} מודעות פעילות`);
+}
+async function saveSeen(c, got, by) {
+  if (!got.notes.length) return null;
+  const at = now(), { seen, fields } = got;
   // intel() marks the ads as checked, so visits alone are saved without it.
   if (seen.ads) await intel(c.id, seen, by);
   else if (seen.traffic_visits != null) Object.assign(fields, { traffic_visits: seen.traffic_visits, traffic_source: `${seen.traffic_source} · ${at.slice(0, 10)}` });
-  await M.setSystem("competitor", c.id, { ...fields, intel_status: `נאסף אוטומטית ${at.slice(0, 10)}: ${notes.join(" · ")}` }, by || "app");
-  return { notes };
+  await M.setSystem("competitor", c.id, { ...fields, intel_status: `נאסף אוטומטית ${at.slice(0, 10)}: ${got.notes.join(" · ")}` }, by || "app");
+  return { notes: got.notes };
+}
+const blank = () => ({ seen: {}, notes: [], fields: {} });
+
+// Runs that Apify is still working on, read when done. null while pending.
+async function collectIntel(c, job, o, by) {
+  const done = {};
+  for (const [k, run] of Object.entries(job.runs)) done[k] = await APIFY.read(k === "ads" ? "meta_ads" : "traffic", run);
+  if (Object.values(done).some((d) => d.pending) && Date.now() - Date.parse(job.at) < 45 * 60e3) return null;
+  await S.del(jobKey(c.id));
+  const got = blank();
+  if (done.ads) { if (done.ads.items) await adsSeen(c, APIFY.metaAds(done.ads.items), job.page, o, got); else got.notes.push("מודעות: ההרצה ב-Apify לא הושלמה, בבדיקה הבאה ינסה הגיבוי"); }
+  if (done.visits) {
+    const t = done.visits.items ? APIFY.traffic(done.visits.items) : null;
+    if (done.visits.items) got.fields.visits_checked = now();
+    if (t && t.visits != null) { got.seen.traffic_visits = t.visits; got.seen.traffic_source = `Similarweb${t.crank ? `, מקום ${n0(t.crank)} בישראל` : ""}`; got.notes.push(`כ-${n0(t.visits)} ביקורים בחודש`); }
+    else got.notes.push(done.visits.items ? "אין הערכת ביקורים (אתר קטן מדי)" : "ביקורים: ההרצה ב-Apify לא הושלמה");
+  }
+  return saveSeen(c, got, by);
+}
+async function collectDue(by) {
+  if (!APIFY.on()) return;
+  for (const c of await M.list("competitor")) {
+    const job = await S.getJSON(jobKey(c.id));
+    if (job) await collectIntel(c, job, { clock: !!job.clock }, by).catch(() => null);
+  }
+}
+
+// o.clock: started by the clock, so nothing paid (Apify, Claude for the hook types) unless automatic runs are on.
+async function autoIntel(c, o, by) {
+  const open = await S.getJSON(jobKey(c.id));
+  if (open) return collectIntel(c, open, o, by);
+  const d = domainOf(c.url), page = pageOf(c), got = blank();
+  let ads = older(c.ads_checked, o.clock ? ADS_DAYS_CLOCK : ADS_DAYS), visits = !!d && older(c.visits_checked, VISITS_DAYS);
+  if ((ads || visits) && APIFY.on() && (await mayPay(o))) {
+    const runs = {};
+    if (ads && (await APIFY.can("meta_ads", ADS_COST, o.clock))) runs.ads = await APIFY.start("meta_ads", "apify~facebook-ads-scraper", { startUrls: [{ url: adsUrl(c) }], resultsLimit: 30, activeStatus: "active" }, ADS_COST);
+    if (visits && (await APIFY.can("traffic", VISITS_COST, o.clock))) runs.visits = await APIFY.start("traffic", "tri_angle~fast-similarweb-scraper", { websites: [d] }, VISITS_COST);
+    for (const k of Object.keys(runs)) if (!runs[k]) delete runs[k];
+    if (Object.keys(runs).length) {
+      await S.setJSON(jobKey(c.id), { at: now(), page, runs, clock: !!o.clock });
+      await M.setSystem("competitor", c.id, { intel_status: "איסוף מודעות וביקורים רץ, התוצאה תיאסף בשעה הקרובה" }, by || "app");
+    }
+    if (runs.ads) ads = false;
+    if (runs.visits) visits = false;
+  }
+  if (ads && AUTO.serpOn()) {
+    try { await adsSeen(c, await AUTO.metaAds(page ? { page_id: page } : { q: d || c.name }), page, o, got); } catch (e) { got.notes.push(`מודעות: ${e.message}`); }
+  }
+  if (visits && AUTO.visitsOn()) {
+    const v = await AUTO.visits(d);
+    if (v.ok) got.fields.visits_checked = now();
+    if (v.ok && v.visits != null) { got.seen.traffic_visits = v.visits; got.seen.traffic_source = AUTO.visitsSource(v); got.notes.push(`כ-${n0(v.visits)} ביקורים בחודש`); }
+    else got.notes.push(v.ok ? "אין הערכת ביקורים (אתר קטן מדי)" : `ביקורים: ${v.error}`);
+  }
+  return saveSeen(c, got, by);
 }
 
 // One weekly look for every competitor at once: the Ad Library and a public traffic estimate, in the owner's browser.
 const INTEL_TITLE = "מודיעין מתחרים שבועי: מודעות ותנועה";
 const SIMILARWEB = (d) => `https://www.similarweb.com/website/${d}/`;
 async function intelTask(force) {
-  if (!force && AUTO.serpOn()) return null; // collected from the server
+  if (!force && (APIFY.on() || AUTO.serpOn())) return null; // collected from the server
   const rows = (await M.list("competitor")).filter((c) => c.status !== "ignored" && (c.url || c.ad_library_url));
   if (!rows.length) return null;
   const cfg = (await S.hget("cfg", "intel")) || {};
@@ -560,6 +611,7 @@ async function refreshMarkets(c, by) {
 // The clock: competitors whose check is due, oldest first, while there's time (a few seconds each).
 async function checkDue(budgetMs, by) {
   const t0 = Date.now();
+  await collectDue(by).catch(() => null);
   const rows = (await M.list("competitor")).filter((c) => c.url && c.status !== "ignored")
     .filter((c) => !c.last_checked || Date.now() - Date.parse(c.last_checked) >= (Number(c.check_days) || 7) * 864e5 - 3600e3)
     .sort((a, b) => String(a.last_checked || "").localeCompare(String(b.last_checked || "")));

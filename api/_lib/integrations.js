@@ -115,6 +115,7 @@ function status() {
   return {
     anthropic: !!(H.env("ANTHROPIC_API_KEY") || process.env.SHQ_FAKE_CLAUDE),
     store: require("./store.js").remote(),
+    apify: require("./apify.js").on(),
     shopify: shopifyOn(),
     shopify_app: SH().appOn(),
     shopify_webhooks: !!(H.env("SHOPIFY_WEBHOOK_SECRET") || H.env("SHOPIFY_CLIENT_SECRET")),
