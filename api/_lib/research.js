@@ -3,6 +3,8 @@
 //   server   read by our own server in seconds (free.js): Amazon product pages, Google autocomplete, Tranco ranking.
 //   browser  sites that refuse servers (Google Trends, Meta Ad Library, TikTok) or have no API (Minea, Kalodata): a run
 //            prepares a check for Claude in the owner's browser, and its rows come back through research_poll {items}.
+// With SERPAPI_KEY (auto.js, a free monthly plan) Google Trends, the Ad Library and TikTok videos answer from the server
+// too, so they cost the owner no time; the browser check stays as the way without a key.
 // Either way the result is summarised into a `research` record (RS-): numbers, counts and our own paraphrases only.
 // Review text and ad wording are never stored.
 "use strict";
@@ -10,6 +12,7 @@ const S = require("./store.js");
 const M = require("./model.js");
 const CMP = require("./competitors.js");
 const FREE = require("./free.js");
+const AUTO = require("./auto.js");
 
 const now = () => new Date().toISOString();
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
@@ -56,13 +59,21 @@ const SOURCES = [
     run: (p) => suggestRun(p),
   },
   {
-    key: "traffic", name: "דירוג תנועה לאתר (Tranco)", area: "תחרות",
-    gives: "המקום של האתר בדירוג העולמי ואיך הוא זז בחודש האחרון. דירוג יחסי, לא מספר ביקורים.",
+    key: "traffic", name: "תנועה לאתר", area: "תחרות",
+    gives: "הערכת ביקורים בחודש (כשיש מפתח Vaneform), והמקום של האתר בדירוג העולמי Tranco ואיך הוא זז בחודש האחרון.",
     cost: "חינם, מיידי",
     fields: [{ k: "domain", label: "דומיין", req: true, placeholder: "petrix.co.il" }],
     run: (p) => trafficRun(p),
   },
 ];
+// Listed only with SERPAPI_KEY: the public TikTok page needs a login for more than 3 hashtags (seen 26.12.2026).
+const TIKTOK_VIDEOS = {
+  key: "tiktok_videos", name: "מה רואים ב-TikTok", area: "ביקוש",
+  gives: "סרטוני TikTok סביב מילת מפתח: כמה צפיות מקבל סרטון טיפוסי, כמה שומרים ומשתפים, כמה חדשים ב-90 יום ואילו האשטגים חוזרים.",
+  cost: "חינם, כמה שניות",
+  fields: [{ k: "q", label: "מילת מפתח", req: true, placeholder: "dog harness" }, { k: "country", label: "מדינה", options: [COUNTRIES[2], COUNTRIES[0], COUNTRIES[1]] }],
+  run: (p) => tiktokVideosRun(p),
+};
 // Through the owner's browser: Claude reads the public page there and hands back only the rows described in collect.
 const MANUAL = [
   {
@@ -74,7 +85,9 @@ const MANUAL = [
       { k: "range", label: "תקופה", options: [["today 5-y", "5 שנים"], ["", "12 חודשים"], ["today 3-m", "3 חודשים"]] },
     ],
     url: (p) => `https://trends.google.com/trends/explore?geo=IL&date=${encodeURIComponent(p.range || (p.range === "" ? "today 12-m" : "today 5-y"))}&q=${splitTerms(p.terms).slice(0, 5).map(encodeURIComponent).join(",")}`,
-    collect: () => `מהגרף "עניין לאורך זמן" (אפשר דרך כפתור ההורדה CSV): שורה לכל נקודת זמן, {date: "YYYY-MM-DD", values: [מספר לכל מונח, לפי הסדר]}. ערך "<1" הוא 0. ואם מוצגים חיפושים קשורים: {related: "החיפוש", value: מספר}.`,
+    auto: async (p) => { const rows = await AUTO.trends(splitTerms(p.terms).slice(0, 5), p.range); return { ...trendsSum(trendRows(rows, p), p), read: rows.length }; },
+    // The chart's numbers sit in a table on the page itself (seen 26.12.2026); monthly averages keep the answer short.
+    collect: () => `בדף יש טבלה נסתרת עם המספרים של הגרף "עניין לאורך זמן" (ה-table היחידה עם יותר מ-20 שורות; קרא אותה עם javascript_tool). בתקופה של 5 שנים חשב ממוצע לכל חודש. שורה לכל נקודת זמן, {date: "YYYY-MM-DD", values: [מספר לכל מונח, לפי הסדר]}. ערך "<1" הוא 0. ואם מוצגים חיפושים קשורים: {related: "החיפוש", value: מספר}.`,
     sum: (items, p) => trendsSum(trendRows(items, p), p),
   },
   {
@@ -83,6 +96,11 @@ const MANUAL = [
     how: "Meta חוסמת שרתים, אז Claude קורא את הספרייה הציבורית בדפדפן, בלי להתחבר לפייסבוק. חינם.",
     fields: [{ k: "q", label: "מילת מפתח", req: true, placeholder: "רתמה לכלב" }],
     url: (p) => CMP.ADLIB(String(p.q).trim()),
+    auto: async (p) => {
+      const { ads, total } = await AUTO.metaAds({ q: String(p.q).trim() });
+      const angles = await CMP.anglesOf(ads.map((a) => a.text));
+      return { ...metaAdsSum(ads.map((a, i) => ({ advertiser: a.advertiser, started: a.started, format: a.format, angle: angles[i] })), total), read: ads.length };
+    },
     collect: () => `חשוב: רק בחלון שלא מחובר לפייסבוק. עד 50 מודעות פעילות, שורה לכל מודעה: {advertiser: "שם הדף", started: "YYYY-MM-DD", format: "video|image|carousel|other", angle: "${ANGLES().join("|")}"}. ובשדה total את מספר התוצאות שמוצג בראש הדף.`,
     sum: (items, _p, total) => metaAdsSum(items, total),
   },
@@ -112,7 +130,10 @@ const MANUAL = [
   { key: "kalodata", name: "Kalodata", area: "מכירות", url: "https://www.kalodata.com/", gives: "מכירות משוערות של מוצרים ב-TikTok Shop.", how: "אין API ציבורי: Store HQ מכין בדיקה ל-Claude בדפדפן שלך, והתוצאות חוזרות לכאן כרשומת מחקר." },
 ];
 const MANUAL_BY = Object.fromEntries(MANUAL.map((s) => [s.key, s]));
-const BY_KEY = Object.fromEntries(SOURCES.map((s) => [s.key, s]));
+// What answers from the server right now, and what still needs the owner's browser.
+const autoCost = "חינם, מהשרת, כמה שניות";
+const serverSources = () => [...SOURCES, ...(AUTO.serpOn() ? [...MANUAL.filter((m) => m.auto).map((m) => ({ ...m, run: m.auto, cost: autoCost })), TIKTOK_VIDEOS] : [])];
+const browserSources = () => MANUAL.filter((m) => !(m.auto && AUTO.serpOn()));
 
 function splitTerms(s) { return String(s || "").split(/[,\n،]/).map((x) => x.trim()).filter(Boolean); }
 function domainOf(s) { const t = String(s || "").trim(); try { return new URL(/^https?:/.test(t) ? t : `https://${t}`).hostname.replace(/^www\./, ""); } catch { return t; } }
@@ -264,8 +285,38 @@ function metaAdsSum(items, totalSeen) {
   };
 }
 
+async function tiktokVideosRun(p) {
+  const rows = await AUTO.tiktokVideos(p.q, p.country);
+  const q = clip(p.q, 40);
+  if (!rows.length) return { summary: `לא נמצאו סרטוני TikTok סביב "${q}".`, data: { count: 0 }, headline: "אין סרטונים למילה הזו" };
+  const plays = median(rows.map((r) => r.plays));
+  const engaged = median(rows.map((r) => (r.plays ? Math.round((1000 * (r.saves + r.shares)) / r.plays) / 10 : null)));
+  const fresh = rows.filter((r) => r.published && Date.now() - Date.parse(r.published) <= 90 * 864e5).length;
+  const tags = countBy(rows.flatMap((r) => [...new Set(r.tags.map((t) => clip(t.toLowerCase(), 40)))])).slice(0, 12);
+  return {
+    summary: [
+      `${rows.length} סרטונים סביב "${q}" (${p.country || "IL"}). סרטון טיפוסי: ${fmtN(plays)} צפיות${engaged != null ? `, ${engaged}% מהצופים שמרו או שיתפו` : ""}.`,
+      `${fresh} מתוכם מ-90 הימים האחרונים${pct(fresh, rows.length) >= 50 ? ": הנושא חי עכשיו" : ""}.`,
+      tags.length ? `האשטגים חוזרים: ${tags.map(([k, c]) => `#${k} ${c}`).join(" · ")}` : "",
+      "אלה הסרטונים ש-TikTok מציג למילה, לא מדגם אקראי.",
+    ].filter(Boolean).join("\n"),
+    data: { count: rows.length, plays_median: plays, engaged_pct: engaged, new_90d: fresh, tags }, headline: `סרטון טיפוסי: ${fmtN(plays)} צפיות`, read: rows.length,
+  };
+}
+
 async function trafficRun(p) {
   const d = domainOf(p.domain);
+  const [r, v] = await Promise.all([rankRun(d), AUTO.visitsOn() ? AUTO.visits(d) : null]);
+  if (!v) return r;
+  if (!v.ok) return r.error ? r : { ...r, summary: `${r.summary}\nביקורים: ${v.error}` };
+  if (v.visits == null) return r.error ? r : { ...r, summary: `${r.summary}\nאין הערכת ביקורים לאתר הזה (קטן מדי למדידה).` };
+  const move = v.change == null ? "" : `, ${v.change >= 0 ? "+" : ""}${v.change}% מהחודש הקודם`;
+  return {
+    summary: [`${d}: כ-${fmtN(v.visits)} ביקורים בחודש${move} (הערכה, ${AUTO.visitsSource(v)}).`, r.error ? "" : r.summary].filter(Boolean).join("\n"),
+    data: { domain: d, ...(r.data || {}), visits: v.visits, visits_change: v.change, visits_month: v.month, confidence: v.confidence }, headline: `כ-${fmtN(v.visits)} ביקורים בחודש${move}`, read: 1,
+  };
+}
+async function rankRun(d) {
   const t = await FREE.tranco(d);
   if (!t.ok) return { error: t.error };
   if (t.rank == null) return { summary: `${d} לא מופיע בדירוג Tranco, סימן לאתר קטן.`, data: { domain: d }, headline: "אתר קטן, מחוץ לדירוג", read: 0 };
@@ -279,18 +330,21 @@ async function trafficRun(p) {
 
 // ---------- runs ----------
 async function sources() {
+  const au = await AUTO.status();
   const all = await M.list("research");
   const last = (k) => all.filter((r) => r.source === k).sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")))[0] || null;
   const brief = (r) => (r ? { id: r.id, title: r.title, status: r.status, created: r.created, headline: r.headline || "" } : null);
   return {
     chief: await require("./agents.js").chiefInfo().catch(() => null),
     sourcing: require("./sourcing.js").status(), claude: !!process.env.ANTHROPIC_API_KEY, radar: !!process.env.CLOUDFLARE_API_TOKEN,
-    sources: SOURCES.map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: s.cost, fields: s.fields, on: true, last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
-    manual: MANUAL.map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, how: s.how, fields: s.fields, last: brief(last(s.key)) })),
+    sources: serverSources().map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, cost: s.cost, fields: s.fields, on: true, last: brief(last(s.key)), runs: all.filter((r) => r.source === s.key).length })),
+    manual: browserSources().map((s) => ({ key: s.key, name: s.name, area: s.area, gives: s.gives, how: s.how, fields: s.fields, last: brief(last(s.key)) })),
     auto: [
       { name: "מתחרים: קטלוג ומחירים", how: "כל מתחרה נבדק לבד לפי התדירות שלו", href: "#competitor" },
       { name: "מתחרים: דירוג תנועה (Tranco)", how: "חינם, בכל בדיקת מתחרה", href: "#competitor" },
-      { name: "מתחרים: מודעות וביקורים", how: "בדיקה שבועית אחת מוכנה ל-Claude בדפדפן, לכל המתחרים יחד", href: "#action" },
+      { name: "מתחרים: מודעות Meta", how: au.serp.on ? "פעם בשבוע מהשרת, בלי הדפדפן שלך" : "בדיקה שבועית אחת מוכנה ל-Claude בדפדפן. עם SERPAPI_KEY זה רץ לבד", href: au.serp.on ? "#competitor" : "#action" },
+      { name: "מתחרים: ביקורים בחודש (Vaneform)", how: au.visits.on ? `פעם בחודש מהשרת · ${au.visits.used} מתוך ${au.visits.limit} החודש` : "כבוי: חסר VANEFORM_KEY", href: "#competitor" },
+      { name: "Google Trends, מודעות Meta ו-TikTok מהשרת (SerpApi)", how: au.serp.on ? `פעיל · ${au.serp.used} מתוך ${au.serp.limit} חיפושים חינם החודש` : "כבוי: חסר SERPAPI_KEY", href: "#research" },
       { name: "דירוג תנועה Cloudflare Radar", how: process.env.CLOUDFLARE_API_TOKEN ? "פעיל בכל בדיקת מתחרה" : "כבוי: חסר CLOUDFLARE_API_TOKEN", href: "#competitor" },
       ...(() => { const st = require("./sourcing.js").status(); return [
         { name: "ספקים ומשלוח לישראל: CJdropshipping API", how: st.cj.connected ? "פעיל: חיפוש, וריאציות ועלות משלוח לישראל (supplier_search, supplier_quote)" : "כבוי: חסר CJ_API_KEY", href: "#supplier" },
@@ -333,19 +387,21 @@ async function ideas() {
     return { id: c.id, name: c.name, domain: dom || null, threat: c.threat ?? null, est_orders_month: c.est_orders_month ?? null, traffic: tr ? `${tr.id} לפני ${ageDays(tr)} ימים` : null };
   });
   const ta = lastFor("tiktok_ads"), tt = lastFor("tiktok_trends");
-  if (!ta || ageDays(ta) > 30) gaps.push({ source: "tiktok_ads", why: ta ? `המודעות המובילות ב-TikTok נבדקו לפני ${ageDays(ta)} ימים` : "המודעות המובילות ב-TikTok לא נבדקו" });
-  if (!tt || ageDays(tt) > 7) gaps.push({ source: "tiktok_trends", why: tt ? `האשטגים חמים נבדקו לפני ${ageDays(tt)} ימים` : "האשטגים חמים בישראל לא נבדקו" });
-  for (const g of gaps) if (MANUAL_BY[g.source]) g.via = "browser";
+  const tv = lastFor("tiktok_videos");
+  if (AUTO.serpOn()) { if (!tv || ageDays(tv) > 14) gaps.push({ source: "tiktok_videos", why: tv ? `סרטוני TikTok נבדקו לפני ${ageDays(tv)} ימים` : "לא נבדק מה רואים ב-TikTok סביב המוצר המוביל" }); }
+  else if (!ta || ageDays(ta) > 30) gaps.push({ source: "tiktok_ads", why: ta ? `המודעות המובילות ב-TikTok נבדקו לפני ${ageDays(ta)} ימים` : "המודעות המובילות ב-TikTok לא נבדקו" });
+  if (!AUTO.serpOn() && (!tt || ageDays(tt) > 7)) gaps.push({ source: "tiktok_trends", why: tt ? `האשטגים חמים נבדקו לפני ${ageDays(tt)} ימים` : "האשטגים חמים בישראל לא נבדקו" });
+  for (const g of gaps) if (browserSources().some((m) => m.key === g.source)) g.via = "browser";
   const used = await agentRunsToday();
   return {
     left_today: Math.max(0, AGENT_DAILY - used), daily_limit: AGENT_DAILY, repeat_days: REPEAT_DAYS,
     products: prods, competitors: comps, gaps,
     done: recent.slice(0, 25).map((r) => ({ id: r.id, source: r.source, input: r.query || "", status: r.status, created: r.created, product: r.product || null, headline: r.headline || "" })),
-    tips: "Hebrew search terms: 1-3 word categories Israelis type (long problem phrases have ~no volume). Trends: add one known anchor term so numbers compare. Amazon: a /dp/ link of the best-selling item of the same kind (web_search), the page gives complaint topics by itself. Sources suggest, amazon_reviews and traffic answer at once; gaps marked via=browser only prepare a check the owner has to run, so choose those rarely. Link every run to its product or problem.",
+    tips: `Hebrew search terms: 1-3 word categories Israelis type (long problem phrases have ~no volume). Trends: add one known anchor term so numbers compare. Amazon: a /dp/ link of the best-selling item of the same kind (web_search), the page gives complaint topics by itself. ${serverSources().map((s) => s.key).join(", ")} answer at once; gaps marked via=browser only prepare a check the owner has to run, so choose those rarely. Link every run to its product or problem.`,
   };
 }
 
-const titleFor = (s, p) => `${s.name}: ${clip(s.key === "trends" || s.key === "suggest" ? splitTerms(p.terms).join(", ") : s.key === "amazon_reviews" ? String(p.url).replace(/^https?:\/\/(www\.)?/, "") : s.key === "meta_ads" ? p.q : s.key === "traffic" ? domainOf(p.domain) : `${p.country || ""} ${p.period ? `${p.period} יום` : ""}`, 70)}`;
+const titleFor = (s, p) => `${s.name}: ${clip(s.key === "trends" || s.key === "suggest" ? splitTerms(p.terms).join(", ") : s.key === "amazon_reviews" ? String(p.url).replace(/^https?:\/\/(www\.)?/, "") : s.key === "meta_ads" || s.key === "tiktok_videos" ? p.q : s.key === "traffic" ? domainOf(p.domain) : `${p.country || ""} ${p.period ? `${p.period} יום` : ""}`, 70)}`;
 
 // Agents (the chief manager above all) run research by themselves: a daily cap keeps the reading polite, the same source
 // with the same input within REPEAT_DAYS returns the earlier record, and an agent never piles up browser checks: one
@@ -359,16 +415,17 @@ const normQuery = (source, p) => {
   if (source === "amazon_reviews") { const m = String(x.url || "").match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i); return m ? m[1].toUpperCase() : String(x.url || "").trim(); }
   if (source === "suggest") return splitTerms(x.terms).map((t) => t.toLowerCase()).sort().join(",");
   if (source === "traffic") return domainOf(x.domain);
+  if (source === "tiktok_videos") return `${String(x.q || "").trim().toLowerCase()}|${x.country || "IL"}`;
   if (source === "meta_ads" || source === "minea" || source === "kalodata") return String(x.q || "").trim().toLowerCase();
   return `${x.country || ""}|${x.period || ""}|${x.pets ?? ""}`;
 };
 const byAgent = (r) => String(r.created_by || "").startsWith("agent:");
 async function agentRunsToday() { const d = israelDay(); return (await M.list("research")).filter((r) => byAgent(r) && r.created && israelDay(r.created) === d).length; }
 async function start(a, by) {
-  const s = BY_KEY[a.source];
-  const m = MANUAL_BY[a.source];
+  const s = serverSources().find((x) => x.key === a.source);
+  const m = s ? null : MANUAL_BY[a.source];
   const p = a.params || {};
-  if (!s && !m) throw Object.assign(new Error(`Unknown source ${a.source}. Sources: ${[...SOURCES, ...MANUAL].map((x) => x.key).join(", ")}.`), { status: 400 });
+  if (!s && !m) throw Object.assign(new Error(`Unknown source ${a.source}. Sources: ${[...serverSources(), ...browserSources()].map((x) => x.key).join(", ")}.`), { status: 400 });
   for (const f of (s || m).fields || []) if (f.req && !String(p[f.k] || "").trim()) throw Object.assign(new Error(`חסר: ${f.label}`), { status: 400 });
   if (String(by || "").startsWith("agent:")) {
     const key = normQuery(a.source, p);
@@ -376,7 +433,7 @@ async function start(a, by) {
     const all = await M.list("research");
     const prev = all.find((r) => r.source === a.source && r.status !== "failed" && Date.parse(r.created || 0) > since && (() => { try { return normQuery(a.source, JSON.parse(r.query || "{}")) === key; } catch { return false; } })());
     if (prev) return { ok: true, id: prev.id, status: prev.status, reused: true, note: `Same input ran ${prev.created.slice(0, 10)} (${prev.id}): use it instead of running again.` };
-    if (m) { const open = all.find((r) => r.source === a.source && r.status === "waiting"); if (open) return { ok: false, error: `A browser check for ${a.source} already waits for the owner (${open.id}). Don't add another; use the server sources (${SOURCES.map((x) => x.key).join(", ")}) meanwhile.` }; }
+    if (m) { const open = all.find((r) => r.source === a.source && r.status === "waiting"); if (open) return { ok: false, error: `A browser check for ${a.source} already waits for the owner (${open.id}). Don't add another; use the server sources (${serverSources().map((x) => x.key).join(", ")}) meanwhile.` }; }
     if ((await agentRunsToday()) >= AGENT_DAILY) return { ok: false, error: `Daily limit for automatic research reached (${AGENT_DAILY}). Leave the rest for tomorrow and say so in your summary.` };
   }
   if (m) return manualCheck(m, p, a, by);

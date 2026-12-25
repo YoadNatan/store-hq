@@ -287,6 +287,7 @@ const TYPES = {
       ads_new_30d: { type: "number", label: "מודעות חדשות ב-30 יום", computed: true },
       ads_checked: { type: "text", label: "מודעות נבדקו", computed: true },
       ads_history: { type: "json", label: "היסטוריית מודעות", computed: true },
+      visits_checked: { type: "text", label: "ביקורים נבדקו", computed: true },
       intel_status: { type: "text", label: "איסוף אוטומטי (מודעות ותנועה)", computed: true },
       traffic_rank: { type: "text", label: "דירוג תנועה (Tranco, Cloudflare Radar)", computed: true },
       est_orders_month: { type: "number", label: "הערכת הזמנות בחודש", computed: true },
@@ -300,7 +301,7 @@ const TYPES = {
     note: "הרצה אחת של כלי מחקר (ביקורות Amazon, השלמות החיפוש של Google, דירוג Tranco, Google Trends, TikTok, ספריית המודעות של Meta, Minea, Kalodata). נשמרים רק מספרים, ספירות ותובנות בניסוח שלנו: בלי ציטוטים מביקורות, ניסוחי מודעות או תמונות.",
     fields: {
       title: { type: "text", label: "מה נבדק", required: true },
-      source: { type: "select", label: "מקור", options: opt("trends", "amazon_reviews", "suggest", "tiktok_ads", "tiktok_trends", "meta_ads", "traffic", "minea", "kalodata", "other"), default: "other" },
+      source: { type: "select", label: "מקור", options: opt("trends", "amazon_reviews", "suggest", "tiktok_ads", "tiktok_trends", "tiktok_videos", "meta_ads", "traffic", "minea", "kalodata", "other"), default: "other" },
       product: { type: "ref", ref: "product", label: "מוצר" },
       problem: { type: "ref", ref: "problem", label: "בעיה" },
       query: { type: "text", label: "מה הוזן" },
