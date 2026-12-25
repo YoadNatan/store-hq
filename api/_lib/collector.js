@@ -53,7 +53,10 @@ async function auth(req) {
 /* eslint-disable no-undef */
 const STOPPED = `
   const seen = (document.body && document.body.innerText || "").slice(0, 20000);
-  if (/^\\/sorry/.test(location.pathname) || /unusual traffic|not a robot|verify you are human|temporarily blocked|you.re blocked|Error 429|Too Many Requests/i.test(seen) || document.querySelector('iframe[src*="captcha" i], #captcha-form')) return { state: "refused", why: "robot check" };
+  // Only a check that is really shown counts: some pages load a hidden captcha frame for every visitor.
+  const shownFrame = [...document.querySelectorAll('iframe[src*="captcha" i], #captcha-form')].some((e) => { const b = e.getBoundingClientRect(); return b.width > 150 && b.height > 50 && getComputedStyle(e).visibility !== "hidden"; });
+  if (/^\\/sorry/.test(location.pathname) || /unusual traffic|not a robot|verify you are human|temporarily blocked|you.re blocked/i.test(seen) || shownFrame) return { state: "refused", why: "robot check" };
+  if (/Error 429|Too Many Requests/i.test(seen + " " + document.title)) return { state: "refused", why: "too many requests" };
   if (/^\\/(login|checkpoint)/.test(location.pathname)) return { state: "refused", why: "login" };`;
 const READ = {
   // The chart keeps its numbers in a table for screen readers: a date, then one number per term.
@@ -157,12 +160,16 @@ async function drop(j, why) {
   if (j.type === "research") await require("./research.js").fromCollector(j.id, { error: `${why} הרצה חוזרת היום תכין בדיקה בדפדפן.` });
   else await require("./competitors.js").fromCollector(j.id, { error: why });
 }
+const REFUSED = {
+  "robot check": "האתר הציג אימות רובוט, אז האוסף במחשב עצר.", "too many requests": "האתר אמר שיש יותר מדי בקשות (429), אז האוסף במחשב עצר.",
+  login: "האתר ביקש התחברות, אז האוסף במחשב עצר.", "signed in to Facebook": "חלון האוסף מחובר לפייסבוק, אז הוא לא קורא. צריך להתנתק בו מפייסבוק.",
+};
 async function result(b) {
   const j = (await waiting()).find((x) => x.id === b.id);
   if (!j) return { ok: true, ignored: true };
   if (b.state !== "ok") {
     await S.cmd("SET", restKey(j.source), "1", "EX", 86400);
-    await drop(j, b.state === "refused" ? "האתר ביקש אימות או התחברות, אז האוסף במחשב עצר." : `האוסף במחשב לא הצליח לקרוא את הדף (${String(b.why || b.state || "").replace(/[^\w ]/g, "").slice(0, 60)}).`);
+    await drop(j, b.state === "refused" ? (REFUSED[b.why] || "האתר לא אפשר לקרוא את הדף, אז האוסף במחשב עצר.") : `האוסף במחשב לא הצליח לקרוא את הדף (${String(b.why || b.state || "").replace(/[^\w ]/g, "").slice(0, 60)}).`);
     return { ok: true };
   }
   const data = clean(j.source, b);

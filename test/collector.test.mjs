@@ -69,7 +69,7 @@ test("a competitor's ads: only its own, no wording kept", async () => {
 test("a robot check stops it: the run says so, the source rests, the next run is a browser check", async () => {
   const r = await tool("research_run", { source: "meta_ads", params: { q: "רתמה" } });
   await col("result", { id: r.id, state: "refused", why: "robot check" });
-  assert.match((await tool("get_record", { type: "research", id: r.id })).summary, /אימות או התחברות/);
+  assert.match((await tool("get_record", { type: "research", id: r.id })).summary, /אימות רובוט/);
   assert.equal((await tool("research_run", { source: "meta_ads", params: { q: "רתמה" } })).status, "waiting");
   await S.del("colrest:meta_ads");
 });
@@ -86,9 +86,10 @@ test("a computer that is off for days gets no new work, and disconnecting ends i
 const CHROME = process.env.SHQ_CHROME || ["/opt/pw-browsers/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome"].find((f) => fs.existsSync(f));
 const MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const PAGES = {
-  "/trends": `<div id=c>loading</div><script>setTimeout(() => { document.getElementById("c").innerHTML = "<table><tr><th>x</th><th>y</th></tr>" + ${JSON.stringify(Array.from({ length: 60 }, (_, i) => { const d = new Date(Date.UTC(2025, 9, 26) + i * 7 * 864e5); return `<tr><td>\u202a${MON[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}\u202c</td><td>${i < 55 ? 40 : "&lt;1"}</td></tr>`; }).join(""))} + "</table>"; }, 500)</script>`,
+  "/trends": `<iframe src="about:blank?recaptcha" width="1" height="1"></iframe><div id=c>loading</div><script>setTimeout(() => { document.getElementById("c").innerHTML = "<table><tr><th>x</th><th>y</th></tr>" + ${JSON.stringify(Array.from({ length: 60 }, (_, i) => { const d = new Date(Date.UTC(2025, 9, 26) + i * 7 * 864e5); return `<tr><td>\u202a${MON[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}\u202c</td><td>${i < 55 ? 40 : "&lt;1"}</td></tr>`; }).join(""))} + "</table>"; }, 500)</script>`,
   "/meta": `<div>~1,200 results</div><script type="application/json">${JSON.stringify({ a: [{ search_results_connection: { count: 1200, edges: [{ node: { collated_results: [{ ad_archive_id: "1", page_id: "55555", page_name: "Shop", start_date: 1764547200, snapshot: { display_format: "VIDEO", body: { text: "SECRET" }, link_url: "https://a.co.il" } }] } }] } }] })}</script>`,
   "/cards": `<div><div>~2 results</div><div class=l>${[1, 2].map((i) => `<div><div><span>Library ID: 90${i}</span></div><span>Started running on Dec ${i}, 2026 · x</span><a href="https://www.facebook.com/12345${i}/">Shop ${i}</a><a href="https://l.facebook.com/l.php?u=https%3A%2F%2Fa.co.il">go</a><video></video></div>`).join("")}</div></div>`,
+  "/limit": "<title>Error 429 (Too Many Requests)!!1</title><p>That is an error.</p>",
   "/robot": "<p>Our systems have detected unusual traffic from your computer network</p>",
 };
 test("the real program opens the pages, reads them and stops at a robot check", { skip: !CHROME && "no Chrome here" }, async () => {
@@ -115,6 +116,11 @@ test("the real program opens the pages, reads them and stops at a robot check", 
     assert.equal(recs[1].data.total, 1200); assert.deepEqual(recs[1].data.advertisers, [["Shop", 1]]);
     assert.equal(recs[2].data.count, 2); assert.deepEqual(recs[2].data.formats, [["video", 2]]);
     assert.ok(!JSON.stringify(recs).includes("SECRET"));
+    assert.match(recs[3].summary, /אימות רובוט/);
+    await S.del("colrest:trends");
+    const limit = await go("trends", { terms: "עומס" }, `${host}/limit`);
+    await run();
+    assert.match((await tool("get_record", { type: "research", id: limit })).summary, /429/);
     const bad = await go("meta_ads", { q: "ג" }, "example.com/x");
     await run();
     assert.equal((await tool("get_record", { type: "research", id: bad })).status, "failed", "another site is never opened");
