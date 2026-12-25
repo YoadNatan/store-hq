@@ -151,6 +151,20 @@ test("all templates install at once; hourly agents get one slot per hour", async
   assert.ok(due.includes("שומר תקציב"));
 });
 
+test("automatic runs: off until an admin turns them on; agents never get the switch", async () => {
+  const { createRequire } = await import("node:module");
+  const T = createRequire(import.meta.url)("../api/_lib/tools.js");
+  assert.equal((await tool("get_overview", {})).auto_runs, false);
+  const names = (ctx) => T.claudeList(ctx).map((t) => t.name);
+  assert.ok(!names({ via: "agent", chief: true }).includes("set_auto_runs"));
+  assert.ok(!names({ via: "app", admin: false }).includes("set_auto_runs"));
+  const on = await tool("set_auto_runs", { on: true });
+  assert.ok(on.agents.length > 10);
+  assert.equal((await tool("get_overview", {})).auto_runs, true);
+  await tool("set_auto_runs", { on: false });
+  assert.equal((await tool("get_overview", {})).auto_runs, false);
+});
+
 test("tick needs the cron secret outside dev", async () => {
   process.env.CRON_SECRET = "s3cret";
   assert.equal((await req("/api/tick")).status, 401);

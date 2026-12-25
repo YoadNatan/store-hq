@@ -221,7 +221,7 @@ const CONFIRM_MODES = [
   { id: "important", label: "רק פעולות כבדות", note: "שמירות ועדכונים רגילים קורים מיד; מחיקה, הפעלת סוכן, החלטות, ייבוא ושירותים חיצוניים מחכים לאישור." },
   { id: "none", label: "בלי אישור", note: "העוזר פועל מיד ומדווח מה שינה." },
 ];
-const HEAVY = /^(delete_record|run_agent|decide_approval|install_agent|install_all_agents|import_records|recalibrate_scoring|prepare_outreach|mark_action|shopify_|research_apify|research_run|sync_shopify_orders)/;
+const HEAVY = /^(delete_record|run_agent|decide_approval|install_agent|install_all_agents|set_auto_runs|import_records|recalibrate_scoring|prepare_outreach|mark_action|shopify_|research_apify|research_run|sync_shopify_orders)/;
 async function chatPrefs(user) { return { confirm: "writes", ...((await S.getJSON(`chatprefs:${user}`)) || {}) }; }
 async function setChatPrefs(user, o = {}) {
   const cur = await chatPrefs(user);
@@ -238,7 +238,7 @@ function needsYes(name, mode) {
 // A tool call in words, for the confirmation card: what it does, and for an update the fields old → new.
 const TOOL_WORDS = {
   save_record: "שמירה", import_records: "ייבוא", delete_record: "מחיקה", decide_approval: "החלטה על בקשה", score_product: "ניקוד מוצר",
-  run_agent: "הפעלת סוכן", install_agent: "הוספת סוכן", install_all_agents: "הוספת כל הסוכנים", recalibrate_scoring: "כיול מודל הניקוד",
+  run_agent: "הפעלת סוכן", install_agent: "הוספת סוכן", install_all_agents: "הוספת כל הסוכנים", set_auto_runs: "הפעלה או כיבוי של הריצות האוטומטיות", recalibrate_scoring: "כיול מודל הניקוד",
   research_apify: "מחקר ב-Apify (בתשלום)", research_run: "הרצת מחקר (בתשלום)", sync_shopify_orders: "סנכרון הזמנות", shopify_push_product: "שליחה לשופיפיי כטיוטה",
   shopify_publish_product: "פרסום מוצר בשופיפיי", shopify_setup_store: "הקמת החנות", shopify_connect: "חיבור חנות",
   prepare_outreach: "הכנת פניות לספקים", mark_action: "סימון פעולה", record_reply: "רישום תשובת ספק",

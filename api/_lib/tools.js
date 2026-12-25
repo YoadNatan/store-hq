@@ -354,6 +354,12 @@ const TOOLS = [
     input_schema: obj({}),
     run: async (c) => require("./agents.js").installAll(c.by),
   },
+  {
+    name: "set_auto_runs", title: "Automatic runs on or off", scope: "write", agents: false,
+    description: "The main switch for everything the clock starts by itself on paid APIs: scheduled agents, the chief's queue, continuing partial runs and the weekly Apify competitor checks. Off: only a person starts runs. On: the agents with enabled=yes follow their schedule again (returned in agents). get_overview shows the state as auto_runs. Only when the owner asked for it.",
+    input_schema: obj({ on: { type: "boolean" } }, ["on"]),
+    run: async (c, a) => require("./agents.js").setAutoRuns(a.on, c.by),
+  },
 ];
 
 const byName = new Map(TOOLS.map((t) => [t.name, t]));

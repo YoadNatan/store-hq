@@ -366,6 +366,10 @@ select { appearance: none; -webkit-appearance: none; padding-inline-end: 34px;
 .agent { padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center; }
 .agent h3 { font-size: 1rem; font-weight: 650; }
 .agent h3 a { color: var(--ink); }
+.auto-runs h2 { font-size: 1.05rem; }
+.auto-runs p { grid-column: 1 / -1; }
+.auto-runs + .agents { margin-top: 14px; }
+.agents.paused .switch.on { opacity: .4; }
 .agent .sched { font-size: .84rem; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--faint); }
 .dot.good { background: var(--good); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }

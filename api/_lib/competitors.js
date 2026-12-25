@@ -232,7 +232,7 @@ async function check(id, o = {}, by) {
     const action = cat.blocked ? await browserTask({ ...c, ...extra }, why) : null;
     await M.setSystem("competitor", id, { ...extra, last_checked: at, check_status: action ? `${why}: הוכנה בדיקה בדפדפן ${action.id}` : why }, by || "app");
     // The Ad Library and Similarweb don't depend on the site letting us in.
-    if (!o.clock && autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...extra }, by).catch(() => null);
+    if (!o.free && autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...extra }, by).catch(() => null);
     return { id, name: c.name, ok: false, blocked: !!cat.blocked, why, action: action ? action.id : null };
   }
 
@@ -302,8 +302,8 @@ async function check(id, o = {}, by) {
   await M.setSystem("competitor", id, fields, by || "app");
   await S.setJSON(`cmpsnap:${id}`, { at, partial: !!cat.partial, items: cat.items.map(({ key, title, price, compare, type, url, created, in_stock, reviews: rv }) => ({ key, title, price, compare, type, url, created, in_stock, reviews: rv ?? null })) });
   await refreshMarkets(c, by);
-  // Ads and traffic (paid Apify runs): only when someone asked for this check, never from the clock; read by a later tick.
-  if (!o.clock && autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...fields }, by).catch(() => null);
+  // Ads and traffic (paid Apify runs): not from the clock while automatic runs are off (o.free); read by a later tick.
+  if (!o.free && autoOn() && (o.intel || !c.ads_checked || Date.now() - Date.parse(c.ads_checked) > 6 * 864e5) && !(await S.getJSON(`cmpjob:${id}`))) await intelStart({ ...c, ...fields }, by).catch(() => null);
   // A browser check that came back closes its prepared action.
   if (cat.via === "browser") {
     const a = (await M.list("action")).find((x) => x.title === `בדיקת מתחרה בדפדפן: ${c.name}` && x.status !== "done");
@@ -638,10 +638,11 @@ async function checkDue(budgetMs, by) {
   const rows = (await M.list("competitor")).filter((c) => c.url && c.status !== "ignored")
     .filter((c) => !c.last_checked || Date.now() - Date.parse(c.last_checked) >= (Number(c.check_days) || 7) * 864e5 - 3600e3)
     .sort((a, b) => String(a.last_checked || "").localeCompare(String(b.last_checked || "")));
+  const free = !(await require("./agents.js").autoRuns());
   const out = [];
   for (const c of rows.slice(0, 6)) {
     if (Date.now() - t0 > (budgetMs || 40000)) break;
-    const r = await check(c.id, { clock: true }, by || "app").catch((e) => ({ id: c.id, ok: false, error: e.message }));
+    const r = await check(c.id, { free }, by || "app").catch((e) => ({ id: c.id, ok: false, error: e.message }));
     out.push({ id: c.id, ok: r.ok, changed: r.ok ? (r.new_focus || []).length + (r.price_moves || []).length : 0, blocked: !!r.blocked });
   }
   if (!autoOn()) await intelTask(false).catch(() => null);

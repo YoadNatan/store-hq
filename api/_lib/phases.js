@@ -101,6 +101,7 @@ async function list() {
   const tasks = await M.list("task");
   const actions = (await M.list("action")).filter((a) => ["ready", "needs_approval", "waiting_reply"].includes(a.status));
   const agents = await M.list("agent");
+  const auto = await require("./agents.js").autoRuns();
   const runs = (await M.list("run")).sort((a, b) => String(b.started || "").localeCompare(String(a.started || "")));
   const out = PHASES.map((p) => {
     const mine = tasks.filter((t) => phaseOf(t) === p.key);
@@ -120,7 +121,7 @@ async function list() {
       const a = agents.find((x) => x.name === name);
       if (!a) return { name, installed: false };
       const r = runs.find((x) => x.agent === a.id);
-      return { name, id: a.id, installed: true, enabled: a.enabled !== "no", schedule: a.schedule, last_run: r ? r.started : null, last_status: r ? r.status : null };
+      return { name, id: a.id, installed: true, enabled: auto && a.enabled !== "no", schedule: a.schedule, last_run: r ? r.started : null, last_status: r ? r.status : null };
     });
     return {
       key: p.key, n: p.n, name: p.name, start: p.start, end: p.end, goal: p.goal, auto: p.auto, owner: p.owner, status,

@@ -11,8 +11,10 @@
 //
 // Schedules are in Israel time. The clock (api/tick.js) is Vercel cron once a day (Hobby plan, vercel.json) plus an
 // hourly GitHub Actions workflow (.github/workflows/tick.yml). In frequent mode each agent waits for its hour; in daily
-// mode (no hourly clock lately) a due agent runs at the daily tick whatever its hour. enabled=no means the clock never
-// starts the agent (schedule, chief's queue or continuing a partial run); a person can still run it by hand.
+// mode (no hourly clock lately) a due agent runs at the daily tick whatever its hour.
+// Automatic runs have one main switch (autoRuns, off until the owner turns it on). While it is off the clock starts
+// nothing that costs money: no schedule, no chief's queue, no continuing a partial run, no Apify run. While it is on,
+// an agent with enabled=no still sits out. A person can always run an agent by hand.
 "use strict";
 const S = require("./store.js");
 const M = require("./model.js");
@@ -383,6 +385,19 @@ async function runAgent(agent, opts) {
   return run;
 }
 
+// ---------- the main switch ----------
+// cfg "autoruns" { on, at, by }. Missing means off.
+async function autoRuns() { return ((await S.hget("cfg", "autoruns")) || {}).on === true; }
+async function setAutoRuns(on, by) {
+  if (typeof on !== "boolean") throw Object.assign(new Error("on: true or false."), { status: 400 });
+  await S.hset("cfg", "autoruns", { on, at: new Date().toISOString(), by: by || "owner" });
+  // What the chief queued before the pause is old news by the time the switch goes back on.
+  if (!on) await S.hset("cfg", "agentq", []);
+  await S.push("log", { at: new Date().toISOString(), by: by || "owner", type: "agent", id: "", action: "update", title: `ריצות אוטומטיות: ${on ? "הופעלו" : "כובו"}` });
+  const agents = (await M.list("agent")).filter((a) => a.enabled !== "no" && a.schedule !== "manual");
+  return { on, agents: agents.map((a) => ({ id: a.id, name: a.name, schedule: a.schedule })) };
+}
+
 // ---------- the chief manager ----------
 // "המנהל הראשי" sits above the agents: it chooses research inputs itself (research_ideas, research_run) and puts other
 // agents in a queue (queue_agent, only this agent has it) that the next tick runs before the scheduled ones. It still
@@ -413,6 +428,7 @@ async function queueAgent(ctx, a) {
   if (!ag) throw Object.assign(new Error(`No agent "${ref}". Agents: ${agents.map((x) => `${x.id} ${x.name}`).join(", ")}.`), { status: 404 });
   if (ag.name === CHIEF) throw Object.assign(new Error("The chief can't queue itself."), { status: 400 });
   if (ag.enabled === "no") throw Object.assign(new Error(`${ag.name} is turned off by the owner; say so in your summary instead.`), { status: 400 });
+  if (!(await autoRuns())) throw Object.assign(new Error("Automatic runs are turned off by the owner, so nothing can be queued; say in your summary which agent is worth running by hand and why."), { status: 400 });
   const note = String(a.note || "").trim().slice(0, 2000);
   if (!note) throw Object.assign(new Error("note is required: what exactly the agent should do, on which ids."), { status: 400 });
   const q = await queueOf();
@@ -435,7 +451,7 @@ async function chiefInfo() {
   if (!a) return { installed: false, queue: q };
   const runs = (await M.list("run", { agent: a.id }, 5)).sort((x, y) => String(y.started || "").localeCompare(String(x.started || "")));
   const r = runs[0];
-  return { installed: true, id: a.id, name: a.name, enabled: a.enabled !== "no", queue: q.map(({ agent, name, note, why, at }) => ({ agent, name, note: short(note, 200), why, at })),
+  return { installed: true, id: a.id, name: a.name, enabled: a.enabled !== "no" && (await autoRuns()), queue: q.map(({ agent, name, note, why, at }) => ({ agent, name, note: short(note, 200), why, at })),
     last: r ? { id: r.id, status: r.status, at: r.finished || r.started, summary: short(String(r.summary || ""), 400) } : null };
 }
 
@@ -508,6 +524,7 @@ async function tick(budgetMs, o = {}) {
   const t0 = Date.now();
   const stale = await closeStale().catch(() => []);
   const frequent = await frequentNow(!!o.frequent);
+  if (!(await autoRuns())) return { mode: frequent ? "frequent" : "daily", auto: false, due: 0, ran: [], left: 0, ...(stale.length ? { stale } : {}) };
   const list = await due(undefined, frequent);
   const out = { mode: frequent ? "frequent" : "daily", due: list.length, ran: [], left: 0, ...(stale.length ? { stale } : {}) };
   // The chief's queue first: work it asked for today, with its note.
@@ -562,4 +579,4 @@ async function screenContext(context, name) {
 }
 // Tests swap in a fake client.
 const _setClient = (c) => { client = c; };
-module.exports = { _setClient, CHIEF, OLD_MANAGER, ensureChief, chiefAgent, chiefInfo, queueAgent, queueOf, TEMPLATES, RULES, STOP_TEXT, install, installAll, runAgent, runByRef, continueRun, continuable, closeStale, isPartial, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };
+module.exports = { _setClient, CHIEF, OLD_MANAGER, ensureChief, chiefAgent, chiefInfo, queueAgent, queueOf, TEMPLATES, RULES, STOP_TEXT, autoRuns, setAutoRuns, install, installAll, runAgent, runByRef, continueRun, continuable, closeStale, isPartial, due, tick, israel, loop, systemPrompt, screenContext, anthropic, short };
