@@ -30,8 +30,9 @@ npm test
 | `IMAGE_MODEL`, `IMAGE_SIZE` | default `gemini-3.1-flash-image` (Nano Banana 2), `1K`; e.g. `gemini-3.1-flash-lite-image` costs half | optional |
 | `IMAGE_AGENT_DAILY` | pictures agents may make a day (default 12) | optional |
 | `CJ_API_KEY` | CJdropshipping API key: supplier search, quotes to Israel and supplier pictures (inside the app only) | for suppliers |
-| `SERPAPI_KEY` | SerpApi key (free plan, 250 searches a month; the app stops at 240): Google Trends for Israel, Meta ads and TikTok videos from the server instead of browser checks | optional |
-| `VANEFORM_KEY` | Vaneform key (free plan, 100 lookups a month; the app stops at 95): estimated monthly visits of competitors | optional |
+| `APIFY_TOKEN` | Apify token (free plan, $5 of use a month): Google Trends for Israel, Meta ads, TikTok and site visits. The app reads the month's balance and moves to the backup when it runs out | for research |
+| `SERPAPI_KEY` | backup for Apify: SerpApi key (free plan, 250 searches a month; the app stops at 240): Google Trends for Israel, Meta ads and TikTok videos | optional |
+| `VANEFORM_KEY` | backup for Apify: Vaneform key (free plan, 100 lookups a month; the app stops at 95): estimated monthly visits of competitors | optional |
 | `SITE_URL` | the app's public address for webhooks, e.g. `https://store-hq-blue.vercel.app` (falls back to Vercel's production URL) | optional |
 | `SHOPIFY_STORE`, `SHOPIFY_ADMIN_TOKEN` | only for a store that still has a legacy admin custom-app token | legacy |
 | `SHOPIFY_WEBHOOK_SECRET` | a legacy app's secret, to verify webhooks (the Dev Dashboard app's client secret is used anyway) | legacy |

@@ -13,7 +13,7 @@
 // hourly GitHub Actions workflow (.github/workflows/tick.yml). In frequent mode each agent waits for its hour; in daily
 // mode (no hourly clock lately) a due agent runs at the daily tick whatever its hour.
 // Automatic runs have one main switch (autoRuns, off until the owner turns it on). While it is off the clock starts
-// nothing that costs money: no schedule, no chief's queue, no continuing a partial run. While it is on,
+// nothing that costs money: no schedule, no chief's queue, no continuing a partial run, no Apify run. While it is on,
 // an agent with enabled=no still sits out. A person can always run an agent by hand.
 "use strict";
 const S = require("./store.js");
@@ -96,12 +96,12 @@ const TEMPLATES = [
 1. תמונת מצב: get_overview, get_phases, list_approvals (pending ו-changes), list_agent_runs (limit 15), research_ideas.
 2. מחקר לפי הצורך: research_ideas מראה מה חסר (gaps), מה כבר רץ (done) ומה נשאר מהתקציב היומי. בחר עד 4 הרצות שיענו על השאלה הכי חשובה עכשיו (בדרך כלל: האם יש ביקוש ותחרות למוצרים המובילים, ומה הכאבים בהם). בחר את הקלט בעצמך:
    - suggest: עד 5 מונחים קצרים בעברית. מיידי: מראה באילו מילים מחפשים בישראל, בלי נפח.
-   - trends (אם ב-gaps כתוב via=browser זה עולה ליועד זמן, רק כשבאמת צריך; אחרת מיידי): עד 5 מונחים קצרים בעברית כמו שישראלים מחפשים בפועל (קטגוריה, 1–3 מילים: "רתמה לכלב", לא משפט כאב ארוך). השווה מונח חדש מול מונח עוגן מוכר כדי שהמספרים יהיו בני השוואה.
-   - meta_ads (כמו trends: מיידי, אלא אם כתוב via=browser): מילת מפתח אחת בעברית של קטגוריית המוצר.
+   - trends (אם ב-gaps כתוב via=browser זה עולה ליועד זמן, רק כשבאמת צריך; אחרת רץ 1–3 דקות על קרדיט חודשי קטן, אז בלי חזרות): עד 5 מונחים קצרים בעברית כמו שישראלים מחפשים בפועל (קטגוריה, 1–3 מילים: "רתמה לכלב", לא משפט כאב ארוך). השווה מונח חדש מול מונח עוגן מוכר כדי שהמספרים יהיו בני השוואה.
+   - meta_ads (כמו trends): מילת מפתח אחת בעברית של קטגוריית המוצר.
    - amazon_reviews: קישור /dp/ למוצר הנמכר ביותר מאותו סוג (מצא ב-web_search, עדיף אלפי ביקורות). מיידי: כל הדירוגים, קניות בחודש ונושאי התלונות.
    - traffic: הדומיין של מתחרה מרשומות competitor שאין לו נתון תנועה עדכני.
    - tiktok_videos (כשמופיע ב-research_sources): מילת מפתח אחת של המוצר, צפיות ושמירות של סרטונים.
-   - tiktok_ads / tiktok_trends (דרך הדפדפן של יועד): פעם בחודש / בשבוע, אם חסר.
+   - tiktok_ads / tiktok_trends (כמו trends): פעם בחודש / בשבוע, אם חסר.
    קשר כל הרצה ל-product או problem. אל תריץ שוב מה שרץ באותו קלט בימים האחרונים. בסוף הריצה research_poll על מה שהתחלת (אם עוד רץ, השעון יאסוף).
 3. אחרי שיש תוצאות (כולל מהרצות קודמות שהסתיימו): עדכן את המוצר או הבעיה שהן נוגעות להן (הערה קצרה עם מזהה RS-), ואם זה משנה ציון בקש מ"מנקד מוצרים" לנקד מחדש.
 4. ניהול הסוכנים: מצא ריצות שנכשלו או נעצרו, משימות שתקועות, וממצאים שדורשים עבודה. לכל דבר כזה הפעל את הסוכן המתאים עם queue_agent והערה מדויקת (מה לעשות, על אילו מזהים, ולמה). עד 4 בתור ביום; לא את עצמך.

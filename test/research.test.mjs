@@ -39,7 +39,7 @@ test("every source is free: three answer from the server, the others go through 
   assert.deepEqual(d.sources.map((s) => s.key), ["amazon_reviews", "suggest", "traffic"]);
   assert.ok(d.sources.every((s) => s.on && /חינם/.test(s.cost)));
   assert.deepEqual(d.manual.map((s) => s.key), ["trends", "meta_ads", "tiktok_ads", "tiktok_trends", "minea", "kalodata"]);
-  assert.equal("apify" in d, false);
+  assert.equal(d.apify.on, false);
 });
 
 test("Amazon: all the ratings, sales signals and complaint topics, never the review text", async () => {
