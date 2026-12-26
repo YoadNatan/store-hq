@@ -119,6 +119,51 @@ test("a rejected outreach approval skips its drafts and saves the reason", async
   assert.equal((await tool("get_record", { type: "action", id: o.created[0] })).status, "skipped");
 });
 
+test("an approval decides only its own actions, not ones that wait for another request", async () => {
+  const get = (id) => tool("get_record", { type: "action", id });
+  const draft = (title, approval) => tool("save_record", { type: "action", fields: { title, kind: "outreach", channel: "email", message: "x", status: "needs_approval", approval } });
+  const ask = (title, related, kind = "money") => tool("save_record", { type: "approval", fields: { title, kind, recommendation: "לאשר", related } });
+  const owner = await ask("בקשת הפנייה", "", "outreach");
+  const other = await draft("של בקשה אחרת", owner.id), free = await draft("בלי בקשה");
+  const app1 = await ask("דוגמה", `${other.id}, ${free.id}`);
+  const own = await draft("של הבקשה", app1.id);
+  await tool("save_record", { type: "approval", id: app1.id, fields: { related: `${other.id}, ${free.id}, ${own.id}` } });
+  const d = await tool("decide_approval", { id: app1.id, decision: "approved" });
+  assert.equal(d.actions, `${free.id}, ${own.id}`);
+  assert.equal((await get(own.id)).status, "ready");
+  assert.equal((await get(free.id)).status, "ready");
+  assert.equal((await get(other.id)).status, "needs_approval");
+  assert.equal((await get(other.id)).approval, owner.id, "still belongs to its own request");
+
+  const own2 = await draft("של הבקשה הנדחית");
+  const app2 = await ask("כפולה", `${other.id}, ${own2.id}`, "outreach");
+  await tool("decide_approval", { id: app2.id, decision: "rejected", note: "כפול" });
+  assert.equal((await get(own2.id)).status, "skipped");
+  assert.equal((await get(other.id)).status, "needs_approval", "a rejection doesn't cancel it either");
+
+  // sent back with a note is still open, so the owner keeps it; its own decision then works
+  await tool("save_record", { type: "approval", id: owner.id, fields: { related: other.id } });
+  await tool("decide_approval", { id: owner.id, decision: "changes", note: "לקצר" });
+  const app3 = await ask("עוד אחת", other.id);
+  await tool("decide_approval", { id: app3.id, decision: "approved" });
+  assert.equal((await get(other.id)).status, "needs_approval");
+  await tool("decide_approval", { id: owner.id, decision: "approved" });
+  assert.equal((await get(other.id)).status, "ready");
+});
+
+test("an action whose old request was decided can be asked for again", async () => {
+  const a = await tool("save_record", { type: "action", fields: { title: "פנייה חוזרת", kind: "outreach", channel: "email", message: "x", status: "needs_approval" } });
+  const first = await tool("save_record", { type: "approval", fields: { title: "ראשונה", kind: "outreach", recommendation: "לשלוח", related: a.id } });
+  await tool("save_record", { type: "action", id: a.id, fields: { approval: first.id } });
+  await tool("decide_approval", { id: first.id, decision: "rejected", note: "לא עכשיו" });
+  assert.equal((await tool("mark_action", { id: a.id, status: "ready" })).status, "needs_approval");
+  const second = await tool("save_record", { type: "approval", fields: { title: "שנייה", kind: "outreach", recommendation: "לשלוח", related: a.id } });
+  await tool("decide_approval", { id: second.id, decision: "approved" });
+  const got = await tool("get_record", { type: "action", id: a.id });
+  assert.equal(got.status, "ready");
+  assert.equal(got.approval, second.id);
+});
+
 test("non-sending actions are ready at once and closing the last one closes its task", async () => {
   const t = await tool("save_record", { type: "task", fields: { title: "לפתוח חשבון בדיקה" } });
   const a = await tool("save_record", { type: "action", fields: { title: "הרשמה", kind: "signup", status: "ready", task: t.id, links: "דף | https://example.com", prefill: "מדינה: ישראל" } });

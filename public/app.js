@@ -676,6 +676,7 @@ function recordGist(it) {
   const head = h("div", { class: "row-flex" }, h("b", { class: "small grow", dir: "auto" }, refLink(t, r.id, clip(nameText(t, r), 90))), h("span", { class: "tag" }, T(t).one));
   const rows = [];
   if (t === "action") {
+    if (it.held_by) rows.push(h("div", { class: "banner info" }, icon("alert"), h("p", {}, "מחכה לאישור נפרד, וההחלטה כאן לא משנה אותה: ", refLink("approval", it.held_by))));
     rows.push(kv("מה עושים", r.why ? clip(r.why, 300) : null));
     if (r.steps) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "הצעדים"), foldText(human(r.steps))));
     if (r.prefill) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "הערכים שימולאו"), foldText(r.prefill)));
@@ -706,7 +707,7 @@ function recordGist(it) {
 function approvalWhat(p, opts = {}) {
   const a = p.approval;
   const live = p.items.filter((it) => !it.missing);
-  const msgs = live.filter((it) => it.type === "action" && SENDS.includes(it.record.kind) && it.direct !== false);
+  const msgs = live.filter((it) => it.type === "action" && SENDS.includes(it.record.kind) && it.direct !== false && !it.held_by);
   const others = live.filter((it) => !msgs.includes(it));
   const open = ["pending", "changes"].includes(a.status) && ME.admin;
   const out = [];

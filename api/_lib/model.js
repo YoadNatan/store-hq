@@ -728,6 +728,9 @@ async function approvalPacket(id) {
     if (o.type === "action") {
       if (r.supplier) item.supplier_name = await nameOf("supplier", r.supplier);
       if (r.product) item.product_name = await nameOf("product", r.product);
+      // Waits for another request: shown for context, this decision doesn't touch it.
+      const held = r.status === "needs_approval" ? await require("./actions.js").heldBy(r, id) : null;
+      if (held) item.held_by = held;
     }
     if (o.type === "supplier" && r.product) item.product_name = await nameOf("product", r.product);
     items.push(item);
