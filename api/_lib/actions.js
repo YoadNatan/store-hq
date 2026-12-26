@@ -130,13 +130,26 @@ async function prepareOutreach({ product, suppliers, questions, note }, by) {
   return out;
 }
 
-// Called by model.decide() for an approval that names AC- ids.
+// The other approval an action waits for, or null when approval `id` may decide it. Requests name actions for context
+// too (a sample order mentions the message about the same product), and only the action's own request decides it. An
+// owner that is already decided or gone no longer holds the action, so a new request can take it over.
+async function heldBy(a, id) {
+  const owners = String(a.approval || "").match(/\bAP-\d+/g) || [];
+  if (owners.includes(id)) return null;
+  for (const o of owners) {
+    const ap = await M.get("approval", o);
+    if (ap && ["pending", "changes"].includes(ap.status)) return o;
+  }
+  return null;
+}
+
+// Called by model.decide() for an approval that names AC- ids. Decides only its own actions (heldBy).
 async function onDecision(ap, decision, by) {
   const ids = String(ap.related || "").match(/\bAC-\d+/g) || [];
   const changed = [];
   for (const id of ids) {
     const a = await M.get("action", id);
-    if (!a || a.status !== "needs_approval") continue;
+    if (!a || a.status !== "needs_approval" || await heldBy(a, ap.id)) continue;
     if (decision === "approved") { await M.save("action", { status: "ready", approval: ap.id }, id, by); changed.push(id); }
     if (decision === "rejected") { await M.save("action", { status: "skipped", result: `נדחה ב-${ap.id}: ${ap.decision_note || ""}` }, id, by); changed.push(id); }
   }
@@ -278,4 +291,4 @@ async function fetchPage(url, maxChars) {
   } finally { clearTimeout(timer); }
 }
 
-module.exports = { STANDING_QUESTIONS, prepareOutreach, onDecision, gate, markAction, recordReply, followUps, fetchPage, publicUrl, channelFor, draftMessage };
+module.exports = { STANDING_QUESTIONS, prepareOutreach, heldBy, onDecision, gate, markAction, recordReply, followUps, fetchPage, publicUrl, channelFor, draftMessage };

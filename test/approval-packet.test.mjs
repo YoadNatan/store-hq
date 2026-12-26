@@ -55,6 +55,16 @@ test("a message left out before approval stays out, and the rest become ready", 
   assert.equal(st[a2.id], "skipped");
 });
 
+test("a message that waits for another request is marked as context", async () => {
+  const ac = await tool("save_record", { type: "action", fields: { title: "פנייה של אחרת", kind: "outreach", channel: "email", message: "x", status: "needs_approval" } });
+  const own = await tool("save_record", { type: "approval", fields: { title: "הפנייה", kind: "outreach", recommendation: "לשלוח", related: ac.id } });
+  await tool("save_record", { type: "action", id: ac.id, fields: { approval: own.id } });
+  const ap = await tool("save_record", { type: "approval", fields: { title: "דוגמה", kind: "money", recommendation: "להזמין", related: ac.id, cost: 54 } });
+  const held = async (id) => (await getOp({ op: "approval", id })).json.items.find((x) => x.id === ac.id).held_by;
+  assert.equal(await held(ap.id), own.id);
+  assert.equal(await held(own.id), undefined);
+});
+
 test("a missing approval is a 404, and agents and runs are never pulled in", async () => {
   assert.equal((await getOp({ op: "approval", id: "AP-999" })).status, 404);
   const ap = await tool("save_record", { type: "approval", fields: { title: "כסף", kind: "money", recommendation: "ראו AG-001 ו-RN-001", cost: 120 } });
