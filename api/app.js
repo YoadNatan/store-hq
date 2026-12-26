@@ -110,6 +110,7 @@ module.exports = async (req, res) => {
           const me = U.pub(who.user);
           return H.send(res, 200, { me: { id: me.id, name: me.name, email: me.email, role: me.role, owner: !!me.owner, admin: who.admin }, people: await U.names(), roles: U.ROLES, admin_tools: U.ADMIN_TOOLS, types, integrations: I.status(), mcp_url: `${H.siteOf(req)}/api/mcp`, grants: who.admin ? await O.grants() : {}, templates: AG.TEMPLATES.map(({ key, name, schedule }) => ({ key, name, schedule })), weights: await M.weights(), phases: require("./_lib/phases.js").PHASES.map(({ key, n, name, start, end }) => ({ key, n, name, start, end })) });
         }
+        case "names": return H.send(res, 200, await require("./_lib/names.js").all());
         case "overview": return H.send(res, 200, await M.overview());
         case "list": {
           const { op, type, limit, ...filter } = q;

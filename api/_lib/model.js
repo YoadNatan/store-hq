@@ -33,6 +33,7 @@ const TYPES = {
     label: "מוצרים", one: "מוצר", prefix: "PD",
     fields: {
       name: { type: "text", label: "שם", required: true },
+      short_name: { type: "text", label: "שם קצר (2–4 מילים, איך קוראים למוצר ביומיום)" },
       problem: { type: "ref", ref: "problem", label: "בעיה" },
       stage: { type: "select", label: "שלב", options: opt("idea", "research", "sourcing", "testing", "winner", "scaling", "killed"), default: "idea" },
       supplier_url: { type: "url", label: "ספק" },
@@ -211,7 +212,11 @@ const TYPES = {
     note: "פרטי קשר עסקיים של ספקים בלבד (מייל/וואטסאפ/אתר של העסק). כל מחיר ומשלוח עם קישור למקור; מה שהוערך מסומן כהערכה.",
     fields: {
       name: { type: "text", label: "שם הספק", required: true },
+      // What people see everywhere (names.js); `name` stays the listing's own title, the key imports match on.
+      short_name: { type: "text", label: "שם קצר בעברית (מה נמכר, 2–5 מילים, בלי מספרי פריט)" },
       product: { type: "ref", ref: "product", label: "מוצר" },
+      // part: sold only as part of a kit (the ear cover next to the vest), so it has no price or profit of its own.
+      role: { type: "select", label: "תפקיד במוצר", options: opt("main", "part") },
       kind: { type: "select", label: "סוג", options: opt("factory", "sourcing_agent", "wholesale_1688", "dropship_platform", "marketplace", "local_wholesaler", "other") },
       platform: { type: "text", label: "פלטפורמה / מקום" },
       url: { type: "url", label: "קישור" },
@@ -590,12 +595,21 @@ async function save(type, input, id, by) {
   if (type === "experiment" || type === "campaign") computeFunnel(r);
   if (type === "finance") computeFinance(r);
   if (type === "action") await require("./actions.js").gate(r, existing, by);
+  // A picture saved from a link that expires is copied to our own storage first.
+  if (type === "asset" && (!existing || existing.url !== r.url)) r.url = await require("./studio.js").keepUrl(r.url);
   // A request sent back for changes goes back to the owner once it is revised.
   if (type === "approval" && existing && existing.status === "changes") r.status = "pending";
   await S.hset(`rec:${type}`, r.id, r);
   await S.push("log", { at: r.updated, by: r.updated_by, type, id: r.id, action: existing ? "update" : "create", title: titleOf(type, r) });
   // People hear about what waits for them (approvals, orders, supplier replies…): notify.js decides who and how.
   await require("./notify.js").onSave(type, r, existing, by);
+  // A picture whose link changed stays on the store page it was on.
+  if (type === "asset" && existing && existing.url && existing.url !== r.url) {
+    for (const p of await list("product")) {
+      const urls = String(p.images || "").split(/\r?\n/).map((u) => u.trim());
+      if (urls.includes(existing.url)) await save("product", { images: urls.map((u) => (u === existing.url ? r.url : u)).filter(Boolean).join("\n") }, p.id, by);
+    }
+  }
   // An experiment closed with a learning leaves a learning behind (once).
   if (type === "experiment" && r.learning && r.outcome && r.outcome !== "running" && !r.learning_id) {
     const ln = await save("learning", { insight: r.learning, topic: "campaign", source: r.id, evidence: `ROAS ${r.roas ?? "-"}, CPA ${r.cpa ?? "-"}, CTR ${r.ctr ?? "-"}%`, confidence: r.purchases >= 10 ? "high" : "medium" }, null, by);

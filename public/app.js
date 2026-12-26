@@ -17,6 +17,7 @@ let CURRENT = { view: "overview", type: null, id: null }; // what the owner is l
 
 // ---------- words ----------
 const LABELS = {
+  lifestyle: "תמונת אווירה", ad: "מודעה", story: "סטורי", banner: "באנר לחנות", generated: "נוצרה ב-AI", ads: "מודעות", both: "חנות ומודעות",
   pets: "חיות מחמד", health: "בריאות", grooming: "טיפוח", other: "אחר",
   open: "פתוח", validated: "אומת", rejected: "נדחה", no: "לא", maybe: "אולי", yes: "כן",
   idea: "רעיון", research: "מחקר", sourcing: "איתור ספק", testing: "בבדיקה", winner: "מנצח", scaling: "בהגדלה", killed: "נפסל",
@@ -42,6 +43,7 @@ const LABELS = {
   il: "ישראל", global: "עולם", direct: "ישיר", indirect: "עקיף", watching: "במעקב", ignored: "לא רלוונטי", marketplace_seller: "מוכר במרקטפלייס", content: "אתר תוכן", app: "אפליקציה",
   free: "חינם", paid: "בתשלום", unknown: "לא ידוע", interactive: "מוצא מידה", cm_table: "טבלה בס״מ", basic: "בסיסי",
   trends: "Google Trends", amazon_reviews: "ביקורות Amazon", suggest: "חיפושים בגוגל", tiktok_ads: "מודעות TikTok", tiktok_trends: "טרנדים ב-TikTok", tiktok_videos: "סרטונים ב-TikTok", meta_ads: "מודעות Meta", traffic: "תנועה לאתר", minea: "Minea", kalodata: "Kalodata", carousel: "קרוסלה",
+  main: "המוצר עצמו", part: "חלק מהערכה",
   now: "עכשיו", at_risk: "בסיכון", late: "באיחור", next: "בהמשך",
 };
 const label = (v) => LABELS[v] || (/^stopped \(/.test(String(v)) ? "נעצרה באמצע" : v);
@@ -67,6 +69,8 @@ function h(tag, attrs, ...kids) {
     else el.setAttribute(k, v === true ? "" : v);
   }
   for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  // dir=auto goes by the first letter, so a Hebrew title that starts with "Google Trends" would flip to the left.
+  if (attrs && attrs.dir === "auto" && el.value === undefined && /[\u0590-\u05FF]/.test(el.textContent)) el.dir = "rtl";
   return el;
 }
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -173,7 +177,6 @@ function dueInfo(d) {
 }
 const byWho = (by) => {
   if (!by) return "";
-  if (ME && by === ME.id) return "את/ה";
   if (SCHEMA && SCHEMA.people && SCHEMA.people[by]) return SCHEMA.people[by];
   if (by === "claude") return "Claude";
   if (by === "import") return "ייבוא";
@@ -184,20 +187,91 @@ const byWho = (by) => {
 const pill = (v, txt) => h("span", { class: `pill ${toneOf(v)}` }, txt || label(v));
 const T = (type) => SCHEMA.types[type];
 const titleOf = (type, r) => (r ? r[T(type).list[0]] ?? r.id : "");
+// A record's title as a person reads it (names instead of codes and listing titles).
+const nameText = (type, r) => (!r ? "" : type === "supplier" ? supName(r) : human(titleOf(type, r)));
+const supName = (x) => NAMES[x.id] || x.short_name || human(x.name || x.title || "ספק");
+// Whole shekels for reading at a glance; the exact sum is in the record.
+const nis = (v) => (v == null || v === "" ? "–" : `${nf.format(Math.abs(v) >= 10 ? Math.round(v) : Math.round(v * 10) / 10)} ₪`);
+const daysText = (n) => (n ? `עד ${fmt(n)} ימים` : "");
+// Grades in words. A bare 3.9 or 2/5 says nothing to someone who didn't build the model.
+const verdict = (score, veto) => (veto ? ["נפסל", "bad"] : score == null ? ["עוד לא נבדק", ""] : score >= 4 ? ["מבטיח מאוד", "good"] : score >= 3.5 ? ["מבטיח", "good"] : score >= 3 ? ["בינוני", "warn"] : ["חלש", "bad"]);
+const gradeWord = (v) => (v == null ? "לא נבדק" : ["", "חלש מאוד", "חלש", "בינוני", "טוב", "מצוין"][Math.round(v)] || fmt(v));
+const levelWord = (v) => (v == null ? "–" : v >= 4 ? "גבוה" : v >= 3 ? "בינוני" : "נמוך");
+const compWord = (v) => (v == null ? "לא נבדקה" : v >= 4 ? "נוחה" : v >= 3 ? "בינונית" : "קשה");
+// What each criterion of the product score asks, and how to say it when it is strong or weak.
+const CRIT = {
+  c_pain: ["כמה הבעיה כואבת", "הבעיה כואבת", "הבעיה לא מספיק כואבת"],
+  c_spend: ["האם אנשים כבר משלמים על פתרון", "אנשים כבר משלמים על פתרון", "אין הוכחה שמשלמים על זה"],
+  c_demand_il: ["האם מחפשים את זה בישראל", "יש ביקוש בישראל", "אין עדיין הוכחה לביקוש בישראל"],
+  c_margin: ["כמה כסף נשאר מכל מכירה", "נשאר רווח טוב", "נשאר מעט כסף"],
+  c_brand: ["האם אפשר לבנות סביבו מותג", "אפשר לבנות סביבו מותג", "קשה לבנות סביבו מותג"],
+  c_gap: ["כמה אנחנו שונים מהמתחרים בישראל", "שונה ממה שיש בישראל", "דומה למה שכבר נמכר בישראל"],
+  c_competition: ["כמה התחרות נוחה לנו", "התחרות נוחה", "התחרות קשה או לא מוכחת"],
+  c_regulatory: ["כמה זה פשוט מבחינת חוק ותקנים", "כמעט בלי רגולציה", "רגולציה מסובכת"],
+  c_shipping: ["כמה קל לשלוח ולהחזיר", "קל לשלוח", "משלוח או החזרות בעייתיים"],
+};
+const critName = (k) => (CRIT[k] ? CRIT[k][0] : ((T("product").fields[k] || {}).label || k).replace(/^ציון: /, ""));
+const critSay = (k, strong) => (CRIT[k] ? CRIT[k][strong ? 1 : 2] : critName(k));
+// The professional terms that stay in texts agents write: a tap explains them.
+const TERMS = {
+  CTR: "כמה אחוזים מהאנשים שראו את המודעה לחצו עליה.",
+  CPA: "כמה כסף פרסום עולה להביא הזמנה אחת.",
+  ROAS: "כמה שקלים נכנסים על כל שקל שיוצא על פרסום. 2 אומר ששקל פרסום הביא 2 ₪ מכירות.",
+  MOQ: "הכמות הקטנה ביותר שהספק מוכן למכור. אצלנו חייב להיות 1.",
+  CPM: "כמה עולה להציג מודעה אלף פעמים.",
+  CPC: "כמה עולה לחיצה אחת על מודעה.",
+  AOV: "כמה לקוח משלם בממוצע בהזמנה אחת.",
+  CVR: "כמה אחוזים מהמבקרים בחנות קונים.",
+  UGC: "סרטון או תמונה בסגנון של לקוח רגיל, לא של סטודיו.",
+};
+const termBtn = (k) => h("button", { type: "button", class: "term", title: TERMS[k], onclick: (e) => { e.preventDefault(); e.stopPropagation(); toast(`${k}: ${TERMS[k]}`, { ms: 8000 }); } }, k);
 
 // ---------- text with links: a small, safe markdown (bold, lists, tables, headings, code), URLs and record ids ----------
-const ID_PREFIX = { PR: "problem", PD: "product", HK: "hook", CR: "creative", EX: "experiment", CP: "campaign", OR: "order", LN: "learning", TK: "task", AP: "approval", FN: "finance", AG: "agent", RN: "run", SP: "supplier", AC: "action", BR: "brand", CM: "competitor" };
+const ID_PREFIX = { PR: "problem", PD: "product", HK: "hook", CR: "creative", EX: "experiment", CP: "campaign", OR: "order", LN: "learning", TK: "task", AP: "approval", FN: "finance", AG: "agent", RN: "run", SP: "supplier", AC: "action", BR: "brand", CM: "competitor", AS: "asset", RS: "research" };
+// Codes like SP-096 are for the system and for Claude. People see names: NAMES comes from the server (op names),
+// ALIAS turns a supplier's listing title into its short name. The code itself is at the bottom of each record.
+let NAMES = {}, ALIAS = [], NAMES_AT = 0, NAMES_BUSY = null;
+const ID_ONE = `(?:${Object.keys(ID_PREFIX).join("|")})-\\d{3,}`;
+function loadNames() {
+  return NAMES_BUSY || (NAMES_BUSY = get("names").then((r) => {
+    NAMES = r.names || {}; NAMES_AT = Date.now();
+    ALIAS = Object.entries(r.alias || {}).sort((a, b) => b[0].length - a[0].length);
+    for (const id of Object.keys(NAMES)) if (RE_ONE.test(NAMES[id])) NAMES[id] = human(human(NAMES[id])); // a title that names other records
+    for (const a of document.querySelectorAll("[data-name]")) if (NAMES[a.dataset.name]) a.textContent = clip(NAMES[a.dataset.name], 48);
+  }).catch(() => { NAMES_AT = Date.now(); }).finally(() => { NAMES_BUSY = null; }));
+}
+// The name behind a code. One we don't know yet (just created) shows as its kind, and the names are read again.
+function nameOf(id) {
+  if (NAMES[id]) return NAMES[id];
+  const type = ID_PREFIX[String(id).slice(0, 2)];
+  if (type === "run") return "ריצת סוכן";
+  if (Date.now() - NAMES_AT > 20000) loadNames();
+  return type && SCHEMA.types[type] ? SCHEMA.types[type].one : String(id);
+}
+// Plain text (titles, notifications) without codes: listing titles become short names, a code in brackets is dropped,
+// any other becomes the record's name.
+// Names of tools and fields that slip into texts agents write.
+const MACHINE = { prepare_outreach: "הכנת פנייה", unit_economics: "חישוב הרווח", supplier_quote: "הצעת מחיר מ-CJ", supplier_search: "חיפוש ספקים", supplier_images: "תמונות ספק", score_product: "הערכת המוצר", research_run: "הרצת מחקר", research_ideas: "רעיונות למחקר", competitor_check: "בדיקת מתחרה", competitor_intel: "נתוני מתחרה", asset_to_store: "העלאת תמונה לחנות", image_generate: "יצירת תמונה", unit_cost: "מחיר יחידה", shipping_il: "משלוח לישראל", shipping_days: "ימי משלוח", shipping_cost: "עלות משלוח", supplier_url: "קישור הספק", browser_prompt: "הנחיה לדפדפן", needs_approval: "מחכה לאישור", waiting_reply: "מחכה לתשובה" };
+const plain = (k) => (CRIT[k] ? CRIT[k][0] : MACHINE[k] || k);
+const RE_AFTER = new RegExp(`\\s*\\((?:אושר\\s+)?${ID_ONE}(?:\\s*[,/+]\\s*${ID_ONE})*\\)`, "g"), RE_ID = new RegExp(`\\b${ID_ONE}\\b`, "g"), RE_ONE = new RegExp(`\\b${ID_ONE}\\b`);
+function human(text) {
+  let t = String(text ?? "");
+  for (const [full, short] of ALIAS) if (t.includes(full)) t = t.split(full).join(short);
+  return t.replace(RE_AFTER, "").replace(RE_ID, (id) => `"${clip(nameOf(id), 40)}"`).replace(/\b[a-z]+_[a-z_]+\b/g, plain);
+}
 function inline(text) {
-  const out = [];
-  const re = /(\*\*([^*]+)\*\*)|(`([^`]+)`)|(https?:\/\/[^\s)\]，,]+)|\b(PR|PD|HK|CR|EX|CP|OR|LN|TK|AP|FN|AG|RN|SP)-(\d{3,})\b/g;
+  const out = [], explained = new Set();
+  const re = /(\*\*([^*]+)\*\*)|(`([^`]+)`)|(https?:\/\/[^\s)\]，,]+)|\b(PR|PD|HK|CR|EX|CP|OR|LN|TK|AP|FN|AG|RN|SP|AC|BR|CM|AS|RS)-(\d{3,})\b|\b([a-z]+_[a-z_]+)\b|\b(CTR|CPA|ROAS|MOQ|CPM|CPC|AOV|CVR|UGC)\b/g;
   let last = 0, m;
   const str = String(text);
   while ((m = re.exec(str))) {
     if (m.index > last) out.push(str.slice(last, m.index));
     if (m[1]) out.push(h("strong", {}, inline(m[2])));
-    else if (m[3]) out.push(h("code", {}, m[4]));
+    else if (m[3]) out.push(...(new RegExp(`^${ID_ONE}$`).test(m[4]) || plain(m[4]) !== m[4] ? inline(m[4]) : [h("code", {}, m[4])]));
     else if (m[5]) { let u = m[5].replace(/[.,;:!?)]+$/, ""); const tail = m[5].slice(u.length); let host = u; try { host = new URL(u).hostname.replace(/^www\./, ""); } catch {} out.push(h("a", { href: u, target: "_blank", rel: "noopener noreferrer", class: "url", title: u }, host)); if (tail) out.push(tail); }
-    else { const id = `${m[6]}-${m[7]}`; const type = ID_PREFIX[m[6]]; out.push(h("a", { href: `#${type === "run" ? "agents" : type}/${id}`, class: "idref", onclick: (e) => { e.preventDefault(); openRecordById(type, id); } }, id)); }
+    else if (m[8]) out.push(plain(m[8]));
+    else if (m[9]) { out.push(explained.has(m[9]) ? m[9] : termBtn(m[9])); explained.add(m[9]); }
+    else { const id = `${m[6]}-${m[7]}`; out.push(refLink(ID_PREFIX[m[6]], id)); }
     last = re.lastIndex;
   }
   if (last < str.length) out.push(str.slice(last));
@@ -442,7 +516,7 @@ function searchBox() {
     if (!q) { res.classList.add("hide"); return; }
     const { results } = await get("search", { q }).catch(() => ({ results: [] }));
     sel = -1;
-    items = results.slice(0, 12).map((r) => h("a", { href: `#${r.type}/${r.id}`, onclick: () => { res.classList.add("hide"); input.value = ""; } }, icon(ICON_OF[r.type] || "info", "sm"), h("span", { class: "t", dir: "auto" }, r.title), h("span", { class: "tag ltr" }, r.id)));
+    items = results.slice(0, 12).map((r) => h("a", { href: `#${r.type}/${r.id}`, onclick: () => { res.classList.add("hide"); input.value = ""; } }, icon(ICON_OF[r.type] || "info", "sm"), h("span", { class: "t", dir: "auto" }, NAMES[r.id] && r.type === "supplier" ? NAMES[r.id] : human(r.title)), h("span", { class: "tag" }, T(r.type) ? T(r.type).one : "")));
     res.replaceChildren(...(items.length ? items : [h("div", { class: "empty small" }, "לא נמצא כלום.")]));
     res.classList.remove("hide");
   }
@@ -466,14 +540,13 @@ const badge = (kind) => h("span", { class: "badge hide", "data-badge": kind });
 
 function shell(view) {
   const on = (v) => view === v || (view === "agent" && v === "agents") || (view === "run" && v === "agents");
-  const count = (v) => (v === "approval" || v === "inbox" ? null : v === "agents" ? COUNTS.agent : v === "task" ? OV && OV.open_tasks_count : COUNTS[v]);
   const side = h("nav", { class: "side", "aria-label": "ניווט" },
     h("div", { class: "brand" }, h("span", { class: "brandmark" }, "HQ"), "Store HQ"),
     searchBox(),
     h("a", { href: "#ask", class: view === "ask" ? "on ask-link" : "ask-link" }, icon("spark"), h("span", {}, "העוזר")),
     NAV.map((g) => [h("div", { class: "grp" }, g.group),
       g.items.filter(navOk).map(([v, t, i]) => h("a", { href: `#${v}`, class: on(v) ? "on" : "", "aria-current": on(v) ? "page" : null }, icon(i), h("span", {}, t),
-        v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : count(v) ? h("span", { class: "n" }, count(v)) : null))]),
+        v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : null))]),
     h("div", { class: "foot" }, h("a", { href: "#settings", class: "me" }, icon("user"), h("span", {}, ME.name), h("span", { class: "n" }, ME.owner ? "בעלים" : SCHEMA.roles[ME.role] || "")), h("a", { href: "#", onclick: (e) => { e.preventDefault(); signOut(); } }, icon("logout"), h("span", {}, "יציאה"))));
   const title = VIEW_TITLE[view] || (SCHEMA.types[view] ? SCHEMA.types[view].label : "Store HQ");
   const sec = sectionOf(view);
@@ -518,7 +591,7 @@ function openMenuSheet() {
     h("a", { href: "#ask", class: "btn block primary", onclick: (e) => { e.preventDefault(); m.close(true).then(() => openAssistant()); } }, icon("spark"), "לשאול את העוזר"),
     SECTIONS.map((g) => [h("div", { class: "grp" }, g.label),
       h("div", { class: "grid" }, g.items.filter(navOk).map(([v, , i, t]) => h("a", { href: `#${v}`, class: "menu-item", onclick: (e) => { e.preventDefault(); m.go(`#${v}`); } }, icon(i), t,
-        v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : COUNTS[v] ? h("span", { class: "n" }, COUNTS[v]) : null)))]),
+        v === "approval" ? badge("approvals") : v === "inbox" ? badge("unread") : null)))]),
     h("div", { class: "grp" }, ""), h("a", { href: "#", class: "btn block", onclick: (e) => { e.preventDefault(); signOut(); } }, icon("logout"), "יציאה"));
   const m = sheet({ title: "כל המסכים", body });
   paintBadges();
@@ -552,15 +625,23 @@ const decisionButtons = (id, after) => h("div", { class: "decide" },
 // text, each one editable or left out), what the money buys, the page or brand text that will be published, the
 // legal text. Everything comes from one call (op approval: the request plus every record it names).
 const APPROVAL_LEAD = {
-  outreach: (n) => `${n === 1 ? "הודעה אחת" : `${n} הודעות`} לספקים. שום דבר לא נשלח מהשרת: אחרי האישור כל הודעה נפתחת אצלך בלחיצה (Gmail או וואטסאפ), ואת/ה שולח/ת.`,
+  outreach: (n) => `${n === 1 ? "הודעה אחת" : `${n} הודעות`} לספקים. שום דבר לא נשלח מהשרת: אחרי האישור כל הודעה נפתחת אצלך בלחיצה (Gmail או וואטסאפ), ורק אתם שולחים.`,
   money: () => "על מה הכסף יוצא, כמה, ומה החלופות.",
   publish: () => "מה יעלה לציבור, בדיוק כפי שהלקוחות יראו.",
   legal: () => "הטקסט והפרטים שהאישור המשפטי חל עליהם.",
   brand: () => "החלטת המותג והפרטים שלה.",
 };
+// "כ-15 דקות", "כשעה", "כ-8 שעות": nobody plans a day in 504 minutes.
+const minText = (m) => (m < 50 ? (m === 1 ? "דקה" : `כ-${fmt(m)} דקות`) : m < 80 ? "כשעה" : m < 110 ? "כשעה וחצי" : m < 150 ? "כשעתיים" : `כ-${Math.round(m / 60)} שעות`);
 const clip = (s, n) => (String(s || "").length > n ? `${String(s).slice(0, n)}…` : String(s || ""));
-function kv(k, v, cls) { return v == null || v === "" ? null : h("div", { class: `kv ${cls || ""}` }, h("span", { class: "k" }, k), h("span", { class: "v", dir: "auto" }, v)); }
-function refLink(type, id, text) { return h("a", { href: `#${type}/${id}`, class: "idref", onclick: (e) => { e.preventDefault(); openRecordById(type, id); } }, text || id); }
+function kv(k, v, cls) { return v == null || v === "" ? null : h("div", { class: `kv ${cls || ""}` }, h("span", { class: "k" }, k), h("span", { class: "v", dir: "auto" }, typeof v === "string" ? human(v) : v)); }
+// Who a message goes to: an address as it is, a long page link by its site's name.
+function toWhom(to) {
+  if (!/^https?:/.test(to)) return h("span", { class: "ltr" }, to);
+  let host = to; try { host = new URL(to).hostname.replace(/^www\./, ""); } catch { /* as is */ }
+  return h("a", { href: to, target: "_blank", rel: "noopener noreferrer" }, "דף המוצר ב-", h("span", { class: "ltr" }, host));
+}
+function refLink(type, id, text) { return h("a", { href: `#${type === "run" ? "agents" : type}/${id}`, class: "idref", "data-name": text ? null : id, title: text ? null : NAMES[id] || null, onclick: (e) => { e.preventDefault(); e.stopPropagation(); openRecordById(type, id); } }, text || clip(nameOf(id), 48)); }
 // A long text shown closed to a few lines, with a button to read it all.
 function foldText(text, cls) {
   const pre = h("pre", { class: `draft ${cls || ""}`, dir: "auto" }, text || "");
@@ -581,10 +662,10 @@ function outreachItem(it, refresh, canAct) {
   return h("div", { class: `msg card ${out ? "off" : ""}` },
     h("div", { class: "msg-head" }, h("span", { class: "avatar" }, icon(a.channel === "whatsapp" ? "phone" : "send", "sm")),
       h("div", { class: "grow" },
-        h("div", { class: "small", dir: "auto" }, h("b", {}, it.supplier_name ? clip(it.supplier_name, 70) : clip(a.title, 70))),
-        h("div", { class: "xs faint" }, [label(a.channel || "none"), it.product_name ? clip(it.product_name, 40) : null].filter(Boolean).join(" · "), " · ", h("span", { class: "ltr" }, a.id))),
+        h("div", { class: "small", dir: "auto" }, h("b", {}, it.supplier_name ? clip(human(it.supplier_name), 70) : clip(human(a.title), 70))),
+        h("div", { class: "xs faint" }, [label(a.channel || "none"), it.product_name ? clip(human(it.product_name), 40) : null].filter(Boolean).join(" · "))),
       out ? pill("skipped") : null),
-    kv("אל", a.to ? h("span", { class: "ltr" }, a.to) : h("span", { class: "faint" }, a.channel === "platform" || a.channel === "form" ? "דרך הטופס או הצ׳אט באתר הספק" : "חסרה כתובת")),
+    kv("אל", a.to ? toWhom(a.to) : h("span", { class: "faint" }, a.channel === "platform" || a.channel === "form" ? "דרך הטופס או הצ׳אט באתר הספק" : "חסרה כתובת")),
     kv("נושא", a.subject),
     foldText(a.message || "(אין טיוטה)"),
     actions);
@@ -592,26 +673,26 @@ function outreachItem(it, refresh, canAct) {
 // Any other record the approval names: the few fields that say what is decided.
 function recordGist(it) {
   const r = it.record, t = it.type;
-  const head = h("div", { class: "row-flex" }, h("b", { class: "small grow", dir: "auto" }, refLink(t, r.id, clip(it.title, 90))), h("span", { class: "tag" }, T(t).one), h("span", { class: "tag ltr" }, r.id));
+  const head = h("div", { class: "row-flex" }, h("b", { class: "small grow", dir: "auto" }, refLink(t, r.id, clip(nameText(t, r), 90))), h("span", { class: "tag" }, T(t).one));
   const rows = [];
   if (t === "action") {
     rows.push(kv("מה עושים", r.why ? clip(r.why, 300) : null));
-    if (r.steps) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "הצעדים"), foldText(r.steps)));
+    if (r.steps) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "הצעדים"), foldText(human(r.steps))));
     if (r.prefill) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "הערכים שימולאו"), foldText(r.prefill)));
-    if (r.message) rows.push(kv("אל", r.to ? h("span", { class: "ltr" }, r.to) : null), kv("נושא", r.subject), foldText(r.message));
+    if (r.message) rows.push(kv("אל", r.to ? toWhom(r.to) : null), kv("נושא", r.subject), foldText(r.message));
   } else if (t === "product") {
     rows.push(kv("שם בחנות", r.store_title), kv("מחיר", r.price != null ? money(r.price) : null), kv("לפני הנחה", r.compare_at_price != null ? money(r.compare_at_price) : null), kv("עלות + משלוח", r.cost != null ? `${money(r.cost)} + ${money(r.shipping_cost || 0)}` : null));
     if (r.description) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "התיאור בחנות"), foldText(r.description)));
     if (r.bullets) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "נקודות"), foldText(r.bullets)));
     if (r.size_guide) rows.push(h("div", { class: "block" }, h("div", { class: "xs muted" }, "מדריך מידות"), foldText(r.size_guide)));
-    if (!r.store_title && !r.description) rows.push(kv("ציון", r.score != null ? fmt(r.score) : null), kv("שלב", label(r.stage)));
+    if (!r.store_title && !r.description) rows.push(kv("הערכה", r.score != null ? `${verdict(r.score, r.veto)[0]} (${fmt(r.score)} מתוך 5)` : null), kv("שלב", label(r.stage)));
   } else if (t === "supplier") {
-    rows.push(kv("מחיר ליחידה", r.unit_cost != null ? money(r.unit_cost) : null), kv("משלוח לישראל", r.shipping_il != null ? `${money(r.shipping_il)}${r.shipping_days ? ` · עד ${r.shipping_days} ימים` : ""}` : null), kv("מינימום הזמנה", r.moq), kv("פלטפורמה", r.platform), kv("עסק", it.product_name ? clip(it.product_name, 60) : null));
+    rows.push(kv("מחיר ליחידה", r.unit_cost != null ? money(r.unit_cost) : null), kv("משלוח לישראל", r.shipping_il != null ? `${money(r.shipping_il)}${r.shipping_days ? ` · עד ${r.shipping_days} ימים` : ""}` : null), kv("הזמנה מינימלית", r.moq === 1 ? "יחידה אחת" : r.moq ? `${fmt(r.moq)} יחידות` : null), kv("פלטפורמה", r.platform), kv("מוצר", it.product_name ? clip(it.product_name, 60) : null));
   } else if (t === "brand") {
     rows.push(kv("הבטחה", r.promise), kv("קול", r.voice), kv("צבעים", r.colors), kv("שם העסק", r.business_name), kv("החזרות", r.returns_days != null ? `${r.returns_days} ימים` : null), kv("החלפת מידה", r.size_exchange));
   } else if (t === "creative") {
     rows.push(kv("סוג", label(r.kind)), kv("סטטוס", label(r.status)), r.asset_url ? kv("קובץ", h("a", { href: r.asset_url, target: "_blank", rel: "noopener noreferrer" }, "לפתוח", " ", icon("ext", "sm"))) : null);
-    if (r.brief) rows.push(foldText(r.brief));
+    if (r.brief) rows.push(foldText(human(r.brief)));
   } else if (t === "task") {
     rows.push(kv("סטטוס", label(r.status)), kv("יעד", r.due));
     if (r.notes) rows.push(foldText(clip(r.notes, 1500)));
@@ -658,10 +739,10 @@ function approvalBox(id, opts = {}) {
   return box;
 }
 function approvalCard(a) {
-  const sub = h("div", { class: "xs faint" }, `${byWho(a.by || a.created_by)} · ${ago(a.created)} · `, h("span", { class: "ltr" }, a.id));
+  const sub = h("div", { class: "xs faint" }, `${byWho(a.by || a.created_by)} · ${ago(a.created)}`);
   return h("article", { class: `card approval-card ${a.kind || ""}` },
     h("div", { class: "row-flex" }, pill(a.kind), a.status && a.status !== "pending" ? pill(a.status) : null, h("span", { class: "grow" }), a.cost != null ? h("span", { class: "cost num" }, money(a.cost)) : null),
-    h("h3", { dir: "auto" }, h("a", { href: `#approval/${a.id}` }, a.title)),
+    h("h3", { dir: "auto" }, h("a", { href: `#approval/${a.id}` }, human(a.title))),
     approvalBox(a.id, { compact: true }),
     sub,
     ["pending", "changes", undefined].includes(a.status) && ME.admin ? decisionButtons(a.id) : null);
@@ -675,7 +756,7 @@ function greeting() {
 }
 function scoreRing(score, opts = {}) {
   const v = Number(score) || 0, r = 20, c = 2 * Math.PI * r, frac = Math.max(0, Math.min(1, (v - 1) / 4));
-  const cls = opts.veto ? "veto" : v >= 4 ? "" : v >= 3 ? "mid" : "low";
+  const cls = opts.veto ? "veto" : v >= 3.5 ? "" : v >= 3 ? "mid" : "low";
   return h("div", { class: `ring ${cls} ${opts.big ? "big" : ""}`, role: "img", "aria-label": `ציון ${fmt(v)} מתוך 5` },
     s("svg", { viewBox: "0 0 48 48" }, s("circle", { class: "track", cx: 24, cy: 24, r, fill: "none", "stroke-width": 5 }), s("circle", { class: "val", cx: 24, cy: 24, r, fill: "none", "stroke-width": 5, "stroke-dasharray": `${c * frac} ${c}` })),
     h("div", { class: "lbl" }, h("span", {}, score == null ? "–" : fmt(v), opts.big ? h("small", {}, "מתוך 5") : null)));
@@ -711,7 +792,7 @@ async function viewOverview() {
   const chip = (lbl, v, href, hint, tone) => h("a", { class: `strip-chip ${tone || ""} ${!v ? "zero" : ""}`, href }, h("span", { class: "v" }, typeof v === "number" ? fmt(v) : v), h("span", { class: "k" }, lbl), hint ? h("span", { class: "h" }, hint) : null);
   const strip = h("div", { class: "home-strip" },
     chip("החלטות", PENDING, "#approval", "", PENDING ? "warn" : ""),
-    chip("מוכן לך", ready.length, "#action", mins ? `כ-${mins} דק׳` : ""),
+    chip("מוכן לך", ready.length, "#action", mins ? minText(mins) : ""),
     chip("באיחור", late.length, "#task", "", late.length ? "bad" : ""),
     cur ? chip(`שלב ${cur.n}`, `${cur.tasks.total ? Math.round((100 * cur.tasks.done) / cur.tasks.total) : 0}%`, "#phases", cur.name) : null);
 
@@ -730,13 +811,13 @@ async function viewOverview() {
     h("div", { class: "card-head" }, h("span", { class: "avatar" }, icon("target")), h("h3", {}, "התחרות והשוק"), h("a", { class: "small", href: "#competitor" }, `כל המתחרים (${m.competitors_count || 0})`)),
     h("div", { class: "card-body stack" },
       mp ? h("a", { class: "row-flex", href: `#product/${mp.id}` },
-        h("span", { class: `market-score s${mp.c_competition || 0}` }, mp.c_competition == null ? "–" : `${mp.c_competition}/5`),
+        h("span", { class: `market-score s${mp.c_competition || 0}` }, compWord(mp.c_competition)),
         h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, mp.name.split(":")[0])), h("div", { class: "xs muted", dir: "auto" }, mp.note ? String(mp.note).split(/[.\n]/)[0] : "עוד לא נבדקה תחרות"))) : null,
       (m.competitors || []).length ? h("div", { class: "mini-table" }, m.competitors.map((c) => h("a", { class: "mini-row", href: `#competitor/${c.id}` },
         h("b", { class: "grow", dir: "auto" }, c.name),
-        h("span", { class: "xs" }, c.est_orders_month != null ? `~${fmt(c.est_orders_month)} הזמנות/ח׳` : "–"),
+        h("span", { class: "xs" }, c.est_orders_month != null ? c.est_orders_month ? `כ-${fmt(c.est_orders_month)} הזמנות בחודש` : "לא זוהו מכירות" : ""),
         h("span", { class: "xs muted" }, c.ads_active != null ? `${fmt(c.ads_active)} מודעות` : c.price_min != null ? `${money(c.price_min)}–${money(c.price_max)}` : "")))) : null,
-      h("p", { class: "xs faint" }, "הזמנות הן הערכה מצמיחת ביקורות. הפירוט המלא בדף המוצר (\"התחרות על המוצר\") ובדף כל מתחרה."))) : null;
+      h("p", { class: "xs faint" }, "מספר ההזמנות הוא הערכה שלנו, לפי קצב הביקורות החדשות. הפירוט בדף המוצר ובדף כל מתחרה."))) : null;
 
   // 4. daily brief, short
   const briefEl = o.daily_brief ? (() => {
@@ -749,7 +830,7 @@ async function viewOverview() {
   // 5. top products and next tasks, three each
   const top = o.top_products.slice(0, 3);
   const products = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "המוצרים המובילים"), h("a", { class: "small", href: "#product" }, "הכל")),
-    h("div", { class: "card-body" }, top.length ? h("div", { class: "stack" }, top.map((p) => h("a", { class: "row-flex", href: `#product/${p.id}` }, scoreRing(p.score), h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, p.name)), pill(p.stage))))) : h("p", { class: "muted small" }, "עוד אין מוצרים עם ציון.")));
+    h("div", { class: "card-body" }, top.length ? h("div", { class: "stack" }, top.map((p) => h("a", { class: "row-flex", href: `#product/${p.id}` }, scoreRing(p.score), h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, NAMES[p.id] || p.name)), h("div", { class: "row-flex" }, pill(p.stage), h("span", { class: "xs muted" }, verdict(p.score, p.veto)[0])))))) : h("p", { class: "muted small" }, "עוד אין מוצרים עם הערכה.")));
   const tasks = h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "המשימות הבאות"), h("a", { class: "small", href: "#task" }, `הכל (${o.open_tasks_count})`)),
     h("div", { class: "card-body" }, o.open_tasks.length ? h("div", { class: "stack" }, o.open_tasks.slice(0, 4).map((t) => taskLine(t, () => route()))) : h("p", { class: "muted small" }, "אין משימות פתוחות.")));
 
@@ -763,12 +844,12 @@ async function viewOverview() {
       h("a", { href: `#run/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", r.id); } }, h("div", { class: "row-flex" }, h("span", { class: "who" }, r.agent_name), r.status !== "done" ? runPill(r.status) : null, h("span", { class: "xs faint" }, ago(r.started))),
         h("div", { class: "what", dir: "auto" }, lastParagraph(r.summary)))))) : h("p", { class: "muted small" }, `לא היו ריצות ביממה האחרונה. ${o.auto_runs ? `${o.agents_active || 0} סוכנים פעילים.` : "הריצות האוטומטיות כבויות."}`)));
   const kpis = h("div", { class: "kpis" },
-    k("מוצרים בצנרת", inPipe, "#product", Object.entries(stages).map(([st, n]) => `${label(st)} ${n}`).join(" · ")),
+    k("מוצרים בעבודה", inPipe, "#product", Object.entries(stages).map(([st, n]) => `${label(st)} ${n}`).join(" · ")),
     k("ניסויים רצים", o.tests.running, "#experiment", o.tests.spend ? `הוצאה ${money(o.tests.spend)}` : "עוד לא התחילו"),
     k("הזמנות 30 יום", o.orders_30d.count, "#order", o.orders_30d.stuck_over_5_days ? `${o.orders_30d.stuck_over_5_days} תקועות` : o.orders_30d.count ? "" : "החנות עוד לא באוויר"),
-    k("הכנסות 30 יום", o.orders_30d.revenue ? money(o.orders_30d.revenue) : 0, "#finance", o.tests.roas ? `ROAS ניסויים ${fmt(o.tests.roas)}` : ""));
+    k("הכנסות 30 יום", o.orders_30d.revenue ? money(o.orders_30d.revenue) : 0, "#finance", o.tests.roas ? `כל שקל פרסום הביא ${fmt(o.tests.roas)} ₪` : ""));
   const learnings = o.recent_learnings.length ? h("div", { class: "card" }, h("div", { class: "card-head" }, h("h3", {}, "לקחים אחרונים"), h("a", { class: "small", href: "#learning" }, "לכולם")),
-    h("div", { class: "card-body" }, h("ul", { class: "timeline" }, o.recent_learnings.slice(0, 3).map((l) => h("li", {}, h("span", { class: "avatar" }, icon("bulb")), h("a", { href: `#learning/${l.id}` }, h("div", { class: "what", dir: "auto" }, l.insight), h("div", { class: "xs faint" }, label(l.topic)))))))) : null;
+    h("div", { class: "card-body" }, h("ul", { class: "timeline" }, o.recent_learnings.slice(0, 3).map((l) => h("li", {}, h("span", { class: "avatar" }, icon("bulb")), h("a", { href: `#learning/${l.id}` }, h("div", { class: "what", dir: "auto" }, human(l.insight)), h("div", { class: "xs faint" }, label(l.topic)))))))) : null;
   // Once the store sells, the numbers matter more than the activity: they come out of the fold.
   const live = o.orders_30d.count > 0 || o.tests.running > 0;
   const more = h("details", { class: "home-more" }, h("summary", {}, `עוד: פעילות הסוכנים${live ? "" : ", מספרים"} ולקחים`),
@@ -805,7 +886,7 @@ async function homeNudge() {
 function lastParagraph(text) {
   const t = String(text || "").replace(/\*\*/g, "");
   const m = /סיכום (?:ה)?ריצה:?\s*([\s\S]+)$/.exec(t);
-  const s_ = (m ? m[1] : t.split(/\n\s*\n/)[0]).replace(/\s+/g, " ").trim();
+  const s_ = human(m ? m[1] : t.split(/\n\s*\n/)[0]).replace(/\s+/g, " ").trim();
   return s_.length > 220 ? `${s_.slice(0, 220)}…` : s_;
 }
 function taskLine(t, after) {
@@ -820,41 +901,46 @@ function taskLine(t, after) {
       setTimeout(() => (after || route)(), 600);
     } catch (x) { toast(x.message, { bad: true }); box.classList.toggle("on", was === "done"); }
   } }, icon("check"));
-  return h("div", { class: "row-flex" }, box, h("a", { class: "grow small", href: `#task/${t.id}`, dir: "auto" }, t.title),
+  return h("div", { class: "row-flex" }, box, h("a", { class: "grow small", href: `#task/${t.id}`, dir: "auto" }, human(t.title)),
     t.status === "doing" || t.status === "waiting" ? pill(t.status) : null, d ? h("span", { class: `xs due ${d.cls}` }, d.text) : null);
 }
 
 // ---------- lists ----------
 // How each type shows as a row: its title, the status that colours it, small facts, numbers on the side, the filter.
+const landedOf = (x) => (x.unit_cost != null ? (x.unit_cost || 0) + (x.shipping_il || 0) : null);
+const CTR_T = "לוחצים על המודעה", CPA_T = "פרסום להזמנה", ROAS_T = "מכירות על כל ₪ פרסום";
 const ROW = {
-  problem: { status: "status", meta: ["niche", "regulated", "audience"], stats: [["severity", "חומרה", (v) => `${v}/5`], ["frequency", "שכיחות", (v) => `${fmt(v)}%`]], filter: "status" },
-  product: { status: "stage", meta: ["veto"], stats: [["price", "מחיר", money], ["cost", "עלות", money]], filter: "stage", ring: true },
-  supplier: { status: "status", meta: ["kind", "platform", "product"], stats: [["unit_cost", "יחידה", money], ["shipping_il", "משלוח", money], ["shipping_days", "ימים", fmt]], filter: "status" },
-  hook: { status: "source", meta: ["hook_type", "proof", "format"], stats: [["longevity_days", "ימי ריצה", fmt], ["our_ctr", "CTR", (v) => `${fmt(v)}%`], ["our_cpa", "CPA", money]], filter: "hook_type", clamp: true },
-  creative: { status: "status", meta: ["kind", "ai_tool", "product"], stats: [["ctr", "CTR", (v) => `${fmt(v)}%`], ["hook_rate", "Hook", (v) => `${fmt(v)}%`], ["cpa", "CPA", money]], filter: "status" },
-  experiment: { status: "outcome", meta: ["channel", "start", "product"], stats: [["spend", "הוצאה", money], ["roas", "ROAS", fmt], ["cpa", "CPA", money]], filter: "outcome" },
-  campaign: { status: "status", meta: ["platform", "product"], stats: [["daily_budget", "יומי", money], ["spend", "הוצאה", money], ["roas", "ROAS", fmt]], filter: "status" },
+  problem: { status: "status", meta: ["niche", "regulated", "audience"], stats: [["severity", "כאב", levelWord], ["frequency", "מהמתלוננים", (v) => `${fmt(v)}%`]], filter: "status" },
+  product: { status: "stage", meta: ["veto"], stats: [["price", "מחיר", nis], ["cost", "עלות", nis]], filter: "stage", ring: true },
+  supplier: { status: "status", meta: ["product", "platform"], stats: [["unit_cost", "עד הלקוח", (v, r) => nis(landedOf(r))], ["shipping_days", "ימים עד הלקוח", (v) => `עד ${fmt(v)}`]], filter: "status", thumb: true },
+  hook: { status: "source", meta: ["hook_type", "proof", "format"], stats: [["longevity_days", "ימים באוויר", fmt], ["our_ctr", CTR_T, (v) => `${fmt(v)}%`], ["our_cpa", CPA_T, nis]], filter: "hook_type", clamp: true },
+  creative: { status: "status", meta: ["kind", "product"], stats: [["ctr", CTR_T, (v) => `${fmt(v)}%`], ["hook_rate", "נשארו לצפות", (v) => `${fmt(v)}%`], ["cpa", CPA_T, nis]], filter: "status" },
+  experiment: { status: "outcome", meta: ["channel", "start", "product"], stats: [["spend", "הוצאה", nis], ["roas", ROAS_T, fmt], ["cpa", CPA_T, nis]], filter: "outcome" },
+  campaign: { status: "status", meta: ["platform", "product"], stats: [["daily_budget", "ליום", nis], ["spend", "הוצאה", nis], ["roas", ROAS_T, fmt]], filter: "status" },
   order: { status: "status", meta: ["created", "city", "carrier", "tracking"], stats: [["total", "סכום", money]], filter: "status" },
-  learning: { status: "confidence", meta: ["topic", "source"], filter: "topic", clamp: true },
+  learning: { status: "confidence", statusText: (v) => `ביטחון ${label(v)}`, meta: ["topic"], filter: "topic", clamp: true },
   task: { status: "status", meta: ["area"], filter: "status", check: true },
-  approval: { status: "status", meta: ["kind"], stats: [["cost", "עלות", money]], filter: "status" },
-  action: { status: "status", meta: ["kind", "channel", "supplier", "due"], stats: [["minutes", "דקות", fmt]], filter: "status" },
-  finance: { meta: [], stats: [["revenue", "הכנסות", money], ["ad_spend", "פרסום", money], ["profit", "רווח", money]] },
+  approval: { status: "status", meta: ["kind"], stats: [["cost", "עלות", nis]], filter: "status" },
+  action: { status: "status", meta: ["kind", "channel", "due"], minutes: true, stats: [], filter: "status" },
+  finance: { meta: [], stats: [["revenue", "הכנסות", nis], ["ad_spend", "פרסום", nis], ["profit", "רווח", nis]] },
   run: { status: "status", meta: ["agent", "trigger"], stats: [] },
   brand: { status: "status", meta: ["shop"], stats: [] },
-  competitor: { status: "status", meta: ["market", "kind", "platform", "product"], stats: [["threat", "איום", (v) => `${v}/5`], ["price_min", "מ-", money], ["price_max", "עד", money], ["ads_active", "מודעות", fmt], ["est_orders_month", "הזמנות בחודש (הערכה)", (v) => `~${fmt(v)}`]], filter: "status" },
+  asset: { status: "status", meta: ["kind", "product"], filter: "kind", thumb: true },
+  competitor: { status: "status", meta: ["market", "kind", "product"], stats: [["threat", "איום עלינו", levelWord], ["price_min", "מחירים", (v, r) => range(r.price_min, r.price_max)], ["ads_active", "מודעות באוויר", fmt], ["est_orders_month", "הזמנות בחודש (הערכה)", (v) => (v ? `כ-${fmt(v)}` : "לא זוהו")]], filter: "status" },
 };
 function recRow(type, r, after) {
   const cfg = ROW[type] || { meta: [], stats: [] };
   const F = T(type).fields;
-  const meta = cfg.meta.filter((k) => r[k] != null && r[k] !== "" && r[k] !== "none").map((k) => F[k] && F[k].type === "select" ? h("span", { class: "tag" }, label(r[k])) : k === "veto" ? pill("killed", r[k]) : F[k] && F[k].type === "ref" ? h("span", { class: "tag ltr" }, r[k]) : F[k] && F[k].type === "date" ? h("span", { class: "tag" }, stamp(r[k]).split(",")[0]) : h("span", { class: "tag", dir: "auto" }, String(r[k]).slice(0, 40)));
+  const meta = cfg.meta.filter((k) => r[k] != null && r[k] !== "" && r[k] !== "none").map((k) => F[k] && F[k].type === "select" ? h("span", { class: "tag" }, label(r[k])) : k === "veto" ? pill("killed", r[k]) : F[k] && F[k].type === "ref" ? h("span", { class: "tag", dir: "auto", "data-name": r[k] }, clip(nameOf(r[k]), 40)) : F[k] && F[k].type === "date" ? h("span", { class: "tag" }, stamp(r[k]).split(",")[0]) : h("span", { class: "tag", dir: "auto" }, String(r[k]).slice(0, 40)));
   const d = type === "task" ? dueInfo(r.due) : null;
-  const stats = (cfg.stats || []).filter(([k]) => r[k] != null && r[k] !== "").map(([k, lbl, f]) => h("div", { class: "stat" }, h("div", { class: "v" }, f(r[k])), h("div", { class: "k" }, lbl)));
+  const stats = (cfg.stats || []).filter(([k]) => r[k] != null && r[k] !== "").map(([k, lbl, f]) => h("div", { class: "stat" }, h("div", { class: "v" }, f(r[k], r)), h("div", { class: "k" }, lbl)));
+  const shot = cfg.thumb ? urlLines(r.images || r.url)[0] : null;
   const el = h("a", { class: `rec-row ${type === "task" && r.status === "done" ? "done" : ""}`, href: `#${type}/${r.id}`, onclick: (e) => { e.preventDefault(); openRecord(type, r); } },
     cfg.check ? taskCheck(r, after) : null,
     cfg.ring ? scoreRing(r.score, { veto: !!r.veto }) : null,
-    h("div", { class: "main" }, h("div", { class: `title ${cfg.clamp ? "clamp" : ""}`, dir: "auto" }, titleOf(type, r)),
-      h("div", { class: "meta" }, cfg.status && r[cfg.status] && !(type === "task" && r.status === "todo") ? pill(r[cfg.status]) : null, meta, d ? h("span", { class: `due ${d.cls}` }, d.text) : null, h("span", { class: "id" }, r.id), r.updated ? h("span", { class: "faint" }, `· ${ago(r.updated)}`) : null)),
+    cfg.thumb ? h("span", { class: "row-shot" }, type === "asset" && isMedia(r) ? mediaThumb(r) : shot && (r.images || type === "asset") ? pic(shot, "") : icon(ICON_OF[type] || "image")) : null,
+    h("div", { class: "main" }, h("div", { class: `title ${cfg.clamp ? "clamp" : ""}`, dir: "auto" }, nameText(type, r)),
+      h("div", { class: "meta" }, cfg.status && r[cfg.status] && !(type === "task" && r.status === "todo") ? pill(r[cfg.status], cfg.statusText && cfg.statusText(r[cfg.status])) : null, meta, d ? h("span", { class: `due ${d.cls}` }, d.text) : null, cfg.minutes && r.minutes ? h("span", { class: "tag" }, minText(r.minutes)) : null, r.updated ? h("span", { class: "faint" }, ago(r.updated)) : null)),
     stats.length ? h("div", { class: "stats" }, stats) : null);
   if (type === "task") swipeRow(el, () => { const b = el.querySelector(".check"); if (b) b.click(); }, r.status === "done" ? "לפתוח מחדש" : "בוצע ✓");
   return el;
@@ -864,6 +950,9 @@ function taskCheck(t, after) {
   return b;
 }
 const STATUS_ORDER = { task: ["doing", "waiting", "todo", "done"], approval: ["pending", "changes", "approved", "rejected"], action: ["ready", "needs_approval", "waiting_reply", "done", "skipped"] };
+// "משימה חדשה" / "מוצר חדש": the grammar follows the word.
+const FEMININE = ["problem", "order", "action", "task", "approval", "finance", "run"];
+const newWord = (type) => `${T(type).one} ${FEMININE.includes(type) ? "חדשה" : "חדש"}`;
 async function viewList(type, openId) {
   const TT = T(type);
   const cfg = ROW[type] || {};
@@ -898,23 +987,23 @@ async function viewList(type, openId) {
   const search = h("div", { class: "search" }, icon("search", "sm"), h("input", { type: "search", placeholder: `חיפוש ב${TT.label}…`, dir: "auto", oninput: (e) => { q = e.target.value.trim(); draw(); } }));
   return [
     h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, TT.label), h("div", { class: "sub" }, subtitle(type, records))),
-      TT.readOnly ? null : h("button", { class: "btn primary", onclick: () => openRecord(type, null) }, icon("plus", "sm"), `${TT.one} חדש/ה`)),
+      TT.readOnly ? null : h("button", { class: "btn primary", onclick: () => openRecord(type, null) }, icon("plus", "sm"), newWord(type))),
     type === "competitor" ? competitorListHead(records) : null,
-    type === "action" ? h("div", { class: "banner info" }, icon("info"), h("p", {}, "כל צעד שרק את/ה יכול/ה לעשות, מוכן מראש: קישור ישיר לדף הנכון, ערכים להעתקה, טיוטת הודעה והנחיה ל-Claude בדפדפן. פניות החוצה נשלחות רק אחרי אישור, ורק בלחיצה שלך.")) : TT.note ? h("details", { class: "type-note" }, h("summary", {}, "מה יש כאן?"), h("div", { class: "banner info" }, icon("info"), h("p", {}, TT.note))) : null,
+    type === "action" ? h("div", { class: "banner info" }, icon("info"), h("p", {}, "צעדים שרק אדם יכול לעשות, מוכנים מראש: קישור לדף הנכון, ערכים להעתקה, טיוטת הודעה והנחיה ל-Claude בדפדפן. פניות החוצה נשלחות רק אחרי אישור, ורק בלחיצה שלך.")) : TT.note ? h("details", { class: "type-note" }, h("summary", {}, "מה יש כאן?"), h("div", { class: "banner info" }, icon("info"), h("p", {}, TT.note))) : null,
     h("div", { class: "toolbar" }, search, chipsEl), rowsEl,
   ];
 }
 function subtitle(type, records) {
-  if (type === "product") return `מדורגים לפי ציון המודל (גרסה ${SCHEMA.weights.version || 1}). ציון 1 במרווח או ברגולציה פוסל.`;
+  if (type === "supplier") { const live = records.filter((r) => r.status !== "rejected").length; return `${live} אפשריים · ${records.length - live} נדחו`; }
   if (type === "task") { const open = records.filter((r) => r.status !== "done").length; const late = records.filter((r) => r.status !== "done" && r.due && dueInfo(r.due).cls === "late").length; return `${open} פתוחות${late ? ` · ${late} באיחור` : ""}`; }
   if (type === "approval") { const p = records.filter((r) => r.status === "pending").length; return p ? `${p} ממתינות להחלטה שלך` : "אין בקשות פתוחות"; }
-  if (type === "action") { const ready = records.filter((r) => r.status === "ready"); const mins = ready.reduce((a, r) => a + (r.minutes || 0), 0); const wait = records.filter((r) => r.status === "waiting_reply").length; return `${ready.length} מוכנות לביצוע${mins ? ` · כ-${mins} דקות שלך` : ""}${wait ? ` · ${wait} מחכות לתשובה` : ""}`; }
+  if (type === "action") { const ready = records.filter((r) => r.status === "ready"); const mins = ready.reduce((a, r) => a + (r.minutes || 0), 0); const wait = records.filter((r) => r.status === "waiting_reply").length; return `${ready.length} מוכנות לביצוע${mins ? ` · ${minText(mins)} עבודה שלך בסך הכול` : ""}${wait ? ` · ${wait} מחכות לתשובה` : ""}`; }
   return `${records.length} ${records.length === 1 ? "רשומה" : "רשומות"}`;
 }
 
 // ---------- record page ----------
 async function openRecordById(type, id) {
-  try { const r = await get("get", { type, id }); openRecord(type, r); } catch (e) { toast(`${id}: ${e.message === "not_found" ? "לא נמצא" : e.message}`, { bad: true }); }
+  try { const r = await get("get", { type, id }); openRecord(type, r); } catch (e) { toast(e.message === "not_found" ? "הרשומה לא נמצאה. אולי היא נמחקה." : e.message, { bad: true }); }
 }
 function setHash(h_) { if (location.hash !== h_) history.replaceState(null, "", h_); }
 function openRecord(type, rec, opts = {}) {
@@ -926,8 +1015,8 @@ function openRecord(type, rec, opts = {}) {
   CURRENT = { view: type, type, id: rec ? rec.id : null };
   let dirty = false;
   const sh = sheet({
-    kicker: [icon(ICON_OF[type] || "info", "sm"), TT.one, rec ? h("span", { class: "ltr" }, rec.id) : null],
-    title: rec ? String(titleOf(type, rec)).slice(0, 160) : `${TT.one} חדש/ה`,
+    kicker: [icon(ICON_OF[type] || "info", "sm"), TT.one],
+    title: rec ? clip(nameText(type, rec), 160) : newWord(type),
     body: h("div", { class: "skel" }, h("i"), h("i")),
     foot: [],
     url: rec ? `#${type}/${rec.id}` : undefined,
@@ -941,7 +1030,7 @@ function openRecord(type, rec, opts = {}) {
   sh.changed = false;
   const showRead = async (r) => {
     dirty = false;
-    sh.setTitle(String(titleOf(type, r)).slice(0, 160));
+    sh.setTitle(clip(nameText(type, r), 160));
     sh.setActions([
       TT.readOnly ? null : h("button", { class: "btn ghost icon", "aria-label": "עריכה", title: "עריכה", onclick: () => showEdit(r) }, icon("edit")),
       h("button", { class: "btn ghost icon", "aria-label": "לשאול את העוזר על זה", title: "לשאול את העוזר", onclick: () => openAssistant({ ctx: { type, id: r.id } }) }, icon("spark")),
@@ -964,9 +1053,9 @@ function openRecord(type, rec, opts = {}) {
       try {
         const saved = await tool("save_record", { type, id: r ? r.id : undefined, fields: data });
         dirty = false; sh.changed = true;
-        toast(r ? "נשמר" : `נוצר ${saved.id}`);
+        toast("נשמר"); loadNames();
         if (type === "product") { dirty = false; await sh.close(true); location.hash = `#product/${saved.id}`; if (pageEdit) route({ quiet: true }); return; }
-        if (!r) { CURRENT = { view: type, type, id: saved.id }; history.replaceState(history.state, "", `#${type}/${saved.id}`); sh.setKicker([icon(ICON_OF[type] || "info", "sm"), TT.one, h("span", { class: "ltr" }, saved.id)]); }
+        if (!r) { CURRENT = { view: type, type, id: saved.id }; history.replaceState(history.state, "", `#${type}/${saved.id}`); sh.setKicker([icon(ICON_OF[type] || "info", "sm"), TT.one]); }
         showRead(saved);
       } catch (x) { err.textContent = x.message; save.disabled = false; err.scrollIntoView({ block: "nearest" }); }
     } }, "שמירה");
@@ -986,6 +1075,9 @@ function readFoot(type, r, sh) {
   return out;
 }
 
+// Who and when, and the record's code: the one place it shows, for a conversation with Claude.
+const metaLine = (r) => h("div", { class: "meta-line" }, h("p", {}, `נוצר ${stamp(r.created)} ע״י ${byWho(r.created_by)} · עודכן ${ago(r.updated)} ע״י ${byWho(r.updated_by)}`),
+  h("button", { class: "link-btn", type: "button", title: "להעתיק את המזהה", onclick: () => copyText(r.id, "המזהה") }, "מזהה לשיחה עם Claude: ", h("span", { class: "ltr" }, r.id), " ", icon("copy", "sm")));
 // The readable view of a record.
 async function readView(type, r, ctx) {
   const TT = T(type), F = TT.fields;
@@ -997,8 +1089,7 @@ async function readView(type, r, ctx) {
   Object.entries(F).filter(([k, f]) => f.type === "select" && k !== statusKey && r[k] != null && k !== "regulated").slice(0, 4).forEach(([k]) => shown.add(k));
   parts.push(head);
 
-  if (type === "product") parts.push(...(await productView(r, shown, ctx)));
-  else if (type === "competitor") parts.push(...(await competitorView(r, shown, ctx)));
+  if (type === "competitor") parts.push(...(await competitorView(r, shown, ctx)));
   else if (type === "research") { parts.push(...researchView(r, shown, ctx)); parts.push(await connections(type, r)); }
   else if (type === "action") { parts.push(...actionView(r, shown, ctx)); parts.push(...factsAndTexts(type, r, shown)); parts.push(await connections(type, r)); }
   else {
@@ -1009,12 +1100,12 @@ async function readView(type, r, ctx) {
     }
     if (type === "run") { parts.push(...runView(r)); ["summary", "steps", "usage", "stop", "continued_from", "continued_by", "continues"].forEach((k) => shown.add(k)); }
     if (type === "agent") parts.push(...(await agentView(r, shown)));
-    if (type === "supplier") { shown.add("images"); parts.push(supplierImagesBlock(r, ctx)); }
+    if (type === "supplier") parts.push(...(await supplierView(r, shown, ctx)));
     if (type === "asset") { shown.add("url"); parts.push(h("button", { class: "lb-img", onclick: () => lightbox(r, { refresh: ctx.refresh }) }, pic(r.url, r.title))); }
     parts.push(...factsAndTexts(type, r, shown));
     if (!["run", "agent"].includes(type)) parts.push(await connections(type, r));
   }
-  parts.push(h("p", { class: "meta-line" }, `נוצר ${stamp(r.created)} ע״י ${byWho(r.created_by)} · עודכן ${ago(r.updated)} ע״י ${byWho(r.updated_by)}`));
+  parts.push(metaLine(r));
   return h("div", { class: "stack-lg" }, parts);
 }
 function factsAndTexts(type, r, shown) {
@@ -1027,13 +1118,13 @@ function factsAndTexts(type, r, shown) {
     if (f.type === "json") { texts.push(h("details", {}, h("summary", {}, f.label), h("pre", {}, JSON.stringify(r[k], null, 2)))); continue; }
     let v;
     if (f.type === "select") v = label(r[k]);
-    else if (f.type === "ref") v = h("a", { href: `#${f.ref}/${r[k]}`, class: "idref", onclick: (e) => { e.preventDefault(); openRecordById(f.ref, r[k]); } }, r[k]);
+    else if (f.type === "ref") v = refLink(f.ref, r[k]);
     else if (f.type === "url") v = h("a", { href: r[k], target: "_blank", rel: "noopener noreferrer", class: "ltr" }, (() => { try { return new URL(r[k]).hostname.replace(/^www\./, ""); } catch { return r[k]; } })(), " ", icon("ext", "sm"));
     else if (f.type === "date") v = new Date(r[k]).toLocaleDateString("he-IL", { day: "numeric", month: "long", year: "numeric" });
     else if (f.type === "number") v = /₪/.test(f.label) ? money(r[k]) : fmt(r[k]);
     else if (k.endsWith("_run") || k === "started" || k === "finished") v = stamp(r[k]);
     else v = h("span", { dir: "auto" }, inline(String(r[k])));
-    facts.push(h("div", { class: `fact ${f.type === "text" && String(r[k]).length > 40 ? "wide" : ""}` }, h("div", { class: "k" }, f.label.replace(/^ציון: /, "")), h("div", { class: "v" }, v)));
+    facts.push(h("div", { class: `fact ${f.type === "text" && String(r[k]).length > 40 ? "wide" : ""}` }, h("div", { class: "k" }, inline(f.label.replace(/^ציון: /, "").replace(/ \((?:₪|שם קצר)[^)]*\)$/, ""))), h("div", { class: "v" }, v)));
   }
   return [facts.length ? h("div", { class: "facts" }, facts) : null, ...texts];
 }
@@ -1043,12 +1134,12 @@ async function connections(type, r, rel) {
   const groups = Object.entries(rel).filter(([t, rows]) => t !== "links" && rows && rows.length && !(type === "product" && t === "supplier"));
   const links = rel.links || [];
   if (!groups.length && !links.length) return null;
-  return h("div", { class: "block" }, h("h4", {}, "קשרים"), h("div", { class: "card stack" },
-    links.length ? h("div", { class: "row-flex link-chips" }, links.map((l) => h("a", { href: `#${l.type}/${l.id}`, class: "chip", onclick: (e) => { e.preventDefault(); openRecordById(l.type, l.id); } }, icon(ICON_OF[l.type] || "link", "sm"), h("span", { dir: "auto" }, String(l.title).slice(0, 50))))) : null,
+  return h("div", { class: "block" }, h("h4", {}, "קשור לזה"), h("div", { class: "card stack" },
+    links.length ? h("div", { class: "row-flex link-chips" }, links.map((l) => h("a", { href: `#${l.type}/${l.id}`, class: "chip", onclick: (e) => { e.preventDefault(); openRecordById(l.type, l.id); } }, icon(ICON_OF[l.type] || "link", "sm"), h("span", { dir: "auto" }, clip(NAMES[l.id] || l.title, 50))))) : null,
     groups.map(([t, rows]) => h("details", { open: rows.length <= 4 && ["task", "learning", "experiment", "approval"].includes(t) ? true : null },
       h("summary", {}, `${REL_LABEL[t] || t} (${rows.length})`),
       h("div", { class: "stack" }, rows.map((x) => h("a", { href: `#${t === "run" ? "run" : t}/${x.id}`, class: "row-flex small", onclick: (e) => { e.preventDefault(); openRecordById(t, x.id); } },
-        x.status || x.stage || x.outcome ? pill(x.status || x.stage || x.outcome) : null, h("span", { class: "grow", dir: "auto" }, t === "run" ? `${(OV && OV.agent_names && OV.agent_names[x.agent]) || x.agent} · ${stamp(x.started)}` : x.title), h("span", { class: "tag ltr" }, x.id))))))));
+        x.status || x.stage || x.outcome ? pill(x.status || x.stage || x.outcome) : null, h("span", { class: "grow", dir: "auto" }, t === "run" ? `${(OV && OV.agent_names && OV.agent_names[x.agent]) || x.agent} · ${stamp(x.started)}` : t === "supplier" ? supName(x) : human(x.title)))))))));
 }
 
 // ---------- prepared actions (מוכן לביצוע) ----------
@@ -1080,9 +1171,9 @@ function actionView(a, shown, ctx) {
   ["why", "steps", "links", "prefill", "channel", "to", "subject", "message", "browser_prompt", "reply", "result", "minutes", "kind", "status", "approval"].forEach((k) => shown.add(k));
   const out = [];
   const needs = a.status === "needs_approval";
-  if (needs) out.push(h("div", { class: "banner warn" }, icon("alert"), h("p", {}, "ההודעה מחכה לאישור שלך. אחרי האישור יופיעו כאן כפתורי השליחה. ", a.approval ? h("a", { href: `#approval/${a.approval}`, onclick: (e) => { e.preventDefault(); openRecordById("approval", a.approval); } }, `לבקשה ${a.approval}`) : null)));
+  if (needs) out.push(h("div", { class: "banner warn" }, icon("alert"), h("p", {}, "ההודעה מחכה לאישור שלך. אחרי האישור יופיעו כאן כפתורי השליחה. ", a.approval ? h("a", { href: `#approval/${a.approval}`, onclick: (e) => { e.preventDefault(); openRecordById("approval", a.approval); } }, "לבקשת האישור") : null)));
   if (a.status === "waiting_reply") out.push(h("div", { class: "banner info" }, icon("info"), h("p", {}, `נשלח ${a.sent_at ? new Date(a.sent_at).toLocaleDateString("he-IL") : ""}. ${a.follow_up ? `אם לא תגיע תשובה, תזכורת תוכן לשליחה ב-${new Date(a.follow_up).toLocaleDateString("he-IL")}.` : ""} כשמגיעה תשובה, הדביקו אותה למטה.`)));
-  if (a.minutes) out.push(h("div", { class: "row-flex" }, h("span", { class: "tag" }, `כ-${fmt(a.minutes)} דקות שלך`)));
+  if (a.minutes) out.push(h("div", { class: "row-flex" }, h("span", { class: "tag" }, `ייקח לך ${minText(a.minutes)}`)));
   if (a.why) out.push(h("div", { class: "block" }, h("h4", {}, "למה ומה זה פותח"), h("div", { class: "card" }, md(a.why))));
   const links = linkPairs(a.links);
   if (links.length) out.push(h("div", { class: "block" }, h("h4", {}, "קישורים ישירים"), h("div", { class: "row-flex wrap" }, links.map(([t, u]) => extLink(u, t)))));
@@ -1093,13 +1184,13 @@ function actionView(a, shown, ctx) {
     const can = !SENDS.includes(a.kind) || a.status === "ready";
     out.push(h("div", { class: "block" }, h("h4", {}, a.status === "ready" && a.follow_ups ? `תזכורת ${a.follow_ups} (טיוטה)` : "ההודעה (טיוטה)"),
       h("div", { class: "card stack" },
-        a.to ? h("div", { class: "small" }, h("span", { class: "muted" }, "אל: "), h("span", { class: "ltr" }, a.to)) : null,
+        a.to ? h("div", { class: "small" }, h("span", { class: "muted" }, "אל: "), toWhom(a.to)) : null,
         a.subject ? h("div", { class: "small" }, h("span", { class: "muted" }, "נושא: "), h("span", { dir: "auto" }, a.subject)) : null,
         h("pre", { class: "draft", dir: "auto" }, a.message),
         can ? h("div", { class: "row-flex wrap" }, sendButtons(a)) : null)));
   }
   if (a.browser_prompt) out.push(h("div", { class: "block" }, h("h4", {}, "לתת ל-Claude לעשות את זה בדפדפן שלך"),
-    h("div", { class: "card stack" }, h("p", { class: "small muted" }, "מעתיקים ומדביקים ל-Claude בכרום (Claude in Chrome) או בדפדפן של אפליקציית Claude. הוא ממלא ועוצר לפני שליחה או תשלום, ואת/ה לוחצ/ת."),
+    h("div", { class: "card stack" }, h("p", { class: "small muted" }, "מעתיקים ומדביקים ל-Claude בכרום (Claude in Chrome) או בדפדפן של אפליקציית Claude. הוא ממלא ועוצר לפני שליחה או תשלום, והלחיצה האחרונה שלכם."),
       h("pre", { class: "draft", dir: "auto" }, `${a.browser_prompt}${a.message ? `\n\nThe message:\n${a.subject ? `${a.subject}\n\n` : ""}${a.message}` : ""}`),
       h("div", { class: "row-flex" }, h("button", { class: "btn", type: "button", onclick: () => copyText(`${a.browser_prompt}${a.message ? `\n\nThe message:\n${a.subject ? `${a.subject}\n\n` : ""}${a.message}` : ""}`, "ההנחיה") }, icon("copy", "sm"), "להעתיק את ההנחיה")))));
   if (a.kind === "outreach" && (["waiting_reply", "done"].includes(a.status) || (a.status === "ready" && a.follow_ups))) {
@@ -1107,7 +1198,7 @@ function actionView(a, shown, ctx) {
     const btn = h("button", { class: "btn primary", type: "button", onclick: async () => {
       if (!ta.value.trim()) { toast("צריך להדביק את התשובה", { bad: true }); return; }
       btn.disabled = true; btn.textContent = "קורא…";
-      try { const r = await tool("record_reply", { id: a.id, reply: ta.value.trim() }); toast(r.supplier ? `עודכן ${r.supplier}: ${label(r.supplier_status)}` : "התשובה נשמרה"); ctx.refresh(); }
+      try { const r = await tool("record_reply", { id: a.id, reply: ta.value.trim() }); toast(r.supplier ? `${nameOf(r.supplier)}: ${label(r.supplier_status)}` : "התשובה נשמרה"); ctx.refresh(); }
       catch (x) { toast(x.message, { bad: true }); btn.disabled = false; btn.textContent = "לקרוא את התשובה"; }
     } }, "לקרוא את התשובה");
     out.push(h("div", { class: "block" }, h("h4", {}, "התשובה"), h("div", { class: "card stack" }, ta, h("div", { class: "row-flex" }, btn))));
@@ -1131,7 +1222,7 @@ function actionFoot(a, sh) {
 function actionCard(a) {
   return h("a", { class: "row-flex action-line", href: `#action/${a.id}`, onclick: (e) => { e.preventDefault(); openRecordById("action", a.id); } },
     h("span", { class: "avatar" }, icon(SENDS.includes(a.kind) ? "send" : a.kind === "purchase" ? "wallet" : a.kind === "check" ? "search" : "checkc")),
-    h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, a.title)), h("div", { class: "xs faint" }, [label(a.kind), a.follow_ups ? `תזכורת ${a.follow_ups}` : null, a.minutes ? `כ-${fmt(a.minutes)} דק׳` : null, a.due ? dueInfo(a.due)?.text : null].filter(Boolean).join(" · "))),
+    h("div", { class: "grow" }, h("div", { class: "small", dir: "auto" }, h("b", {}, human(a.title))), h("div", { class: "xs faint" }, [label(a.kind), a.follow_ups ? `תזכורת ${a.follow_ups}` : null, a.minutes ? minText(a.minutes) : null, a.due ? dueInfo(a.due)?.text : null].filter(Boolean).join(" · "))),
     icon("chevron", "sm"));
 }
 
@@ -1139,58 +1230,15 @@ function actionCard(a) {
 function supplierImagesBlock(sp, ctx) {
   const imgs = urlLines(sp.images);
   if (!imgs.length) return isCj(sp) ? h("button", { class: "btn sm", onclick: (e) => fetchSupplierImages(sp, e.currentTarget, ctx && ctx.refresh) }, icon("image", "sm"), "להביא תמונות מ-CJ") : null;
-  return h("div", { class: "block" }, h("h4", {}, `תמונות הספק (${imgs.length}) · לצפייה פנימית בלבד`), h("div", { class: "sup-strip" }, imgs.map((u) => h("button", { class: "tile", onclick: () => lightbox({ title: sp.name, url: u, source: "supplier" }) }, pic(u, sp.name)))));
+  return h("div", { class: "block" }, h("h4", {}, "תמונות מהספק (רק לצפייה כאן, לא לחנות)"), h("div", { class: "sup-strip" }, imgs.map((u) => h("button", { class: "tile", onclick: () => lightbox({ title: supName(sp), url: u, source: "supplier" }) }, pic(u, supName(sp))))));
 }
-// The product page: score, economics, suppliers, built-in automations, research, connections.
+// Agents that work on one product, started from its page.
 const PRODUCT_AUTOMATIONS = [
   { agent: "צייד ספקים", label: "למצוא ספקים", icon: "factory", note: (p) => `התמקד רק במוצר ${p.id} (${p.name}). מצא 5–10 ספקים מכל הסוגים: מפעלים (Alibaba, Made-in-China, Global Sources), סוכני רכש ו-1688, פלטפורמות דרופשיפינג וסיטונאים בישראל. שמור כל אחד כרשומת supplier עם product=${p.id}, פרטי קשר עסקיים ומקורות.` },
   { agent: "מנקד מוצרים", label: "לנקד מחדש", icon: "target", note: (p) => `נקד מחדש רק את ${p.id} לפי הראיות העדכניות, ועדכן evidence עם קישור לכל קריטריון.` },
   { agent: "כותב בריפים", label: "לכתוב בריפים", icon: "image", note: (p) => `כתוב 3 בריפים מקוריים למוצר ${p.id}, כל אחד בזווית אחרת, מבוססים על הוקים מופשטים מהספרייה.` },
   { agent: "בודק ציות ומותג", label: "בדיקת ציות", icon: "alert", note: (p) => `בדוק רק את ${p.id}: רגולציה בישראל, טענות מותרות ומה צריך לפני שמוכרים.` },
 ];
-async function productView(p, shown, ctx) {
-  const F = T("product").fields;
-  const W = SCHEMA.weights.values;
-  const crits = Object.keys(W);
-  crits.forEach((c) => shown.add(c)); ["competition_note", "market_orders_est"].forEach((k) => shown.add(k)); ["shopify_id", "shopify_status", "shopify_pushed", "shopify_admin_url", "score", "veto", "price", "cost", "shipping_cost", "shipping_days", "supplier_url", "evidence", "main_risk", "cheapest_test", "notes", "problem"].forEach((k) => shown.add(k));
-  const rel = await get("related", { type: "product", id: p.id }).catch(() => ({}));
-  const out = [];
-  if (p.veto) out.push(h("div", { class: "banner bad" }, icon("alert"), h("p", {}, `${p.veto}. מוצר עם וטו לא ממשיך לבדיקה.`)));
-  // score
-  const rows = crits.map((c) => {
-    const v = p[c]; const isVeto = F[c].veto && v === 1;
-    return h("div", { class: `crit-row ${isVeto ? "veto" : ""}` }, h("div", {}, F[c].label.replace("ציון: ", ""), " ", h("span", { class: "w" }, `${Math.round(W[c] * 100)}%${F[c].computed ? " · מחושב מהמתחרים" : ""}`)),
-      h("div", { class: `pips ${v == null ? "none" : v <= 2 ? "low" : v === 3 ? "mid" : ""}`, "aria-hidden": "true" }, [1, 2, 3, 4, 5].map((i) => h("i", { class: v != null && i <= v ? "on" : "" }))),
-      h("span", { class: "n" }, v ?? "–"));
-  });
-  out.push(h("div", { class: "card" }, h("div", { class: "score-hero" }, scoreRing(p.score, { big: true, veto: !!p.veto }),
-    h("div", { class: "grow stack" }, h("h3", {}, "ציון משוקלל לפי המודל"), h("p", { class: "small muted" }, `המשקל של כל קריטריון מופיע ליד השם, והמודל לומד אותו מתוצאות אמיתיות (גרסה ${SCHEMA.weights.version || 1}).`))),
-  h("div", { class: "card-body crit" }, rows)));
-  // automations
-  out.push(h("div", { class: "block" }, h("h4", {}, "אוטומציות למוצר הזה"), h("div", { class: "row-flex" }, PRODUCT_AUTOMATIONS.map((a) => h("button", { class: "btn sm", onclick: (e) => runOnRecord(a, p, e.currentTarget, ctx) }, icon(a.icon, "sm"), a.label)),
-    h("button", { class: "btn sm", onclick: () => researchPicker({ product: p.id, problem: p.problem }) }, icon("chart", "sm"), "מחקר נתונים"),
-    h("button", { class: "btn sm primary", onclick: () => openAssistant({ ctx: { type: "product", id: p.id } }) }, icon("spark", "sm"), "לשאול את העוזר"))));
-  // economics: the product's own cost, or the best supplier's landed cost when the product has none yet
-  out.push(econBlock(p, bestSupplier(rel.supplier || [])));
-  // the key facts
-  const facts = [];
-  if (p.main_risk) facts.push(h("div", { class: "fact wide" }, h("div", { class: "k" }, "הסיכון העיקרי"), h("div", { class: "v", dir: "auto" }, inline(p.main_risk))));
-  if (p.cheapest_test) facts.push(h("div", { class: "fact wide" }, h("div", { class: "k" }, "הבדיקה הזולה ביותר"), h("div", { class: "v", dir: "auto" }, inline(p.cheapest_test))));
-  if (p.problem) { const l = (rel.links || []).find((x) => x.field === "problem"); facts.push(h("div", { class: "fact wide" }, h("div", { class: "k" }, "הבעיה שהמוצר פותר"), h("div", { class: "v" }, h("a", { href: `#problem/${p.problem}`, onclick: (e) => { e.preventDefault(); openRecordById("problem", p.problem); } }, l ? l.title : p.problem)))); }
-  if (facts.length) out.push(h("div", { class: "facts" }, facts));
-  // the store (Shopify)
-  out.push(storeBlock(p, ctx));
-  // suppliers
-  out.push(supplierBlock(p, rel.supplier || []));
-  // competitors
-  out.push(await competitorBlock(p, ctx));
-  // research
-  if (p.evidence) out.push(h("div", { class: "block" }, h("h4", {}, "מחקר וראיות"), h("div", { class: "card" }, md(p.evidence))));
-  if (p.notes) out.push(h("div", { class: "block" }, h("h4", {}, "הערות"), h("div", { class: "card" }, md(p.notes))));
-  out.push(...factsAndTexts("product", p, shown));
-  out.push(await connections("product", p, rel));
-  return out;
-}
 // Shopify: one brand = one store. The product page writes drafts; publishing goes through an approval.
 async function shopifyCall(name, args, btn, busy) {
   const old = btn ? [...btn.childNodes] : null;
@@ -1201,7 +1249,7 @@ function pushResultSheet(p, r) {
   const list = (title, arr, cls) => (arr && arr.length ? h("div", { class: "block" }, h("h4", {}, title), h("div", { class: `banner ${cls}` }, icon("alert"), h("ul", {}, arr.map((x) => h("li", { dir: "auto" }, x))))) : null);
   const pv = r.preview || {};
   sheet({
-    kicker: [icon("store", "sm"), "Shopify", h("span", { class: "ltr" }, p.id)],
+    kicker: [icon("store", "sm"), "Shopify"],
     title: r.dry_run ? "תצוגה מקדימה לפני שליחה" : r.ok ? "נשלח לשופיפיי" : "לא נשלח",
     body: h("div", { class: "stack-lg" },
       r.ok && !r.dry_run ? h("div", { class: "banner info" }, icon("checkc"), h("p", {}, `${r.created ? "נוצר" : "עודכן"} בחנות ${r.shop}, סטטוס ${String(r.status || "").toLowerCase() === "draft" ? "טיוטה (לא גלוי ללקוחות)" : r.status}.`)) : null,
@@ -1237,68 +1285,90 @@ function brandActions(b, sh) {
 }
 function bestSupplier(rows) {
   const rank = (x) => ["chosen", "sample", "quoted", "contacted", "candidate"].indexOf(x.status);
-  return rows.filter((x) => x.unit_cost != null && rank(x) >= 0).sort((a, b) => rank(a) - rank(b) || (a.unit_cost + (a.shipping_il || 0)) - (b.unit_cost + (b.shipping_il || 0)))[0] || null;
+  // A part of a kit (the ear cover next to the vest) is never "the supplier" of the product.
+  return rows.filter((x) => x.role !== "part" && x.unit_cost != null && rank(x) >= 0).sort((a, b) => rank(a) - rank(b) || (a.unit_cost + (a.shipping_il || 0)) - (b.unit_cost + (b.shipping_il || 0)))[0] || null;
 }
+// Where the customer's money goes, line by line, down to what is left before ads; the professional terms are folded.
 function econBlock(p, sup) {
-  const box = h("div", { class: "econ" });
-  const source = h("p", { class: "xs faint" });
-  const cpaIn = h("input", { type: "number", inputmode: "decimal", min: 0, step: "any", placeholder: "60", "aria-label": "CPA משוער בש״ח" });
+  const box = h("div", { class: "mrows" });
+  const verdictEl = h("p", { class: "mverdict" });
+  const whatIf = h("b", { class: "num" });
+  const terms = h("details", { class: "mterms" });
+  const own = p.cost != null;
+  if (!p.price) return h("div", { class: "card pad" }, h("p", { class: "muted small" }, "עוד לא נקבע מחיר מכירה. לוחצים על העיפרון למעלה כדי להוסיף."));
+  if (!own && !sup) return h("div", { class: "banner" }, icon("alert"), h("p", {}, "עוד לא ידוע כמה המוצר והמשלוח לישראל עולים לנו, ולכן אי אפשר לחשב מה נשאר. כשיישמר ספק עם מחיר, החישוב יופיע כאן."));
+  const cost = own ? p.cost : sup.unit_cost, ship = own ? p.shipping_cost || 0 : sup.shipping_il || 0;
+  const one = (v) => `${nf.format(Math.round(v * 10) / 10)} ₪`;
+  const adIn = h("input", { type: "number", inputmode: "decimal", min: 0, step: "any", placeholder: "60", "aria-label": "כמה הפרסום עולה להזמנה, בשקלים" });
+  const row = (sign, k, v, cls) => h("div", { class: `mrow ${cls || ""}` }, h("span", { class: "k" }, k), h("b", { class: "num" }, sign ? `${sign} ${one(v)}` : one(v)));
   const calc = async () => {
-    if (!p.price) { box.replaceChildren(h("p", { class: "muted small" }, "חסר מחיר מכירה. ערוך את המוצר כדי לחשב.")); return; }
-    const cpa = cpaIn.value ? Number(cpaIn.value) : undefined;
-    const own = p.cost != null;
-    if (!own && !sup) { box.replaceChildren(h("div", { class: "banner" }, icon("alert"), h("p", {}, "חסרה עלות מוצר ומשלוח לישראל, ולכן אי אפשר לחשב רווח. ברגע שצייד הספקים ישמור ספק עם מחיר, החישוב יופיע כאן."))); return; }
-    const cost = own ? p.cost : sup.unit_cost, ship = own ? p.shipping_cost || 0 : sup.shipping_il || 0;
-    source.textContent = own ? "" : `לפי הספק "${sup.title}" (${label(sup.status)}). עלות המוצר עצמו עוד לא נקבעה.`;
+    const cpa = adIn.value ? Number(adIn.value) : undefined;
     try {
-      const e = await tool("unit_economics", { price: p.price || 0, cost, shipping_cost: ship, ...(cpa != null ? { cpa } : {}) });
-      const cell = (k, v, cls) => h("div", { class: `cell ${cls || ""}` }, h("div", { class: "k" }, k), h("div", { class: "v" }, v));
+      const e = await tool("unit_economics", { price: p.price, cost, shipping_cost: ship, ...(cpa != null ? { cpa } : {}) });
+      const left = e.gross_profit_before_ads;
       box.replaceChildren(
-        cell("מחיר מכירה", money(e.price_incl_vat)),
-        cell(own ? "עלות מוצר + משלוח" : "עלות לפי ספק", money(e.cogs)),
-        cell("רווח גולמי לפני פרסום", money(e.gross_profit_before_ads), "hl"),
-        cell("CPA מקסימלי בלי הפסד", money(e.break_even_cpa), "hl"),
-        cell("מרווח גולמי", e.gross_margin_pct == null ? "–" : `${fmt(e.gross_margin_pct)}%`),
-        cell("ROAS לאיזון", e.break_even_roas == null ? "–" : fmt(e.break_even_roas)),
-        cell("ימי משלוח", (own ? p.shipping_days : sup.shipping_days || p.shipping_days) ? fmt(own ? p.shipping_days : sup.shipping_days || p.shipping_days) : "–"),
-        e.profit_per_order_at_cpa != null ? cell("רווח להזמנה ב-CPA הזה", money(e.profit_per_order_at_cpa), e.profit_per_order_at_cpa < 0 ? "neg" : "hl") : cell("מע״מ ועמלות", money((e.price_incl_vat - e.price_net) + e.payment_fees)));
+        row("", "הלקוח משלם", e.price_incl_vat),
+        row("−", "מע״מ", e.price_incl_vat - e.price_net),
+        row("−", "עמלת סליקה", e.payment_fees),
+        row("−", own ? "המוצר מהספק" : "המוצר, לפי הספק הכי משתלם", cost),
+        row("−", "משלוח עד הלקוח", ship),
+        row("", left < 0 ? "מפסידים, עוד לפני פרסום" : "נשאר לנו לפני פרסום", Math.abs(left), `total ${left >= 60 ? "good" : left >= 30 ? "warn" : "bad"}`));
+      verdictEl.textContent = left > 0 ? `כדי להרוויח, הפרסום צריך לעלות פחות מ-${nis(left)} על כל הזמנה.` : "במחיר הזה אין ממה לשלם על פרסום. צריך מחיר גבוה יותר או ספק זול יותר.";
+      const pr = e.profit_per_order_at_cpa;
+      whatIf.textContent = pr == null ? "" : pr >= 0 ? `נשארים ${nis(pr)} רווח מכל הזמנה` : `מפסידים ${nis(-pr)} בכל הזמנה`;
+      whatIf.className = `num ${pr == null ? "" : pr >= 0 ? "good" : "bad"}`;
+      terms.replaceChildren(h("summary", { class: "small" }, "במונחים של מפרסמים"), h("ul", { class: "plain small" },
+        h("li", {}, termBtn("CPA"), ` מקסימלי בלי הפסד: ${one(e.break_even_cpa)}`),
+        e.break_even_roas == null ? null : h("li", {}, termBtn("ROAS"), ` שבו לא מרוויחים ולא מפסידים: ${fmt(e.break_even_roas)}`),
+        e.gross_margin_pct == null ? null : h("li", {}, `נשאר לפני פרסום, מתוך המחיר בלי מע״מ: ${fmt(e.gross_margin_pct)}%`)));
     } catch (x) { box.replaceChildren(h("p", { class: "err" }, x.message)); }
   };
-  let t; cpaIn.addEventListener("input", () => { clearTimeout(t); t = setTimeout(calc, 300); });
+  let t; adIn.addEventListener("input", () => { clearTimeout(t); t = setTimeout(calc, 300); });
   calc();
-  return h("div", { class: "block" }, h("h4", {}, "כלכלת יחידה"), h("div", { class: "card pad" }, box,
-    h("label", { class: "cpa-in" }, h("span", {}, "ומה אם כל מכירה עולה בפרסום"), cpaIn, h("span", {}, "₪?")), source));
+  return h("div", { class: "card pad stack" }, box, verdictEl,
+    h("label", { class: "cpa-in" }, h("span", {}, "ואם הפרסום עולה"), adIn, h("span", {}, "₪ להזמנה?"), whatIf), terms);
 }
-function supplierBlock(p, rows) {
-  const add = h("button", { class: "btn sm", onclick: () => { const sh = openRecord("supplier", null); setTimeout(() => { const sel = sh.el.querySelector("[name=product]"); if (sel) { const set = () => { sel.value = p.id; }; set(); setTimeout(set, 600); } }, 50); } }, icon("plus", "sm"), "ספק");
-  const hunt = h("button", { class: "btn sm primary", onclick: (e) => runOnRecord(PRODUCT_AUTOMATIONS[0], p, e.currentTarget) }, icon("factory", "sm"), "למצוא ספקים");
-  const rank = (x) => ["chosen", "sample", "quoted", "contacted", "candidate", "rejected"].indexOf(x.status);
-  const list = rows.slice().sort((a, b) => rank(a) - rank(b)).map((x) => {
-    const landed = x.unit_cost != null ? (x.unit_cost || 0) + (x.shipping_il || 0) : null;
-    return h("a", { class: "rec-row", href: `#supplier/${x.id}`, onclick: (e) => { e.preventDefault(); openRecordById("supplier", x.id); } },
-      h("span", { class: "avatar" }, icon("factory")),
-      h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, x.title),
-        h("div", { class: "meta" }, x.status ? pill(x.status) : null, x.kind ? h("span", { class: "tag" }, label(x.kind)) : null, x.platform ? h("span", { class: "tag", dir: "auto" }, x.platform) : null,
-          x.moq ? h("span", { class: "tag" }, `מינימום ${fmt(x.moq)}`) : null, x.rating ? h("span", { class: "tag" }, `★ ${fmt(x.rating)}`) : null,
-          x.contact || x.contact_channel ? h("span", { class: "tag" }, icon("user", "sm"), h("span", { dir: "auto" }, [x.contact, x.contact_channel].filter(Boolean).join(" · ").slice(0, 40))) : null)),
-      h("div", { class: "stats" }, landed != null ? h("div", { class: "stat" }, h("div", { class: "v" }, money(landed)), h("div", { class: "k" }, "עד הבית")) : null, x.shipping_days ? h("div", { class: "stat" }, h("div", { class: "v" }, fmt(x.shipping_days)), h("div", { class: "k" }, "ימים")) : null));
-  });
-  return h("div", { class: "block" }, h("div", { class: "row-flex" }, h("h4", { class: "grow" }, `ספקים${rows.length ? ` (${rows.length})` : ""}`), add, hunt),
-    rows.length ? h("div", { class: "rows" }, list) : h("div", { class: "card empty" }, icon("factory"), h("b", {}, "עוד אין ספקים שמורים"),
-      p.supplier_url ? h("p", { class: "small" }, "קישור ספק קיים: ", h("a", { href: p.supplier_url, target: "_blank", rel: "noopener noreferrer", class: "ltr" }, (() => { try { return new URL(p.supplier_url).hostname; } catch { return p.supplier_url; } })())) : null,
-      h("p", { class: "small" }, "צייד הספקים מחפש מפעלים, סוכני רכש, 1688, פלטפורמות דרופשיפינג וסיטונאים בישראל, ושומר כל ספק כאן עם מחיר עד הבית ואיש קשר עסקי.")));
+
+// A supplier in full: the picture, what it costs until it is at the customer's door, how long it takes, and why it was
+// turned down if it was.
+async function supplierView(x, shown, ctx) {
+  ["short_name", "product", "platform", "url", "unit_cost", "shipping_il", "shipping_days", "moq", "rating", "images"].forEach((k) => shown.add(k));
+  const k = (t, v, hint) => h("div", { class: "kpi" }, h("div", { class: "k" }, t), h("div", { class: `v ${v ? "" : "zero"}` }, v || "לא ידוע"), hint ? h("div", { class: "h" }, hint) : null);
+  const landed = landedOf(x);
+  const why = x.status === "rejected" ? rejectReason(x) : "";
+  return [
+    why ? h("div", { class: "banner bad" }, icon("x"), h("p", { dir: "auto" }, h("b", {}, "למה נדחה: "), why)) : null,
+    supplierImagesBlock(x, ctx),
+    h("div", { class: "kpis" },
+      k("עולה לנו עד הלקוח", landed != null ? money(landed) : "", landed != null ? `מוצר ${money(x.unit_cost)} + משלוח ${x.shipping_il != null ? money(x.shipping_il) : "לא ידוע"}` : null),
+      k("מגיע ללקוח", daysText(x.shipping_days)),
+      k("הזמנה מינימלית", x.moq === 1 ? "יחידה אחת" : x.moq ? `${fmt(x.moq)} יחידות` : "", x.moq > 1 ? "לא מתאים לנו: מזמינים אחת-אחת" : null),
+      k("דירוג", x.rating ? `${fmt(x.rating)} מתוך 5` : "")),
+    h("div", { class: "row-flex" }, x.product ? h("span", { class: "small" }, "עבור: ", refLink("product", x.product)) : null, x.platform ? h("span", { class: "small muted" }, `דרך ${x.platform}`) : null,
+      h("span", { class: "grow" }), x.url ? extLink(x.url, "לדף אצל הספק", "btn sm") : null),
+    x.name && supName(x) !== x.name ? h("p", { class: "xs faint", dir: "auto" }, `השם המלא אצל הספק: ${x.name}`) : null,
+  ];
 }
+// Why a supplier was turned down: the reason after "נפסל:" in its notes, else the first line of the notes.
+function rejectReason(x) {
+  const n = human(x.notes || "");
+  const m = /(?:נפסל|נדחה|פסול)[^:\n]{0,40}:\s*([^\n]+)/.exec(n);
+  const t = (m ? m[1] : n.split("\n")[0]).replace(/\((?:החלטת|כלל) הבעלים[^)]*\)/g, "").replace(/כלל הבעלים,\s*/g, "").replace(/\bMOQ\b/g, "מינימום הזמנה").replace(/\s+([.,])/g, "$1").trim();
+  const first = /^(.{12,}?[^\d])\.(?:\s|$)/.exec(t);
+  return clip(first ? first[1] : t, 140) || "בלי סיבה כתובה";
+}
+
 async function runOnRecord(a, rec, btn, ctx) {
   const agent = (await get("list", { type: "agent" })).records.find((x) => x.name === a.agent);
   if (!agent) { toast(`הסוכן "${a.agent}" לא מותקן. אפשר להתקין אותו במסך הסוכנים.`, { bad: true }); return; }
   if (!SCHEMA.integrations.anthropic) { toast("הסוכנים כבויים: חסר מפתח Claude API.", { bad: true }); return; }
   const old = [...btn.childNodes];
   btn.disabled = true; btn.replaceChildren(h("span", { class: "spin" }), `${a.label}… (כמה דקות)`);
-  toast(`${a.agent} התחיל לעבוד על ${rec.id}. אפשר להמשיך לעבוד, התוצאה תופיע כאן.`);
+  toast(`${a.agent} התחיל לעבוד על "${clip(nameOf(rec.id), 40)}". אפשר להמשיך, התוצאה תופיע כאן.`);
   try {
     const run = await tool("run_agent", { agent: agent.id, note: a.note(rec) });
     if (run.skipped) toast(run.reason, { bad: true });
-    else toast(run.status === "done" ? `${a.agent} סיים.` : `${a.agent}: ${run.status}`, { action: { label: "לסיכום", run: () => openRecordById("run", run.id) }, ms: 9000, bad: run.status !== "done" });
+    else toast(run.status === "done" ? `${a.agent} סיים.` : `${a.agent}: ${label(runStatus(run.status))}`, { action: { label: "לסיכום", run: () => openRecordById("run", run.id) }, ms: 9000, bad: run.status !== "done" });
     if (ctx && ctx.refresh) ctx.refresh();
   } catch (x) { toast(x.message, { bad: true }); }
   btn.disabled = false; btn.replaceChildren(...old);
@@ -2099,8 +2169,8 @@ function competitorListHead(records) {
   const changed = records.filter((r) => r.changes && !/^אין שינוי/.test(r.changes) && r.last_checked && Date.now() - Date.parse(r.last_checked) < 8 * DAY).length;
   return h("div", { class: "card pad stack" },
     h("div", { class: "kpis" },
-      h("div", { class: "kpi" }, h("div", { class: "k" }, "ישירים"), h("div", { class: `v ${direct ? "" : "zero"}` }, fmt(direct))),
-      h("div", { class: "kpi" }, h("div", { class: "k" }, "נבדקו השבוע"), h("div", { class: "v" }, `${checked}/${records.length}`)),
+      h("div", { class: "kpi" }, h("div", { class: "k" }, "מתחרים ישירים"), h("div", { class: `v ${direct ? "" : "zero"}` }, fmt(direct))),
+      h("div", { class: "kpi" }, h("div", { class: "k" }, "נבדקו השבוע"), h("div", { class: "v" }, `${checked} מתוך ${records.length}`)),
       h("div", { class: "kpi" }, h("div", { class: "k" }, "עם שינוי השבוע"), h("div", { class: `v ${changed ? "" : "zero"}` }, fmt(changed)))),
     h("p", { class: "small muted" }, "כל מתחרה נבדק לבד פעם בשבוע: כמה מוצרים יש לו, מה רלוונטי לנו, טווח המחירים, מוצרים חדשים ושינויי מחיר. סוכן \"חוקר מתחרים\" מוצא מתחרים חדשים בישראל ובעולם בכל יום שני. ההשוואה לכל מוצר נמצאת בדף המוצר."));
 }
@@ -2112,23 +2182,24 @@ async function competitorBlock(p, ctx) {
   if (!cmp || !cmp.competitors.length) return h("div", { class: "block" }, head, h("div", { class: "card empty" }, icon("eye"), h("b", {}, "עוד אין מתחרים מקושרים"), h("p", { class: "small" }, "חוקר המתחרים מחפש בישראל ובעולם, שומר כל מתחרה עם המחירים וההצעות שלו, ובודק אותו כל שבוע.")));
   const cell = (v) => (v === "yes" || v === "free" || v === "interactive" ? h("span", { class: "pill good" }, label(v)) : v === "no" || v === "none" ? h("span", { class: "pill bad" }, v === "none" ? "אין" : label(v)) : v && v !== "unknown" ? h("span", { dir: "auto" }, label(v)) : h("span", { class: "faint" }, "?"));
   const rows = [cmp.ours, ...cmp.competitors];
+  const flags = FLAG_FIELDS.filter(([k]) => cmp.competitors.some((r) => r[k] && r[k] !== "unknown")); // a column of question marks says nothing
   const m = cmp.market;
   const marketCard = m ? h("div", { class: `card pad market s${m.score}` },
-    h("div", { class: "row-flex" }, h("span", { class: `market-score s${m.score}` }, `${m.score}/5`), h("div", { class: "grow" }, h("b", {}, `תחרות: ${m.label}`), h("div", { class: "xs muted" }, "ביקוש מוכח עם מעט מוכרים = גבוה. אין הוכחה, או שוק צפוף ומלחמת מחירים = נמוך. נכנס לציון המשוקלל ומתעדכן אחרי כל בדיקה.")),
-      m.market_orders != null ? h("div", { class: "kpi" }, h("div", { class: "k" }, "הישירים מוכרים (הערכה)"), h("div", { class: "v" }, `~${fmt(m.market_orders)}/חודש`)) : null),
+    h("div", { class: "row-flex" }, h("span", { class: `market-score s${m.score}` }, compWord(m.score)), h("div", { class: "grow" }, h("b", {}, m.label), h("div", { class: "xs muted" }, "נוחה: יש ביקוש מוכח ומעט מוכרים. קשה: אין הוכחה שקונים, או שוק צפוף עם מלחמת מחירים. מתעדכן אחרי כל בדיקה.")),
+      m.market_orders != null ? h("div", { class: "kpi" }, h("div", { class: "k" }, "הזמנות בחודש אצל המתחרים הישירים (הערכה)"), h("div", { class: "v" }, m.market_orders ? `כ-${fmt(m.market_orders)}` : "לא זוהו")) : null),
     h("ul", { class: "plain small" }, m.why.map((x) => h("li", {}, x)))) : null;
   const table = h("div", { class: "tbl" }, h("table", {},
-    h("thead", {}, h("tr", {}, ["", "מחיר", "משלוח חינם מעל", ...FLAG_FIELDS.map(([, l]) => l), "מודעות", "הזמנות בחודש (הערכה)", "נבדק"].map((x) => h("th", {}, x)))),
+    h("thead", {}, h("tr", {}, ["", "מחיר", "משלוח חינם מעל", ...flags.map(([, l]) => l), "מודעות", "הזמנות בחודש (הערכה)", "נבדק"].map((x) => h("th", {}, x)))),
     h("tbody", {}, rows.map((r) => h("tr", { class: r.us ? "us" : "" },
-      h("td", {}, r.us ? h("b", {}, "אנחנו") : h("a", { href: `#competitor/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("competitor", r.id); } }, r.name), r.us ? null : h("div", { class: "xs faint" }, [label(r.market), r.threat ? `איום ${r.threat}/5` : null].filter(Boolean).join(" · "))),
+      h("td", {}, r.us ? h("b", {}, "אנחנו") : h("a", { href: `#competitor/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("competitor", r.id); } }, r.name), r.us ? null : h("div", { class: "xs faint" }, [label(r.market), r.threat ? `איום ${levelWord(r.threat)}` : null].filter(Boolean).join(" · "))),
       h("td", { class: "num" }, r.us ? money(r.price_min) : range(r.price_min, r.price_max)),
       h("td", { class: "num" }, r.free_shipping_over != null ? money(r.free_shipping_over) : h("span", { class: "faint" }, "?")),
-      ...FLAG_FIELDS.map(([k]) => h("td", {}, r.us && k === "size_exchange" && r.size_exchange ? h("span", { class: "small", dir: "auto" }, String(r.size_exchange).slice(0, 40)) : cell(r[k]))),
+      ...flags.map(([k]) => h("td", {}, r.us && k === "size_exchange" && r.size_exchange ? h("span", { class: "small", dir: "auto" }, String(r.size_exchange).slice(0, 40)) : cell(r[k]))),
       h("td", { class: "num" }, r.us ? "" : r.ads_active != null ? `${fmt(r.ads_active)}${r.ads_longest_days != null ? ` · ותיקה ${fmt(r.ads_longest_days)} ימים` : r.ads_since ? ` · מ-${shortDate(r.ads_since)}` : ""}` : h("span", { class: "faint" }, "?")),
-      h("td", { class: "num" }, r.us ? "" : r.est_orders_month != null ? `~${fmt(r.est_orders_month)}` : h("span", { class: "faint" }, "?")),
+      h("td", { class: "num" }, r.us ? "" : r.est_orders_month != null ? (r.est_orders_month ? `כ-${fmt(r.est_orders_month)}` : "לא זוהו") : h("span", { class: "faint" }, "?")),
       h("td", { class: "xs" }, r.us ? "" : r.last_checked ? ago(r.last_checked) : h("span", { class: "faint" }, "עוד לא")))))));
   return h("div", { class: "block" }, head, marketCard,
-    cmp.insights.length ? h("div", { class: "banner info" }, icon("bulb"), h("ul", { class: "plain" }, cmp.insights.map((x) => h("li", {}, x)))) : null, table);
+    cmp.insights.length ? h("div", { class: "banner info" }, icon("bulb"), h("ul", { class: "plain" }, cmp.insights.map((x) => h("li", {}, x)))) : null, table, h("p", { class: "xs faint" }, "סימן שאלה: עוד לא ידוע."));
 }
 async function competitorView(c, shown, ctx) {
   ["url", "market", "kind", "threat", "price_min", "price_median", "price_max", "focus_count", "products_count", "platform", "last_checked", "check_status", "changes", "history", "ad_library_url", ...FLAG_FIELDS.map(([k]) => k), "free_shipping_over"].forEach((k) => shown.add(k));
@@ -2140,31 +2211,32 @@ async function competitorView(c, shown, ctx) {
   out.push(h("div", { class: "row-flex" }, checkBtn, site, ads));
   const k = (t, v) => h("div", { class: "kpi" }, h("div", { class: "k" }, t), h("div", { class: "v" }, v));
   out.push(h("div", { class: "kpis" },
-    k("מחירים רלוונטיים", range(c.price_min, c.price_max)),
-    k("חציון", c.price_median != null ? money(c.price_median) : "–"),
-    k("רלוונטיים / באתר", c.products_count != null ? `${fmt(c.focus_count ?? 0)} / ${fmt(c.products_count)}` : "–"),
-    k("איום", c.threat ? `${c.threat}/5` : "–")));
+    k("מחירים של מוצרים כמו שלנו", range(c.price_min, c.price_max)),
+    k("מחיר אמצעי", c.price_median != null ? money(c.price_median) : "–"),
+    k("מוצרים כמו שלנו", c.products_count != null ? `${fmt(c.focus_count ?? 0)} מתוך ${fmt(c.products_count)}` : "–"),
+    k("איום עלינו", levelWord(c.threat))));
   out.push(h("div", { class: "row-flex wrap" }, FLAG_FIELDS.map(([f, l]) => h("span", { class: `tag ${c[f] === "yes" || c[f] === "free" || c[f] === "interactive" ? "good" : ""}` }, `${l}: ${label(c[f] || "unknown")}`)),
     c.free_shipping_over != null ? h("span", { class: "tag" }, `משלוח חינם מעל ${money(c.free_shipping_over)}`) : null));
   ["visits_checked", "ads_active", "ads_since", "ads_formats", "ads_angles", "ads_longest_days", "ads_new_30d", "ads_checked", "ads_history", "intel_status", "fb_page", "traffic_visits", "traffic_source", "traffic_rank", "followers", "est_orders_month", "est_revenue_month", "sales_signals", "reviews_count", "store_reviews"].forEach((f) => shown.add(f));
   const intelK = [
-    k("הזמנות בחודש (הערכה)", c.est_orders_month != null ? `~${fmt(c.est_orders_month)}` : "–"),
-    k("מכירות בחודש (הערכה)", c.est_revenue_month != null ? `~${money(c.est_revenue_month)}` : "–"),
+    k("הזמנות בחודש (הערכה)", c.est_orders_month != null ? (c.est_orders_month ? `כ-${fmt(c.est_orders_month)}` : "לא זוהו") : "–"),
+    k("הכנסות בחודש (הערכה)", c.est_revenue_month ? `כ-${nis(c.est_revenue_month)}` : "–"),
     k("מודעות פעילות", c.ads_active != null ? fmt(c.ads_active) : "–"),
-    k("הוותיקה רצה", c.ads_longest_days != null ? `${fmt(c.ads_longest_days)} ימים` : "–"),
-    k("חדשות ב-30 יום", c.ads_new_30d != null ? fmt(c.ads_new_30d) : "–"),
-    k("ביקורות (רלוונטיים / בחנות)", c.reviews_count != null || c.store_reviews != null ? `${c.reviews_count != null ? fmt(c.reviews_count) : "–"} / ${c.store_reviews != null ? fmt(c.store_reviews) : "–"}` : "–"),
+    k("המודעה הוותיקה באוויר", c.ads_longest_days != null ? `${fmt(c.ads_longest_days)} ימים` : "–"),
+    k("מודעות חדשות החודש", c.ads_new_30d != null ? fmt(c.ads_new_30d) : "–"),
+    k("ביקורות על מוצרים כמו שלנו", c.reviews_count != null ? fmt(c.reviews_count) : "–"),
+    k("ביקורות על החנות", c.store_reviews != null ? fmt(c.store_reviews) : "–"),
     k("ביקורים בחודש", c.traffic_visits != null ? fmt(c.traffic_visits) : "–"),
-    k("דירוג תנועה", c.traffic_rank || "–"),
+    k("מקום בעולם לפי ביקורים", c.traffic_rank || "–"),
   ];
-  out.push(h("div", { class: "block" }, h("h4", {}, "מודיעין: מכירות, מודעות ותנועה"), h("div", { class: "kpis" }, intelK),
+  out.push(h("div", { class: "block" }, h("h4", {}, "מכירות, מודעות וביקורים"), h("div", { class: "kpis" }, intelK),
     c.sales_signals ? h("div", { class: "card" }, md(c.sales_signals)) : null,
-    c.ads_formats || c.ads_angles ? h("p", { class: "small" }, [c.ads_formats ? `פורמטים: ${c.ads_formats}` : null, c.ads_angles ? `סוגי הוק: ${c.ads_angles}` : null].filter(Boolean).join(" · ")) : null,
+    c.ads_formats || c.ads_angles ? h("p", { class: "small" }, [c.ads_formats ? `פורמטים: ${c.ads_formats}` : null, c.ads_angles ? `סוגי פתיחה: ${c.ads_angles}` : null].filter(Boolean).join(" · ")) : null,
     h("p", { class: "xs faint" }, [c.intel_status || (c.ads_checked ? `מודעות נבדקו ${ago(c.ads_checked)}` : "המודעות עוד לא נבדקו"), c.traffic_source ? `ביקורים: ${c.traffic_source}` : null, c.followers != null ? `${fmt(c.followers)} עוקבים` : null].filter(Boolean).join(" · "))));
   if (c.changes) out.push(h("div", { class: "block" }, h("h4", {}, `מה השתנה${c.last_checked ? ` · ${ago(c.last_checked)}` : ""}`), h("div", { class: "card" }, md(c.changes)), c.check_status ? h("p", { class: "xs faint" }, c.check_status) : null));
   const hist = Array.isArray(c.history) ? c.history : [];
   if (hist.length > 1) out.push(h("div", { class: "block" }, h("h4", {}, "היסטוריה"), h("div", { class: "tbl" }, h("table", {},
-    h("thead", {}, h("tr", {}, ["תאריך", "באתר", "רלוונטיים", "מינ׳", "חציון", "מקס׳", "חדשים", "שינויי מחיר"].map((x) => h("th", {}, x)))),
+    h("thead", {}, h("tr", {}, ["תאריך", "מוצרים באתר", "כמו שלנו", "הזול", "האמצעי", "היקר", "חדשים", "שינויי מחיר"].map((x) => h("th", {}, x)))),
     h("tbody", {}, hist.map((e) => h("tr", {}, [shortDate(e.at), fmt(e.total), fmt(e.focus), money(e.min), money(e.median), money(e.max), fmt(e.new), fmt(e.moves)].map((x) => h("td", { class: "num" }, x)))))))));
   return out;
 }
@@ -2173,7 +2245,7 @@ async function competitorView(c, shown, ctx) {
 function phaseProgress(p) {
   const t = p.tasks;
   return h("div", { class: "phase-progress" }, h("progress", { max: String(Math.max(1, t.total)), value: String(t.done), "aria-label": `${t.done} מתוך ${t.total} משימות` }),
-    h("span", { class: "xs muted" }, `${t.done}/${t.total} משימות${t.late ? ` · ${t.late} באיחור` : ""}${t.waiting ? ` · ${t.waiting} ממתינות` : ""}`));
+    h("span", { class: "xs muted" }, `${t.done} מתוך ${t.total} משימות${t.late ? ` · ${t.late} באיחור` : ""}${t.waiting ? ` · ${t.waiting} ממתינות` : ""}`));
 }
 const dRange = (p) => `${new Date(p.start).toLocaleDateString("he-IL", { day: "numeric", month: "numeric" })} עד ${new Date(p.end).toLocaleDateString("he-IL", { day: "numeric", month: "numeric", year: "2-digit" })}`;
 function phaseCard(p, open) {
@@ -2184,9 +2256,9 @@ function phaseCard(p, open) {
     h("div", { class: "phase-cols" },
       h("div", { class: "phase-col auto" }, h("h4", {}, icon("bot", "sm"), "רץ לבד"), h("ul", { class: "plain" }, p.auto.map((x) => h("li", {}, x))), h("div", { class: "row-flex wrap" }, agents)),
       h("div", { class: "phase-col you" }, h("h4", {}, icon("user", "sm"), "עליך"), h("ul", { class: "plain" }, p.owner.map((x) => h("li", {}, x))),
-        p.waiting_on_you.length ? h("div", { class: "stack" }, h("div", { class: "xs muted" }, "מוכן לך עכשיו:"), p.waiting_on_you.map((a) => h("a", { class: "small", href: `#action/${a.id}`, onclick: (e) => { e.preventDefault(); openRecordById("action", a.id); } }, `${a.title}${a.minutes ? ` (${a.minutes} דק׳)` : ""}`))) : null)),
+        p.waiting_on_you.length ? h("div", { class: "stack" }, h("div", { class: "xs muted" }, "מוכן לך עכשיו:"), p.waiting_on_you.map((a) => h("a", { class: "small", href: `#action/${a.id}`, onclick: (e) => { e.preventDefault(); openRecordById("action", a.id); } }, `${human(a.title)}${a.minutes ? ` (${a.minutes} דק׳)` : ""}`))) : null)),
     p.open.length ? h("details", { open: open && p.status !== "done" ? "" : null }, h("summary", {}, `משימות פתוחות (${p.open.length})`), h("div", { class: "stack" }, p.open.map((t) => taskLine(t, () => route({ quiet: true }))))) : null,
-    p.milestone ? h("p", { class: "small muted", dir: "auto" }, h("b", {}, "קריטריון לסיום: "), h("a", { href: `#task/${p.milestone.id}`, onclick: (e) => { e.preventDefault(); openRecordById("task", p.milestone.id); } }, p.milestone.title), p.milestone.notes ? ` · ${String(p.milestone.notes).split("\n")[0].replace(/^קריטריון:\s*/, "")}` : "") : null);
+    p.milestone ? h("p", { class: "small muted", dir: "auto" }, h("b", {}, "קריטריון לסיום: "), h("a", { href: `#task/${p.milestone.id}`, onclick: (e) => { e.preventDefault(); openRecordById("task", p.milestone.id); } }, human(p.milestone.title)), p.milestone.notes ? ` · ${String(p.milestone.notes).split("\n")[0].replace(/^קריטריון:\s*/, "")}` : "") : null);
   return h("div", { class: `card phase ${p.status}`, id: `phase-${p.key}` },
     h("div", { class: "card-head" }, h("span", { class: "phase-n" }, String(p.n)), h("div", { class: "grow" }, h("h3", {}, p.name), h("div", { class: "xs muted" }, dRange(p))), pill(p.status)),
     body);
@@ -2233,8 +2305,8 @@ async function viewInbox() {
   const row = (x) => {
     const el = h("a", { class: `notif k-${x.kind} ${x.read ? "" : "unread"}`, href: (x.url || "#inbox").replace(/^\//, ""), onclick: (e) => { e.preventDefault(); open(x, el); } },
       h("span", { class: "avatar" }, icon(KIND_ICON[x.kind] || "bell")),
-      h("div", { class: "grow" }, h("div", { class: "row-flex top" }, h("b", { dir: "auto", class: "grow" }, x.title), h("span", { class: "xs faint when" }, ago(x.at))),
-        x.body ? h("div", { class: "small muted body", dir: "auto" }, x.body) : null,
+      h("div", { class: "grow" }, h("div", { class: "row-flex top" }, h("b", { dir: "auto", class: "grow" }, human(x.title)), h("span", { class: "xs faint when" }, ago(x.at))),
+        x.body ? h("div", { class: "small muted body", dir: "auto" }, human(x.body)) : null,
         h("div", { class: "xs faint" }, KIND_SHORT[x.kind] || "")),
       h("span", { class: "dot", "aria-label": x.read ? "" : "לא נקרא" }));
     // Swipe sideways to mark read / unread.
@@ -2308,7 +2380,7 @@ async function notifPrefsSheet() {
 }
 
 // ---------- the team (admins) ----------
-const ROLE_NOTE = { admin: "כל ההרשאות, כמו הבעלים: אישורים, מחיקה, סוכנים, חיבורי Claude וניהול משתמשים.", member: "עובד/ת בכל המסכים, עם העוזר ועם Claude. לא מחליט/ה על אישורים, לא מוחק/ת, לא מתקין/ה סוכנים ולא מנהל/ת משתמשים." };
+const ROLE_NOTE = { admin: "כל ההרשאות, כמו הבעלים: אישורים, מחיקה, סוכנים, חיבורי Claude וניהול משתמשים.", member: "עבודה בכל המסכים, עם העוזר ועם Claude. בלי החלטה על אישורים, בלי מחיקה, בלי התקנת סוכנים ובלי ניהול משתמשים." };
 function roleSeg(cur, disabled) {
   const seg = h("div", { class: "seg", role: "radiogroup", "aria-label": "תפקיד" }, Object.entries(SCHEMA.roles).map(([k, t]) => h("label", {}, h("input", { type: "radio", name: "role", value: k, checked: cur === k, disabled }), h("span", {}, t))));
   const note = h("p", { class: "xs muted" }, ROLE_NOTE[cur] || "");
@@ -2360,19 +2432,19 @@ async function viewUsers() {
   const row = (u) => h("div", { class: "card user-row" },
     h("div", { class: "avatar" }, firstName(u.name).slice(0, 1)),
     h("div", { class: "grow" },
-      h("div", { class: "row-flex" }, h("b", { dir: "auto" }, u.name), u.id === ME.id ? h("span", { class: "tag" }, "את/ה") : null, status(u)),
+      h("div", { class: "row-flex" }, h("b", { dir: "auto" }, u.name), u.id === ME.id ? h("span", { class: "tag" }, "זה החשבון שלך") : null, u.owner ? null : status(u)),
       h("div", { class: "xs muted" }, u.owner ? "בעלים · מנהל" : SCHEMA.roles[u.role], u.email ? [" · ", h("span", { class: "ltr" }, u.email)] : null, u.last_seen ? ` · נראה ${ago(u.last_seen)}` : u.owner ? "" : " · עוד לא נכנס")),
     h("div", { class: "row-flex" },
       h("button", { class: "btn sm", onclick: () => userSheet(u) }, icon("edit", "sm"), "עריכה"),
-      u.owner ? null : h("button", { class: "btn sm", title: "קישור חדש לבחירת סיסמה", onclick: async () => { if (u.has_password && !(await confirmDialog("קישור כניסה חדש?", `${u.name} יבחר/תבחר סיסמה חדשה דרכו. עד אז הסיסמה הנוכחית עדיין עובדת.`, "יצירת קישור"))) return; try { const r = await post({ op: "user_reinvite", id: u.id }); route(); linkSheet(r.user, r.link, false); } catch (x) { toast(x.message, { bad: true }); } } }, icon("link", "sm"), u.has_password ? "איפוס סיסמה" : "קישור הזמנה"),
-      u.owner || u.id === ME.id ? null : h("button", { class: "btn sm ghost danger", "aria-label": `הסרת ${u.name}`, onclick: async () => { if (!(await confirmDialog(`להסיר את ${u.name}?`, "הכניסה שלו/ה וחיבורי Claude שלו/ה נסגרים מיד. מה שעשה/תה במערכת נשאר.", "הסרה", true))) return; try { await post({ op: "user_remove", id: u.id }); toast(`${u.name} הוסר/ה`); route(); } catch (x) { toast(x.message, { bad: true }); } } }, icon("trash", "sm"))));
+      u.owner ? null : h("button", { class: "btn sm", title: "קישור חדש לבחירת סיסמה", onclick: async () => { if (u.has_password && !(await confirmDialog("קישור כניסה חדש?", `דרך הקישור בוחרים סיסמה חדשה ל${u.name}. עד אז הסיסמה הנוכחית עדיין עובדת.`, "יצירת קישור"))) return; try { const r = await post({ op: "user_reinvite", id: u.id }); route(); linkSheet(r.user, r.link, false); } catch (x) { toast(x.message, { bad: true }); } } }, icon("link", "sm"), u.has_password ? "איפוס סיסמה" : "קישור הזמנה"),
+      u.owner || u.id === ME.id ? null : h("button", { class: "btn sm ghost danger", "aria-label": `הסרת ${u.name}`, onclick: async () => { if (!(await confirmDialog(`להסיר את ${u.name}?`, "הכניסה וחיבורי Claude נסגרים מיד. כל מה שנעשה במערכת נשאר.", "הסרה", true))) return; try { await post({ op: "user_remove", id: u.id }); toast(`${u.name} כבר לא ברשימה`); route(); } catch (x) { toast(x.message, { bad: true }); } } }, icon("trash", "sm"))));
   return [
     h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "משתמשים"), h("div", { class: "sub" }, `${users.length} אנשים · ${users.filter((u) => u.owner || u.role === "admin").length} מנהלים`)),
       h("button", { class: "btn primary", onclick: () => userSheet(null) }, icon("plus", "sm"), "הוספת משתמש")),
     h("div", { class: "stack" }, users.map(row)),
     h("div", { class: "card pad stack" }, h("b", {}, "איך מצטרפים"), h("ol", { class: "small" },
       h("li", {}, "מוסיפים משתמש ובוחרים תפקיד."),
-      h("li", {}, "שולחים לו/ה את הקישור שנוצר (וואטסאפ, מייל)."),
+      h("li", {}, "שולחים את הקישור שנוצר (וואטסאפ, מייל)."),
       h("li", {}, "בקישור בוחרים אימייל וסיסמה, ומשם נכנסים כרגיל. שכחו סיסמה? \"איפוס סיסמה\" יוצר קישור חדש.")),
       h("p", { class: "xs muted" }, Object.entries(SCHEMA.roles).map(([k, t]) => `${t}: ${ROLE_NOTE[k]}`).join(" "))),
   ];
@@ -2429,14 +2501,14 @@ async function viewSettings() {
         !ME.admin ? null : Object.keys(SCHEMA.grants).length ? h("ul", { class: "svc" }, Object.entries(SCHEMA.grants).map(([g, x]) => h("li", {}, icon("link"), h("div", { class: "grow small" }, `${SCHEMA.people[x.u || "owner"] || ""} · חובר ${stamp(new Date(x.created).toISOString())}, רוענן ${ago(new Date(x.refreshed).toISOString())}`), h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDialog("לנתק את החיבור?", "Claude לא יוכל לגשת עד שתחבר מחדש.", "לנתק", true))) return; await post({ op: "disconnect", grant: g }); boot("settings"); } }, "ניתוק")))) : h("p", { class: "small muted" }, "אין חיבורים פעילים."))),
       collector,
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("link"), h("h3", {}, "שירותים")), h("div", { class: "card-body" }, h("ul", { class: "svc" },
-        st(i.store, "מסד נתונים", "מחברים Upstash מ-Vercel Marketplace. בלי זה הנתונים לא נשמרים."),
-        st(i.anthropic, "Claude API לסוכנים ולעוזר", "ANTHROPIC_API_KEY"),
-        st(i.apify, "Apify למחקר", "APIFY_TOKEN. בלי זה מחקר Google Trends, Meta ו-TikTok עובר לגיבוי."),
-        st(i.shopify_app, "Shopify (אפליקציית Store HQ)", "SHOPIFY_CLIENT_ID + SHOPIFY_CLIENT_SECRET מאפליקציה ב-Shopify Dev Dashboard. הצעדים: בדף המותג ← \"מה צריך כדי לפתוח חנות\"."),
-        st(i.shopify_webhooks, "Shopify webhooks להזמנות", "נרשמים לבד כשחנות מתחברת"),
-        st(i.cron_secret, "תזמון סוכנים", "CRON_SECRET")))),
+        st(i.store, "מסד נתונים", "שומר את כל הרשומות. לחיבור: Upstash מתוך Vercel Marketplace."),
+        st(i.anthropic, "Claude לסוכנים ולעוזר", "מפעיל את העוזר ואת הסוכנים. לחיבור: מפתח ANTHROPIC_API_KEY ב-Vercel."),
+        st(i.apify, "Apify למחקר", "אוסף נתוני Google Trends, Meta ו-TikTok. בלי זה המחקר עובר לגיבוי. לחיבור: מפתח APIFY_TOKEN ב-Vercel."),
+        st(i.shopify_app, "Shopify (אפליקציית Store HQ)", "מעביר מוצרים ודפים לחנות. הצעדים לחיבור: בדף המותג ← \"מה צריך כדי לפתוח חנות\"."),
+        st(i.shopify_webhooks, "עדכון הזמנות מ-Shopify", "מתחבר לבד כשחנות מתחברת."),
+        st(i.cron_secret, "השעון של הסוכנים", "מפעיל את הבדיקות הקבועות. לחיבור: סוד CRON_SECRET ב-Vercel.")))),
       h("div", { class: "card" }, h("div", { class: "card-head" }, icon("target"), h("h3", {}, `מודל ניקוד המוצרים · גרסה ${w.version || 1}`)), h("div", { class: "card-body stack" },
-        h("div", { class: "crit" }, Object.entries(w.values).sort((a, b) => b[1] - a[1]).map(([k, v]) => h("div", { class: "crit-row" }, h("div", {}, crit[k].label.replace("ציון: ", "")), h("div", { class: "pips" }, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => h("i", { class: n <= Math.round(v * 20) ? "on" : "" }))), h("span", { class: "n" }, `${Math.round(v * 100)}%`)))),
+        h("div", { class: "crit" }, Object.entries(w.values).sort((a, b) => b[1] - a[1]).map(([k, v]) => h("div", { class: "crit-row" }, h("div", {}, critName(k)), h("div", { class: "pips" }, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => h("i", { class: n <= Math.round(v * 20) ? "on" : "" }))), h("span", { class: "n" }, `${Math.round(v * 100)}%`)))),
         h("p", { class: "small muted" }, "המשקלות מתעדכנים לפי תוצאות אמיתיות: קריטריון שמפריד בין מוצרים מנצחים למפסידים מקבל משקל גדול יותר. צריך לפחות 5 מוצרים שהוכרעו."),
         h("div", { class: "row-flex" }, h("button", { class: "btn sm", onclick: async () => { try { const r = await tool("recalibrate_scoring", {}); out.textContent = r.changed ? `עודכן לגרסה ${r.version}.` : r.reason; } catch (e) { out.textContent = e.message; } } }, "כיול מחדש עכשיו")), out,
         (w.history || []).length ? h("details", {}, h("summary", {}, "היסטוריית שינויים"), h("pre", {}, JSON.stringify(w.history, null, 2))) : null)),
@@ -2462,7 +2534,7 @@ async function viewResearch() {
     if (res.some((x) => x && x.status !== "running")) toast("מחקר הסתיים");
     if ($root.dataset.view === "research") route({ quiet: true });
   }, 9000);
-  const lastLine = (l) => (l ? h("a", { class: "xs", href: `#research/${l.id}`, onclick: (e) => { e.preventDefault(); openRecordById("research", l.id); } }, l.status === "running" ? "רץ עכשיו…" : l.headline || l.title, h("span", { class: "faint" }, ` · ${ago(l.created)}`)) : h("span", { class: "xs faint" }, "עוד לא הורץ"));
+  const lastLine = (l) => (l ? h("a", { class: "xs", href: `#research/${l.id}`, onclick: (e) => { e.preventDefault(); openRecordById("research", l.id); } }, l.status === "running" ? "רץ עכשיו…" : human(l.headline || l.title), h("span", { class: "faint" }, ` · ${ago(l.created)}`)) : h("span", { class: "xs faint" }, "עוד לא הורץ"));
   const card = (x, manual) => h("div", { class: "card src-card" },
     h("div", { class: "row-flex" }, h("span", { class: "avatar" }, icon(SRC_ICON[x.key] || "search")), h("div", { class: "grow" }, h("b", {}, x.name), h("div", { class: "xs muted" }, x.area))),
     h("p", { class: "small" }, x.gives),
@@ -2475,7 +2547,7 @@ async function viewResearch() {
         : h("button", { class: `btn sm ${manual ? "" : "primary"}`, disabled: !manual && !x.on ? "true" : null, onclick: () => researchSheet(x, {}, manual) }, icon(manual ? "send" : "play", "sm"), manual ? "להכין בדיקה" : "להריץ")));
   const recent = d.recent.length ? h("div", { class: "rows" }, d.recent.map((r) => h("a", { class: "rec-row", href: `#research/${r.id}`, onclick: (e) => { e.preventDefault(); openRecordById("research", r.id); } },
     h("span", { class: "avatar" }, icon(SRC_ICON[r.source] || "search")),
-    h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, r.title), h("div", { class: "meta" }, pill(r.status === "running" ? "running" : r.status), r.headline ? h("span", { dir: "auto" }, r.headline) : null, r.product ? h("span", { class: "tag ltr" }, r.product) : null, h("span", { class: "id" }, r.id), h("span", { class: "faint" }, `· ${ago(r.created)}`)))))) : h("div", { class: "card empty" }, icon("chart"), h("b", {}, "עוד אין הרצות"), "המנהל הראשי בוחר ומריץ לבד, או לוחצים על מקור למעלה.");
+    h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, human(r.title)), h("div", { class: "meta" }, pill(r.status === "running" ? "running" : r.status), r.headline ? h("span", { dir: "auto" }, human(r.headline)) : null, r.product ? h("span", { class: "tag", dir: "auto" }, clip(nameOf(r.product), 40)) : null, h("span", { class: "faint" }, ago(r.created))))))) : h("div", { class: "card empty" }, icon("chart"), h("b", {}, "עוד אין הרצות"), "המנהל הראשי בוחר ומריץ לבד, או לוחצים על מקור למעלה.");
   return [
     h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "מחקר ונתונים"), h("div", { class: "sub" }, "כל כלי המחקר במקום אחד. כל הרצה נשמרת, מסוכמת בעברית ומופיעה גם בדף המוצר.")),
       h("button", { class: "btn sm", onclick: () => openAssistant({ prompt: "איזה מחקר הכי כדאי להריץ עכשיו למוצר המוביל, ולמה? תציע מקור וקלט מדויק.", ctx: { view: "research" } }) }, icon("spark", "sm"), "מה להריץ?")),
@@ -2512,7 +2584,7 @@ function chiefCard(c) {
     h("div", { class: "row-flex" }, h("span", { class: "avatar" }, icon("spark")),
       h("div", { class: "grow" }, h("b", {}, "המנהל הראשי"), h("div", { class: "xs muted" }, `בוחר לבד מילות מפתח, קישורים ומתחרים, מריץ מחקר ומפעיל את הסוכנים. ${c.enabled ? "כל בוקר ב-8:00, ובכל רגע מכאן." : "רץ רק כשלוחצים כאן."}`))),
     last ? h("a", { class: "chief-last small", href: `#run/${last.id}`, onclick: (e) => { e.preventDefault(); openRecordById("run", last.id); } },
-      h("span", { class: "xs faint" }, `ריצה אחרונה · ${ago(last.at)} · ${label(runStatus(last.status))}`), h("span", { class: "clamp2", dir: "auto" }, last.summary || "")) : h("span", { class: "xs faint" }, "עוד לא רץ."),
+      h("span", { class: "xs faint" }, `ריצה אחרונה · ${ago(last.at)} · ${label(runStatus(last.status))}`), h("span", { class: "clamp2", dir: "auto" }, human(last.summary || ""))) : h("span", { class: "xs faint" }, "עוד לא רץ."),
     (c.queue || []).length ? h("div", { class: "stack-sm" }, h("span", { class: "xs muted" }, "בתור לשעה הקרובה:"), h("div", { class: "chips wrap" }, c.queue.map((q) => h("span", { class: "tag", title: q.note, dir: "auto" }, q.name)))) : null,
     h("div", { class: "row-flex" }, h("span", { class: "grow" }),
       h("button", { class: "btn primary", onclick: (e) => runChief(c, CHIEF_ALL, e.currentTarget) }, icon("spark", "sm"), "שהמנהל יחליט ויריץ"))));
@@ -2547,7 +2619,7 @@ function researchSheet(x, ctx = {}, manual) {
       inputs[f.k] = el;
       return h("label", { class: "field" }, h("span", { class: "lbl" }, f.label), el);
     }),
-    ctx.product || ctx.problem ? h("p", { class: "xs muted" }, `התוצאה תקושר ל-${ctx.product || ctx.problem} ותופיע בדף שלו.`) : null,
+    ctx.product || ctx.problem ? h("p", { class: "xs muted" }, `התוצאה תישמר גם בדף של "${clip(nameOf(ctx.product || ctx.problem), 50)}".`) : null,
     h("p", { class: "xs faint" }, manual ? x.how : `${x.cost}. נשמרים רק מספרים ותובנות בניסוח שלנו.`),
     h("button", { class: "btn primary block", type: "submit" }, icon(manual ? "send" : "play", "sm"), manual ? "להכין בדיקה" : "להריץ"));
   const m = sheet({ kicker: [icon(SRC_ICON[x.key] || "search", "sm"), "מחקר"], title: x.name, body: form });
@@ -2600,7 +2672,7 @@ function researchData(r) {
     if ((d.angles || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "סוגי הוקים"), barList(d.angles.map(([k, c]) => [ANG(k), c]))));
     if ((d.formats || []).length) out.push(h("div", { class: "block" }, h("h4", {}, "פורמטים"), barList(d.formats.map(([k, c]) => [label(k), c]))));
   }
-  if (r.source === "traffic" && d.domain) out.push(kp([["ביקורים בחודש", d.visits != null ? `~${fmt(d.visits)}` : null], ["מקום בישראל", d.crank ? fmt(d.crank) : null], ["מקום בעולם", d.rank ? fmt(d.rank) : "מחוץ לדירוג"], ["לפני חודש", d.before ? fmt(d.before) : null]]));
+  if (r.source === "traffic" && d.domain) out.push(kp([["ביקורים בחודש", d.visits != null ? `כ-${fmt(d.visits)}` : null], ["מקום בישראל", d.crank ? fmt(d.crank) : null], ["מקום בעולם", d.rank ? fmt(d.rank) : "מחוץ לדירוג"], ["לפני חודש", d.before ? fmt(d.before) : null]]));
   return out;
 }
 function researchView(r, shown, ctx) {
@@ -2609,7 +2681,7 @@ function researchView(r, shown, ctx) {
   const paint = (x) => box.replaceChildren(...[
     x.status === "running" ? h("div", { class: "banner info" }, h("span", { class: "spin" }), h("p", {}, x.summary || "רץ עכשיו, לרוב 1–3 דקות. אפשר לסגור: התוצאה תישמר ותגיע התראה.")) : null,
     x.status === "waiting" ? h("div", { class: "banner info" }, icon("send"), h("p", {}, "מחכה לבדיקה בדפדפן. הפעולה המוכנה נמצאת ב\"מוכן לביצוע\".")) : null,
-    x.headline ? h("div", { class: "banner good" }, icon("bulb"), h("p", { dir: "auto" }, h("b", {}, x.headline))) : null,
+    x.headline ? h("div", { class: "banner good" }, icon("bulb"), h("p", { dir: "auto" }, h("b", {}, human(x.headline)))) : null,
     ...researchData(x),
     x.summary && x.status !== "running" ? h("div", { class: "block" }, h("h4", {}, "הסיכום"), h("div", { class: "card" }, md(x.summary))) : null,
   ].filter(Boolean));
@@ -2633,25 +2705,43 @@ function researchSheetFilled(x, ctx, manual, params) {
 }
 
 // ---------- products ----------
-// The product list as a decision board: score, money (profit before ads, break-even CPA), competition, suppliers,
-// research and the next step on each card, sorted and filtered by stage. Killed products fold at the bottom.
+// The product list as a decision board: a picture, the verdict in words, money (price, what is left before ads), delivery,
+// competition, suppliers, research and the next step on each card, sorted and filtered by stage. Killed products fold at the bottom.
 const STAGE_FLOW = ["idea", "research", "sourcing", "testing", "winner", "scaling"];
 function econOf(p, sup) {
   const cost = p.cost != null ? p.cost : sup ? sup.unit_cost : null;
   const ship = p.cost != null ? p.shipping_cost || 0 : sup ? sup.shipping_il || 0 : 0;
   if (!p.price || cost == null) return null;
   const net = p.price / 1.18, gross = net - net * 0.035 - cost - ship;
-  return { gross: Math.round(gross), pct: Math.round((100 * gross) / net), landed: Math.round((cost + ship) * 10) / 10, fromSupplier: p.cost == null };
+  return { gross: Math.round(gross), cost, ship, pct: Math.round((100 * gross) / net), landed: Math.round((cost + ship) * 10) / 10, fromSupplier: p.cost == null };
+}
+// What to do next with a product, or what is missing.
+function nextStep(p, sups, ours) {
+  if (p.cheapest_test) return ["הצעד הבא", p.cheapest_test];
+  if (!sups.length) return ["חסר", "ספק ששולח הזמנה בודדת, עם מחיר עד הלקוח"];
+  if (!p.price) return ["חסר", "מחיר מכירה"];
+  if (ours && !ours.length) return ["חסר", "תמונות שלנו לחנות ולמודעות"];
+  if (ours && !p.store_title) return ["חסר", "טקסט לעמוד המוצר"];
+  return p.main_risk ? ["הסיכון", p.main_risk] : null;
+}
+// The four numbers of a product, each saying what it is.
+function productTiles(p, e, sup, compsN) {
+  const tile = (k, v, hint, tone) => h("div", { class: `pm ${tone || ""}` }, h("div", { class: "k" }, k), h("div", { class: "v" }, v), hint ? h("div", { class: "h" }, hint) : null);
+  const days = (p.cost != null && p.shipping_days) || (sup && sup.shipping_days) || p.shipping_days;
+  return h("div", { class: "pc-metrics" },
+    tile("הלקוח משלם", p.price ? nis(p.price) : "לא נקבע", p.compare_at_price ? `לפני הנחה ${nis(p.compare_at_price)}` : "כולל מע״מ"),
+    e ? tile("נשאר לנו לפני פרסום", nis(e.gross), e.fromSupplier ? "לפי הספק הכי משתלם" : `אחרי מע״מ, מוצר ומשלוח`, e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad") : tile("נשאר לנו לפני פרסום", "לא ידוע", "חסר מחיר מספק"),
+    tile("מגיע ללקוח", days ? daysText(days) : "לא ידוע", days ? "מיום ההזמנה" : null),
+    tile("התחרות", compWord(p.c_competition), compsN === 1 ? "מתחרה אחד" : compsN ? `${compsN} מתחרים` : null, p.c_competition >= 4 ? "good" : p.c_competition != null && p.c_competition <= 2 ? "bad" : ""));
 }
 async function viewProducts(openId) {
   const [P, Sp, Cm, Rs] = await Promise.all(["product", "supplier", "competitor", "research"].map((t) => get("list", { type: t }).then((r) => r.records).catch(() => [])));
   COUNTS.product = P.length;
   const F = T("product").fields, W = SCHEMA.weights.values || {};
   const crits = Object.keys(F).filter((k) => F[k].criterion);
-  const short = (k) => F[k].label.replace(/^ציון: /, "").replace(/ \(.*\)$/, "");
   const rows = P.map((p) => {
-    const sups = Sp.filter((s) => s.product === p.id && s.status !== "rejected");
-    const sup = bestSupplier(sups);
+    const sups = Sp.filter((s) => (s.product === p.id || s.id === p.supplier) && s.status !== "rejected");
+    const sup = sups.find((s) => s.id === p.supplier) || bestSupplier(sups);
     const comps = Cm.filter((c) => (c.product === p.id || (p.problem && c.problem === p.problem)) && c.status !== "ignored");
     const scored = crits.filter((c) => p[c] != null).map((c) => [c, p[c]]);
     return { p, sups, sup, comps, research: Rs.filter((r) => r.product === p.id), econ: econOf(p, sup),
@@ -2664,37 +2754,33 @@ async function viewProducts(openId) {
   const listEl = h("div", { class: "pgrid" });
   const killedEl = h("div");
   const funnel = h("div", { class: "funnel", role: "tablist" });
-  const SORTS = { score: ["ציון", (a, b) => (b.p.score ?? 0) - (a.p.score ?? 0)], profit: ["רווח ליחידה", (a, b) => (b.econ ? b.econ.gross : -1e9) - (a.econ ? a.econ.gross : -1e9)], stage: ["שלב", (a, b) => STAGE_FLOW.indexOf(b.p.stage) - STAGE_FLOW.indexOf(a.p.stage) || (b.p.score ?? 0) - (a.p.score ?? 0)], updated: ["עודכן", (a, b) => String(b.p.updated || "").localeCompare(String(a.p.updated || ""))] };
+  const SORTS = { score: ["הכי מבטיח", (a, b) => (b.p.score ?? 0) - (a.p.score ?? 0)], profit: ["הכי הרבה רווח", (a, b) => (b.econ ? b.econ.gross : -1e9) - (a.econ ? a.econ.gross : -1e9)], stage: ["הכי מתקדם", (a, b) => STAGE_FLOW.indexOf(b.p.stage) - STAGE_FLOW.indexOf(a.p.stage) || (b.p.score ?? 0) - (a.p.score ?? 0)], updated: ["עודכן לאחרונה", (a, b) => String(b.p.updated || "").localeCompare(String(a.p.updated || ""))] };
   const sortSel = h("select", { class: "sort", "aria-label": "מיון", onchange: (e) => { sort = e.target.value; sessionStorage.setItem("s:product", sort); draw(); } }, Object.entries(SORTS).map(([k, [t]]) => h("option", { value: k, selected: k === sort ? "true" : null }, `מיון: ${t}`)));
-  const metric = (k, v, hint, tone) => h("div", { class: `pm ${tone || ""}` }, h("div", { class: "v" }, v), h("div", { class: "k" }, k), hint ? h("div", { class: "h" }, hint) : null);
   const card = (x) => {
     const p = x.p, e = x.econ;
     const open = (ev) => { if (ev) ev.preventDefault(); openRecord("product", p); };
-    const compOrders = x.comps.reduce((a, c) => a + (c.status === "direct" ? c.est_orders_month || 0 : 0), 0);
-    const next = p.cheapest_test ? ["הצעד הבא", p.cheapest_test] : p.main_risk ? ["הסיכון", p.main_risk] : !x.sups.length ? ["חסר", "ספק בלי מינימום עם מחיר עד הבית"] : !p.price ? ["חסר", "מחיר מכירה"] : null;
+    const next = nextStep(p, x.sups);
+    const [word, tone] = verdict(p.score, p.veto);
+    const shots = [...urlLines(p.images), ...(x.sup ? urlLines(x.sup.images) : []), ...x.sups.flatMap((q_) => urlLines(q_.images).slice(0, 1))];
     return h("article", { class: `card pcard ${p.veto ? "veto" : ""}` },
       h("a", { class: "pc-head", href: `#product/${p.id}`, onclick: open },
-        scoreRing(p.score, { veto: !!p.veto }),
-        h("div", { class: "grow" }, h("h3", { dir: "auto" }, p.name), h("div", { class: "meta" }, pill(p.stage), h("span", { class: "id" }, p.id), p.updated ? h("span", { class: "faint" }, ago(p.updated)) : null)),
+        h("span", { class: "pc-shot" }, firstPic(shots, "box")),
+        h("div", { class: "grow" }, h("h3", { dir: "auto" }, p.name),
+          h("div", { class: "meta" }, h("span", { class: `pill ${tone}`, title: p.score != null ? `ציון ${fmt(p.score)} מתוך 5` : null }, word), h("span", { class: "tag" }, `שלב: ${label(p.stage)}`))),
         icon("chevron", "sm")),
-      x.strong.length || x.weak.length ? h("div", { class: "pc-sw" },
-        x.strong.length ? h("span", { class: "good" }, "חזק: ", x.strong.map(([c, v]) => `${short(c)} ${v}`).join(" · ")) : null,
-        x.weak.length ? h("span", { class: "bad" }, "חלש: ", x.weak.map(([c, v]) => `${short(c)} ${v}`).join(" · ")) : null) : null,
-      h("div", { class: "pc-metrics" },
-        metric("מחיר", p.price ? money(p.price) : "–", p.compare_at_price ? `לפני הנחה ${money(p.compare_at_price)}` : null),
-        metric("רווח לפני פרסום", e ? money(e.gross) : "–", e ? `${e.pct}%${e.fromSupplier ? " · לפי ספק" : ""}` : "חסרה עלות", e ? (e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad") : ""),
-        metric("CPA לאיזון", e ? money(e.gross) : "–", e && e.gross > 0 ? `ROAS ${fmt(Math.round((10 * p.price) / e.gross) / 10)}` : null),
-        metric("תחרות", p.c_competition != null ? `${p.c_competition}/5` : "–", compOrders ? `ישירים ~${fmt(compOrders)}/ח׳` : x.comps.length ? `${x.comps.length} מתחרים` : "לא נבדק", p.c_competition >= 4 ? "good" : p.c_competition != null && p.c_competition <= 2 ? "bad" : "")),
+      x.strong.length || x.weak.length ? h("ul", { class: "pc-sw" },
+        x.strong.map(([c]) => h("li", { class: "good" }, icon("check", "sm"), critSay(c, true))),
+        x.weak.map(([c]) => h("li", { class: "bad" }, icon("alert", "sm"), critSay(c, false)))) : null,
+      productTiles(p, e, x.sup, x.comps.length),
       h("div", { class: "pc-facts" },
-        h("a", { href: `#product/${p.id}`, onclick: open }, icon("factory", "sm"), x.sups.length ? `${x.sups.length} ספקים${x.sup ? ` · הכי טוב ${money(x.sup.unit_cost + (x.sup.shipping_il || 0))} עד הבית` : ""}` : "אין ספקים עדיין"),
-        h("a", { href: "#competitor" }, icon("eye", "sm"), x.comps.length ? `${x.comps.length} מתחרים` : "אין מתחרים מקושרים"),
-        h("a", { href: "#research" }, icon("chart", "sm"), x.research.length ? `${x.research.length} הרצות מחקר` : "אין מחקר עדיין")),
-      next ? h("div", { class: "pc-next", dir: "auto" }, h("b", {}, `${next[0]}: `), next[1]) : null,
+        h("a", { href: `#product/${p.id}`, onclick: open }, icon("factory", "sm"), x.sups.length === 1 ? "ספק אפשרי אחד" : x.sups.length ? `${x.sups.length} ספקים אפשריים` : "עוד אין ספק"),
+        h("a", { href: "#research" }, icon("chart", "sm"), x.research.length === 1 ? "מחקר אחד" : x.research.length ? `${x.research.length} מחקרים` : "עוד לא נחקר"),
+        p.updated ? h("span", { class: "faint" }, `עודכן ${ago(p.updated)}`) : null),
+      next ? h("div", { class: "pc-next", dir: "auto" }, h("b", {}, `${next[0]}: `), h("span", { class: "clamp2" }, human(next[1]))) : null,
       h("div", { class: "pc-actions" },
-        h("button", { class: "btn sm", onclick: (ev) => runOnRecord(PRODUCT_AUTOMATIONS[1], p, ev.currentTarget) }, icon("target", "sm"), "לנקד מחדש"),
-        h("button", { class: "btn sm", onclick: () => researchPicker({ product: p.id, problem: p.problem }) }, icon("chart", "sm"), "מחקר"),
-        !x.sups.length ? h("button", { class: "btn sm", onclick: (ev) => runOnRecord(PRODUCT_AUTOMATIONS[0], p, ev.currentTarget) }, icon("factory", "sm"), "למצוא ספקים") : null,
-        h("button", { class: "btn sm primary", onclick: () => openAssistant({ prompt: `מה הצעד הבא הכי חשוב עבור ${p.id}?`, ctx: { type: "product", id: p.id } }) }, icon("spark", "sm"), "מה הלאה?")));
+        h("button", { class: "btn sm primary", onclick: open }, "לפתוח"),
+        h("button", { class: "btn sm", onclick: () => openAssistant({ prompt: `מה הצעד הבא הכי חשוב עבור ${p.id}?`, ctx: { type: "product", id: p.id } }) }, icon("spark", "sm"), "מה הלאה?"),
+        !x.sups.length ? h("button", { class: "btn sm", onclick: (ev) => runOnRecord(PRODUCT_AUTOMATIONS[0], p, ev.currentTarget) }, icon("factory", "sm"), "למצוא ספקים") : null));
   };
   const draw = () => {
     const live = rows.filter((x) => x.p.stage !== "killed");
@@ -2705,13 +2791,13 @@ async function viewProducts(openId) {
     const shown = live.filter((x) => (!stage || (x.p.stage || "idea") === stage) && (!ql || JSON.stringify(x.p).toLowerCase().includes(ql))).sort(SORTS[sort][1]);
     listEl.replaceChildren(...(shown.length ? shown.map(card) : [h("div", { class: "card empty" }, icon("box"), h("b", {}, live.length ? "אין מוצרים בשלב הזה" : "עוד אין מוצרים"), live.length ? "בחר שלב אחר." : "אפשר להוסיף, או לבקש מהעוזר להריץ את חוקר הכאבים ומנקד המוצרים.")]));
     const killed = rows.filter((x) => x.p.stage === "killed");
-    killedEl.replaceChildren(killed.length ? h("details", { class: "killed" }, h("summary", {}, `נפסלו (${killed.length})`), h("div", { class: "stack mt" }, killed.map((x) => h("a", { class: "row-flex small", href: `#product/${x.p.id}`, onclick: (ev) => { ev.preventDefault(); openRecord("product", x.p); } }, pill("killed"), h("span", { class: "grow", dir: "auto" }, x.p.name), x.p.veto ? h("span", { class: "xs faint", dir: "auto" }, x.p.veto) : null)))) : "");
+    killedEl.replaceChildren(killed.length ? h("details", { class: "killed" }, h("summary", {}, `נפסלו (${killed.length})`), h("div", { class: "stack mt" }, killed.map((x) => h("a", { class: "row-flex small", href: `#product/${x.p.id}`, onclick: (ev) => { ev.preventDefault(); openRecord("product", x.p); } }, pill("killed"), h("span", { class: "grow", dir: "auto" }, x.p.name), x.p.veto ? h("span", { class: "xs faint", dir: "auto" }, human(x.p.veto)) : null)))) : "");
   };
   draw();
   if (openId) { const r = P.find((x) => x.id === openId); setTimeout(() => (r ? openRecord("product", r) : openRecordById("product", openId))); }
   const lead = rows.filter((x) => x.p.stage !== "killed" && x.p.score != null).sort((a, b) => b.p.score - a.p.score)[0];
   return [
-    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "מוצרים"), h("div", { class: "sub" }, lead ? `המוביל: ${lead.p.name.split(":")[0]} (${fmt(lead.p.score)}). הציון לפי מודל גרסה ${SCHEMA.weights.version || 1}, שלומד מתוצאות.` : "כל מוצר עם הציון, הכסף, התחרות והצעד הבא.")),
+    h("div", { class: "page-head" }, h("div", { class: "grow" }, h("h1", {}, "מוצרים"), h("div", { class: "sub" }, lead ? `הכי מבטיח כרגע: ${nameOf(lead.p.id)}. ההערכה מבוססת על ${crits.length} שאלות, ורואים אותן בדף המוצר.` : "כל מוצר עם ההערכה, הכסף, התחרות והצעד הבא.")),
       h("button", { class: "btn primary", onclick: () => openRecord("product", null) }, icon("plus", "sm"), "מוצר חדש")),
     funnel,
     h("div", { class: "toolbar" }, h("div", { class: "search" }, icon("search", "sm"), h("input", { type: "search", placeholder: "חיפוש במוצרים…", dir: "auto", oninput: (e) => { q = e.target.value.trim(); draw(); } })), sortSel),
@@ -2726,7 +2812,17 @@ async function viewProducts(openId) {
 // store text) and the store. Long texts are folded; nothing is a wall of text.
 const imgSrc = (u) => { const m = /\/api\/app\?op=img&k=([a-f0-9]{24})/.exec(u || ""); return m ? `/api/app?op=img&k=${m[1]}` : u; };
 const urlLines = (t) => String(t || "").split(/\r?\n/).map((x) => x.trim()).filter((u) => /^https?:\/\//.test(u));
-const pic = (url, alt, cls) => h("img", { src: imgSrc(url), alt: alt || "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", class: cls || null });
+// A picture that doesn't load says so instead of leaving a torn icon; onFail can put something better there.
+const pic = (url, alt, cls, onFail) => {
+  const img = h("img", { src: imgSrc(url), alt: alt || "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", class: cls || null });
+  img.addEventListener("error", () => { if (onFail) onFail(img); else img.replaceWith(h("span", { class: "pic-gone" }, icon("image"), h("small", {}, "התמונה לא זמינה"))); });
+  return img;
+};
+// The first of these pictures that loads, else an icon.
+function firstPic(urls, ic) {
+  const [u, ...rest] = urls;
+  return u ? pic(u, "", null, (img) => img.replaceWith(firstPic(rest, ic))) : h("span", { class: "pic-gone" }, icon(ic || "image", "lg"));
+}
 // A description that holds HTML (some were written that way) as readable text, without running anything.
 const htmlText = (t) => (/<\/?(p|ul|li|h\d|br|strong)\b/i.test(t || "") ? new DOMParser().parseFromString(String(t).replace(/<\/(p|h\d|li|ul)>|<br\s*\/?>/gi, "\n").replace(/<li>/gi, "• "), "text/html").body.textContent.replace(/\n{3,}/g, "\n\n").trim() : t);
 const isCj = (sp) => /cjdropshipping\.com/.test(sp.url || "") || /^CJ /.test(sp.name || "");
@@ -2766,9 +2862,9 @@ function scoreBars(p) {
     const tone = v == null ? "none" : isVeto || v <= 2 ? "low" : v === 3 ? "mid" : "high";
     const lines_ = ev[c] || [];
     const row = h("div", { class: "sbar-row" },
-      h("div", { class: "sbar-name" }, F[c].label.replace("ציון: ", ""), h("span", { class: "w" }, `${Math.round((W[c] || 0) * 100)}%${F[c].computed ? " · מחושב" : ""}`)),
+      h("div", { class: "sbar-name" }, critName(c), h("span", { class: "w" }, `${Math.round((W[c] || 0) * 100)}% מהציון`)),
       h("div", { class: `sbar ${tone}`, role: "img", "aria-label": `${v ?? "אין"} מתוך 5` }, h("i", { class: `w${v || 0}` })),
-      h("b", { class: "sbar-v" }, v ?? "–"));
+      h("b", { class: `sbar-v ${tone}` }, gradeWord(v)));
     return lines_.length ? h("details", { class: "sbar-item" }, h("summary", {}, row), h("div", { class: "sbar-ev small" }, lines_.map((l) => h("p", { dir: "auto" }, inline(l))))) : h("div", { class: "sbar-item plain" }, row);
   }));
 }
@@ -2777,8 +2873,8 @@ function lightbox(a, opts = {}) {
   const inStore = ours && opts.product && urlLines(opts.product.images).includes(a.url);
   const act = async (fn, msg) => { try { const r = await fn(); toast(msg || (r && r.note) || "נשמר"); sh.close(true); if (opts.refresh) opts.refresh(); } catch (x) { toast(x.message, { bad: true }); } };
   const sh = sheet({
-    cls: "wide", kicker: [icon("image", "sm"), ours ? (a.source === "ours" ? "תמונה שלנו" : "נוצרה בסטודיו") : "תמונת ספק · פנימי בלבד", a.id ? h("span", { class: "ltr" }, a.id) : null],
-    title: a.title || "תמונה",
+    cls: "wide", kicker: [icon("image", "sm"), ours ? (a.source === "ours" ? "תמונה שלנו" : "נוצרה בסטודיו") : "תמונה של הספק, רק לצפייה כאן"],
+    title: human(a.title) || "תמונה",
     body: h("div", { class: "stack" },
       h("div", { class: "lb-img" }, isVid(a) && a.status !== "rendering" ? h("video", { src: imgSrc(a.url), controls: "", playsinline: "", preload: "metadata" }) : a.kind === "voice" ? h("audio", { src: imgSrc(a.url), controls: "", preload: "metadata" }) : isMedia(a) ? mediaThumb(a) : pic(a.url, a.title)),
       a.kind === "voice" && a.prompt ? h("p", { class: "small pre", dir: "rtl" }, a.prompt) : null,
@@ -2833,7 +2929,7 @@ async function studioSheet(p, opts = {}) {
     go.disabled = false; go.replaceChildren(...old);
   } }, icon("spark", "sm"), "ליצור");
   const sh = sheet({
-    cls: "wide", kicker: [icon("spark", "sm"), "סטודיו", h("span", { class: "ltr" }, p.id)], title: "ליצור תמונות שלנו",
+    cls: "wide", kicker: [icon("spark", "sm"), "סטודיו", nameOf(p.id)], title: "ליצור תמונות שלנו",
     body: h("div", { class: "stack-lg studio" }, status,
       h("div", { class: "field" }, h("span", { class: "lbl" }, "מה ליצור"), kinds),
       h("label", { class: "field" }, h("span", { class: "lbl" }, "מבריף (לא חובה)"), brief),
@@ -2925,7 +3021,7 @@ async function videoSheet(p, opts = {}) {
     : h("div", { class: "budget" }, h("div", { class: "row-flex small" }, h("span", { class: "grow" }, `וידאו וקול החודש: ${money(st.spent_ils)} מתוך ${money(st.monthly_ils)}`), h("span", { class: "faint" }, `${st.this_month.videos} קליפים · ${st.this_month.voices} קריינויות · ${st.this_month.ads} מודעות`)), h("div", { class: "meter" }, h("i", { class: `p${Math.min(100, Math.round((100 * st.spent_ils) / (st.monthly_ils || 1)) - (Math.round((100 * st.spent_ils) / (st.monthly_ils || 1)) % 5))}` })));
   const step = (n, title, note, on, ...kids) => h("section", { class: `card pad stack vstep${on ? "" : " off"}` }, h("div", { class: "row-flex" }, h("span", { class: "vnum" }, String(n)), h("h3", { class: "grow sub-h" }, title), on ? null : h("span", { class: "tag" }, "לא מחובר")), note ? h("p", { class: "xs faint" }, note) : null, ...kids);
   const sh = sheet({
-    cls: "wide", kicker: [icon("play", "sm"), "סטודיו וידאו", h("span", { class: "ltr" }, p.id)], title: "ליצור סרטון למודעה",
+    cls: "wide", kicker: [icon("play", "sm"), "סטודיו וידאו", nameOf(p.id)], title: "ליצור סרטון למודעה",
     body: h("div", { class: "stack-lg studio" }, banner, money_,
       step(1, "קליפ מתמונה שלנו", `המוצר נשאר כמו בתמונה. כ-${st ? money(st.video.ils_per_8s_clip) : "–"} לקליפ של כ-8 שניות, בלי דיבור ובלי טקסט.`, ready("video"),
         h("div", { class: "field" }, h("span", { class: "lbl" }, "מאיזו תמונה (שלנו בלבד)"), fromGrid),
@@ -2971,7 +3067,7 @@ function writerSheet(p, what, opts = {}) {
     } catch (x) { toast(x.message, { bad: true }); }
     go.disabled = false; go.replaceChildren(...old);
   } }, icon("spark", "sm"), "לכתוב");
-  const sh = sheet({ cls: "wide", kicker: [icon("edit", "sm"), "כתיבה", h("span", { class: "ltr" }, p.id)], title: what === "ad_copy" ? "טקסטים למודעות" : "טקסט לעמוד המוצר בחנות",
+  const sh = sheet({ cls: "wide", kicker: [icon("edit", "sm"), "כתיבה", nameOf(p.id)], title: what === "ad_copy" ? "טקסטים למודעות" : "טקסט לעמוד המוצר בחנות",
     body: h("div", { class: "stack-lg" }, h("p", { class: "small muted" }, "Claude כותב בעברית ובמילים שלנו מהעובדות שבמערכת: הבעיה, המוצר, המותג, תבניות ההוקים (מבנה בלבד) והלקחים. בלי טענות רפואיות, בלי מספרים או ביקורות מומצאים. קודם טיוטה, ונשמר רק כשבוחרים."), h("label", { class: "field" }, h("span", { class: "lbl" }, "כיוון (לא חובה)"), dir), out),
     foot: [go, keep] });
 }
@@ -2989,33 +3085,49 @@ async function fetchSupplierImages(sp, btn, after) {
   btn.disabled = false; btn.replaceChildren(...old);
 }
 function supplierCompare(p, sups, refresh) {
-  const best = bestSupplier(sups.filter((x) => x.id !== p.supplier));
+  const best = bestSupplier(sups.filter((x) => x.id !== p.supplier && x.unit_cost != null && x.shipping_il != null));
   const rank = (x) => ["chosen", "sample", "quoted", "contacted", "candidate", "rejected"].indexOf(x.status);
-  const rows = sups.slice().sort((a, b) => (b.id === p.supplier) - (a.id === p.supplier) || rank(a) - rank(b) || ((a.unit_cost ?? 1e9) + (a.shipping_il || 0)) - ((b.unit_cost ?? 1e9) + (b.shipping_il || 0)));
+  const rows = sups.slice().sort((a, b) => (b.id === p.supplier) - (a.id === p.supplier) || (b.role === "part") - (a.role === "part") || rank(a) - rank(b) || ((a.unit_cost ?? 1e9) + (a.shipping_il || 0)) - ((b.unit_cost ?? 1e9) + (b.shipping_il || 0)));
+  const kit = sups.some((x) => x.role === "part" && x.status !== "rejected");
+  const fact = (ic, text, cls) => h("li", { class: cls || null }, icon(ic, "sm"), h("span", {}, text));
+  // What is left of the price with this supplier. The chosen one counts everything the product costs (a kit has
+  // several items); another one is comparable only when the product is a single item.
+  const left = (x, landed) => {
+    if (x.role === "part" && p.supplier !== x.id) return ["part", landed != null ? `חלק מהערכה: מוסיף ${nis(x.unit_cost)} לעלות` : "חלק מהערכה"];
+    const e = p.supplier === x.id && p.cost != null ? econOf(p) : !kit && landed != null ? econOf({ price: p.price }, x) : null;
+    if (!e) return kit && landed != null ? ["part", "רק הפריט הזה, בלי שאר הערכה"] : null;
+    return [e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad", e.gross < 0 ? `מפסידים ${nis(-e.gross)} במחיר ${nis(p.price)}` : `נשארים לנו ${nis(e.gross)} לפני פרסום`];
+  };
   const card = (x) => {
     const imgs = urlLines(x.images);
-    const landed = x.unit_cost != null ? (x.unit_cost || 0) + (x.shipping_il || 0) : null;
-    const e = p.price && landed != null ? econOf({ price: p.price }, x) : null;
+    const landed = landedOf(x), name = supName(x), l = left(x, landed);
     const open = () => openRecordById("supplier", x.id);
-    return h("article", { class: `card scard${p.supplier === x.id ? " best" : ""}${x.status === "rejected" ? " off" : ""}` },
-      h("button", { class: "scard-img", onclick: () => (imgs.length ? lightbox({ title: x.name, url: imgs[0], source: "supplier" }) : open()), "aria-label": imgs.length ? "תמונת הספק" : x.name },
-        imgs.length ? pic(imgs[0], x.name) : h("span", { class: "ph" }, icon("factory", "lg")),
-        imgs.length ? h("span", { class: "badge-sup" }, "תמונת ספק · פנימי") : null,
-        imgs.length > 1 ? h("span", { class: "badge-n" }, `+${imgs.length - 1}`) : null),
+    return h("article", { class: `card scard${p.supplier === x.id ? " best" : ""}` },
+      h("button", { class: "scard-img", onclick: () => (imgs.length ? lightbox({ title: name, url: imgs[0], source: "supplier" }) : open()), "aria-label": imgs.length ? `תמונה: ${name}` : name },
+        imgs.length ? firstPic(imgs, "factory") : h("span", { class: "ph" }, icon("image", "lg"), h("small", {}, "אין תמונה מהספק"))),
       h("div", { class: "scard-body" },
-        h("div", { class: "row-flex" }, p.supplier === x.id ? h("span", { class: "pill brand plain" }, "הספק להזמנות") : best && best.id === x.id ? h("span", { class: "pill good plain" }, "הכי זול עד הבית") : null, x.status ? pill(x.status) : null, h("span", { class: "xs faint ltr" }, x.id)),
-        h("a", { href: `#supplier/${x.id}`, class: "scard-name", dir: "auto", onclick: (ev) => { ev.preventDefault(); open(); } }, x.name),
-        h("div", { class: "scard-nums" },
-          h("div", {}, h("b", {}, landed != null ? money(landed) : "–"), h("span", {}, "עד הבית")),
-          h("div", {}, h("b", {}, x.shipping_days ? fmt(x.shipping_days) : "–"), h("span", {}, "ימים")),
-          h("div", {}, h("b", { class: e ? (e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad") : "" }, e ? money(e.gross) : "–"), h("span", {}, "רווח ליחידה"))),
-        h("div", { class: "row-flex xs muted" }, x.platform ? h("span", { dir: "auto" }, x.platform) : null, x.moq ? h("span", { class: x.moq > 1 ? "bad" : "" }, `מינימום ${fmt(x.moq)}`) : null, x.rating ? h("span", {}, `★ ${fmt(x.rating)}`) : null),
-        !imgs.length && isCj(x) ? h("button", { class: "btn sm ghost", onclick: (ev) => fetchSupplierImages(x, ev.currentTarget, refresh) }, icon("image", "sm"), "תמונות מ-CJ") : null));
+        h("div", { class: "row-flex" }, p.supplier === x.id ? h("span", { class: "pill brand plain" }, "הספק שלנו") : x.role === "part" ? h("span", { class: "pill info plain" }, "חלק מהערכה") : best && best.id === x.id ? h("span", { class: "pill good plain" }, p.supplier ? "החלופה הכי זולה" : "הכי זול") : null,
+          x.status && x.status !== "candidate" ? pill(x.status) : null),
+        h("a", { href: `#supplier/${x.id}`, class: "scard-name", dir: "auto", onclick: (ev) => { ev.preventDefault(); open(); } }, name),
+        x.platform ? h("span", { class: "xs muted", dir: "auto" }, `דרך ${x.platform}`) : null,
+        landed != null ? h("div", { class: "scard-price" }, h("b", {}, nis(landed)), h("span", {}, "עולה לנו עד הלקוח"), h("small", {}, x.shipping_il != null ? `מוצר ${nis(x.unit_cost)} + משלוח ${nis(x.shipping_il)}` : `מוצר ${nis(x.unit_cost)}, מחיר המשלוח לא ידוע`)) : h("div", { class: "scard-price none" }, h("span", {}, "עוד אין מחיר")),
+        h("ul", { class: "scard-facts" },
+          fact("truck", x.shipping_days ? `מגיע ${daysText(x.shipping_days)}` : "זמן משלוח לא ידוע", x.shipping_days ? null : "faint"),
+          x.moq === 1 ? fact("check", "אפשר להזמין יחידה אחת") : x.moq ? fact("alert", `מינימום ${fmt(x.moq)} יחידות`, "bad") : null,
+          x.rating ? fact("thumb", `דירוג ${fmt(x.rating)} מתוך 5`) : null,
+          l ? fact(l[0] === "part" ? "plus" : "wallet", l[1], l[0] === "part" ? null : l[0]) : null),
+        h("div", { class: "row-flex scard-btns" },
+          h("button", { class: "btn sm", onclick: open }, "פרטים"),
+          x.url ? extLink(x.url, "לדף הספק", "btn sm ghost") : null,
+          !imgs.length && isCj(x) ? h("button", { class: "btn sm ghost", onclick: (ev) => fetchSupplierImages(x, ev.currentTarget, refresh) }, icon("image", "sm"), "להביא תמונה") : null)));
   };
+  const no = rows.filter((x) => x.status === "rejected"), yes = rows.filter((x) => x.status !== "rejected");
   const add = h("button", { class: "btn sm", onclick: () => { const sh = openRecord("supplier", null); setTimeout(() => { const sel = sh.el.querySelector("[name=product]"); if (sel) { const set = () => { sel.value = p.id; }; set(); setTimeout(set, 600); } }, 50); } }, icon("plus", "sm"), "ספק");
   const hunt = h("button", { class: "btn sm primary", onclick: (e) => runOnRecord(PRODUCT_AUTOMATIONS[0], p, e.currentTarget) }, icon("factory", "sm"), "למצוא ספקים");
-  return [h("div", { class: "row-flex sec-tools" }, h("p", { class: "xs faint grow" }, "תמונות הספקים מוצגות רק כאן, להשוואה. הן לא עולות לחנות ולא משמשות ליצירה."), add, hunt),
-    rows.length ? h("div", { class: "sgrid" }, rows.map(card)) : h("div", { class: "card empty" }, icon("factory"), h("b", {}, "עוד אין ספקים"), h("p", { class: "small" }, "צייד הספקים מחפש ספקים בלי מינימום, עם מחיר עד הבית ותמונות להשוואה."))];
+  return [h("div", { class: "row-flex sec-tools" }, hunt, add),
+    yes.length ? h("div", { class: "sgrid" }, yes.map(card)) : h("div", { class: "card empty" }, icon("factory"), h("b", {}, no.length ? "כל הספקים שנבדקו נדחו" : "עוד אין ספקים"), h("p", { class: "small" }, "צייד הספקים מחפש ספקים ששולחים הזמנה בודדת, עם מחיר עד הלקוח ותמונות להשוואה.")),
+    no.length ? h("details", { class: "card pad rejected" }, h("summary", {}, `נבדקו ונדחו (${no.length})`), h("ul", { class: "plain stack mt" }, no.map((x) => h("li", {},
+      h("a", { href: `#supplier/${x.id}`, class: "small", dir: "auto", onclick: (ev) => { ev.preventDefault(); openRecordById("supplier", x.id); } }, h("b", {}, supName(x))), h("div", { class: "xs muted", dir: "auto" }, rejectReason(x)))))) : null];
 }
 function galleryBlock(p, assets, briefs, refresh) {
   let filter = sessionStorage.getItem("f:assets") || "all";
@@ -3033,10 +3145,10 @@ function galleryBlock(p, assets, briefs, refresh) {
   };
   draw();
   const briefCard = (c) => h("article", { class: "card bcard" },
-    h("div", { class: "row-flex" }, pill(c.status), h("span", { class: "tag" }, label(c.kind) || "בריף"), h("span", { class: "xs faint ltr grow" }, c.id), c.asset_url ? pic(c.asset_url, "", "bthumb") : null),
-    h("a", { href: `#creative/${c.id}`, class: "bcard-title", dir: "auto", onclick: (e) => { e.preventDefault(); openRecordById("creative", c.id); } }, c.title),
-    c.brief ? h("p", { class: "small muted clamp3", dir: "auto" }, String(c.brief).replace(/\*\*/g, "").slice(0, 400)) : null,
-    h("div", { class: "row-flex" }, h("button", { class: "btn sm", onclick: () => studioSheet(p, { creative: c.id, kind: "ad", refresh }) }, icon("image", "sm"), "תמונה מהבריף"), c.ctr != null ? h("span", { class: "xs faint" }, `CTR ${fmt(c.ctr)}%`) : null));
+    h("div", { class: "row-flex" }, pill(c.status), h("span", { class: "tag" }, label(c.kind) || "בריף"), h("span", { class: "grow" }), c.asset_url ? pic(c.asset_url, "", "bthumb") : null),
+    h("a", { href: `#creative/${c.id}`, class: "bcard-title", dir: "auto", onclick: (e) => { e.preventDefault(); openRecordById("creative", c.id); } }, human(c.title)),
+    c.brief ? h("p", { class: "small muted clamp3", dir: "auto" }, human(String(c.brief).replace(/\*\*/g, "").slice(0, 400))) : null,
+    h("div", { class: "row-flex" }, h("button", { class: "btn sm", onclick: () => studioSheet(p, { creative: c.id, kind: "ad", refresh }) }, icon("image", "sm"), "תמונה מהבריף"), c.ctr != null ? h("span", { class: "xs faint" }, `${CTR_T}: ${fmt(c.ctr)}%`) : null));
   return [
     h("div", { class: "studio-cta" },
       h("button", { class: "cta big", onclick: () => studioSheet(p, { refresh }) }, h("span", { class: "cta-ic" }, icon("spark")), h("span", {}, h("b", {}, "ליצור תמונות"), h("small", {}, "מוצר, לייפסטייל, מודעות, באנר"))),
@@ -3046,7 +3158,7 @@ function galleryBlock(p, assets, briefs, refresh) {
       h("button", { class: "cta", onclick: () => uploadOurs(p, refresh) }, h("span", { class: "cta-ic" }, icon("camera")), h("span", {}, h("b", {}, "להעלות צילום שלנו"), h("small", {}, "למשל של הדוגמה, לשימוש כרפרנס")))),
     h("div", { class: "row-flex sec-tools" }, chips),
     grid,
-    h("div", { class: "row-flex sec-tools" }, h("h3", { class: "grow sub-h" }, `בריפים וקופי (${briefs.length})`), h("button", { class: "btn sm", onclick: (e) => runOnRecord(PRODUCT_AUTOMATIONS[2], p, e.currentTarget) }, icon("bot", "sm"), "סוכן הבריפים")),
+    h("div", { class: "row-flex sec-tools" }, h("h3", { class: "grow sub-h" }, `תוכניות וטקסטים למודעות (${briefs.length})`), h("button", { class: "btn sm", onclick: (e) => runOnRecord(PRODUCT_AUTOMATIONS[2], p, e.currentTarget) }, icon("bot", "sm"), "סוכן הבריפים")),
     briefs.length ? h("div", { class: "bgrid" }, briefs.slice(0, 12).map(briefCard)) : h("p", { class: "small muted" }, "עוד אין בריפים. \"טקסטים למודעות\" כותב 3 זוויות ושומר אותן כבריפים."),
   ];
 }
@@ -3063,6 +3175,12 @@ function storeSection(p, refresh) {
         p.description ? foldText(htmlText(p.description)) : null) : h("p", { class: "small muted" }, "עוד אין טקסט לחנות.")),
   ];
 }
+// A labelled text cut to three lines, with the rest one tap away.
+function moreText(name, text) {
+  const body = h("div", { class: "clamp3" }, h("b", {}, `${name}: `), inline(text));
+  const btn = String(text).length > 170 ? h("button", { class: "link-btn small", type: "button", onclick: () => { const on = body.classList.toggle("clamp3"); btn.textContent = on ? "להמשך" : "לקצר"; } }, "להמשך") : null;
+  return h("div", { class: "pc-next", dir: "auto" }, body, btn);
+}
 async function viewProductPage(id) {
   const [p, rel, assets, sups, briefs] = await Promise.all([
     get("get", { type: "product", id }),
@@ -3071,35 +3189,41 @@ async function viewProductPage(id) {
     get("list", { type: "supplier", product: id }).then((r) => r.records).catch(() => []),
     get("list", { type: "creative", product: id }).then((r) => r.records).catch(() => []),
   ]);
+  // The chosen supplier may be saved under another product (a mat that serves two kits).
+  if (p.supplier && !sups.some((x) => x.id === p.supplier)) { const x = await get("get", { type: "supplier", id: p.supplier }).catch(() => null); if (x) sups.unshift(x); }
   CURRENT = { view: "product", type: "product", id: p.id };
   const refresh = () => route({ quiet: true });
   const liveSups = sups.filter((s) => s.status !== "rejected");
   const sup = liveSups.find((s) => s.id === p.supplier && s.unit_cost != null) || bestSupplier(liveSups);
   const e = econOf(p, sup);
-  const F = T("product").fields, W = SCHEMA.weights.values || {};
+  const W = SCHEMA.weights.values || {};
   const scored = Object.keys(W).filter((c) => p[c] != null).map((c) => [c, p[c]]);
-  const short = (k) => F[k].label.replace(/^ציון: /, "").replace(/ \(.*\)$/, "");
   const strong = scored.filter(([, v]) => v >= 4).sort((a, b) => b[1] - a[1] || (W[b[0]] || 0) - (W[a[0]] || 0)).slice(0, 3);
   const weak = scored.filter(([, v]) => v <= 2).sort((a, b) => a[1] - b[1]).slice(0, 2);
   // the pictures: ours on the store first, then our others, then (marked) the supplier's
   const store = urlLines(p.images);
   const ours = assets.filter((a) => a.status !== "rejected").sort((a, b) => (store.includes(b.url) ? 2 : b.status === "approved" ? 1 : 0) - (store.includes(a.url) ? 2 : a.status === "approved" ? 1 : 0));
-  const supImgs = liveSups.flatMap((s) => urlLines(s.images).slice(0, 2).map((u) => ({ url: u, title: s.name, source: "supplier", sid: s.id })));
+  const supImgs = liveSups.slice().sort((a, b) => (b.id === p.supplier) - (a.id === p.supplier)).flatMap((s) => urlLines(s.images).slice(0, 2).map((u) => ({ url: u, title: supName(s), source: "supplier", sid: s.id })));
   const media = [...ours.map((a) => ({ ...a })), ...supImgs].slice(0, 7);
   const mainBox = h("div", { class: "pp-main" });
-  const showMain = (m) => mainBox.replaceChildren(
-    h("button", { class: "pp-main-btn", onclick: () => lightbox(m, { product: p, refresh }), "aria-label": "להגדיל" }, pic(m.url, m.title)),
-    m.source === "supplier" ? h("span", { class: "badge-sup" }, "תמונת ספק · פנימי בלבד") : m.source === "ours" ? h("span", { class: "badge-ours" }, "צילום שלנו") : null);
-  if (media.length) showMain(media[0]);
-  else mainBox.replaceChildren(h("div", { class: "pp-ph" }, icon("image", "lg"), h("b", {}, "עוד אין תמונות"), h("button", { class: "btn sm primary", onclick: () => studioSheet(p, { refresh }) }, icon("spark", "sm"), "ליצור תמונות")));
-  const thumbs = media.length > 1 ? h("div", { class: "pp-thumbs" }, media.map((m, i) => h("button", { class: `th${i === 0 ? " on" : ""}${m.source === "supplier" ? " sup" : ""}`, "aria-label": m.title || "תמונה", onclick: (ev) => { showMain(m); for (const b of ev.currentTarget.parentNode.children) b.classList.toggle("on", b === ev.currentTarget); } }, pic(m.url, "")))) : null;
-  const next = p.cheapest_test ? ["הצעד הבא", p.cheapest_test] : !liveSups.length ? ["חסר", "ספק בלי מינימום עם מחיר עד הבית"] : !ours.length ? ["חסר", "תמונות שלנו לחנות ולמודעות"] : !p.store_title ? ["חסר", "טקסט לעמוד המוצר"] : p.main_risk ? ["הסיכון", p.main_risk] : null;
+  const gone = new Set(); // pictures that didn't load: skipped, and their thumbnail goes
+  const noPic = () => mainBox.replaceChildren(h("div", { class: "pp-ph" }, icon("image", "lg"), h("b", {}, gone.size ? "התמונות לא נטענות" : "עוד אין תמונות"), h("button", { class: "btn sm primary", onclick: () => studioSheet(p, { refresh }) }, icon("spark", "sm"), "ליצור תמונות")));
+  const drop = (m) => { gone.add(m); const b = thumbs && thumbs.querySelector(`[data-n="${media.indexOf(m)}"]`); if (b) { const was = b.classList.contains("on"); b.remove(); if (was) showNext(); } else if (!thumbs) noPic(); };
+  const showNext = () => { const m = media.find((x) => !gone.has(x)); if (m) showMain(m); else noPic(); };
+  const showMain = (m) => {
+    mainBox.replaceChildren(
+      h("button", { class: "pp-main-btn", onclick: () => lightbox(m, { product: p, refresh }), "aria-label": "להגדיל" }, isMedia(m) ? mediaThumb(m) : pic(m.url, m.title, null, () => drop(m))),
+      m.source === "supplier" ? h("span", { class: "badge-sup" }, "תמונה של הספק") : m.source === "ours" ? h("span", { class: "badge-ours" }, "צילום שלנו") : null);
+    if (thumbs) for (const b of thumbs.children) b.classList.toggle("on", b.dataset.n === String(media.indexOf(m)));
+  };
+  const thumbs = media.length > 1 ? h("div", { class: "pp-thumbs" }, media.map((m, i) => h("button", { class: `th${m.source === "supplier" ? " sup" : ""}`, "data-n": String(i), "aria-label": human(m.title) || "תמונה", onclick: () => showMain(m) }, isMedia(m) ? mediaThumb(m) : pic(m.url, "", null, () => drop(m))))) : null;
+  showNext();
+  const next = nextStep(p, liveSups, ours);
   const problem = (rel.links || []).find((x) => x.field === "problem");
-  const metric = (k, v, hint, tone) => h("div", { class: `pm ${tone || ""}` }, h("div", { class: "v" }, v), h("div", { class: "k" }, k), hint ? h("div", { class: "h" }, hint) : null);
-  const research = rel.research || [];
-  const comps = rel.competitor || [];
+  const research = (rel.research || []).filter((r) => r.status !== "failed");
+  const comps = (rel.competitor || []).filter((c) => c.status !== "ignored");
   // sections, each with its anchor in the strip
-  const SECS = [["score", "ציון"], ["money", "כסף"], ["suppliers", `ספקים${liveSups.length ? ` ${liveSups.length}` : ""}`], ["competitors", `מתחרים${comps.length ? ` ${comps.length}` : ""}`], ["content", `תוכן${ours.length ? ` ${ours.length}` : ""}`], ["store", "חנות"], ["research", "מחקר"]];
+  const SECS = [["score", "הערכה"], ["money", "כסף"], ["suppliers", "ספקים"], ["competitors", "מתחרים"], ["content", "תמונות ותוכן"], ["store", "חנות"], ["research", "מחקר"]];
   const sec = (key, title, sub, ...kids) => h("section", { class: "pp-sec", id: `sec-${key}` }, h("div", { class: "pp-sec-head" }, h("h2", {}, title), sub ? h("p", { class: "small muted" }, sub) : null), ...kids);
   const strip = h("nav", { class: "pp-strip", "aria-label": "חלקי העמוד" }, SECS.map(([k, t]) => h("a", { href: `#product/${p.id}`, class: "chip", onclick: (ev) => { ev.preventDefault(); const el = document.getElementById(`sec-${k}`); if (el) el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" }); } }, t)));
   const evidenceRest = evidenceByCriterion(p.evidence, Object.keys(W))._;
@@ -3109,46 +3233,43 @@ async function viewProductPage(id) {
       h("span", { class: "grow" }),
       h("button", { class: "btn ghost icon", "aria-label": "עריכה", title: "עריכה", onclick: () => openRecord("product", p, { edit: true }) }, icon("edit")),
       h("button", { class: "btn ghost icon", "aria-label": "לשאול את העוזר", title: "לשאול את העוזר", onclick: () => openAssistant({ ctx: { type: "product", id: p.id } }) }, icon("spark"))),
-    p.veto ? h("div", { class: "banner bad" }, icon("alert"), h("p", {}, `${p.veto}. מוצר עם וטו לא ממשיך לבדיקה.`)) : null,
+    p.veto ? h("div", { class: "banner bad" }, icon("alert"), h("p", {}, `${human(p.veto)}. בגלל זה המוצר לא ממשיך.`)) : null,
     h("div", { class: "pp-hero card" },
       h("div", { class: "pp-media" }, mainBox, thumbs),
       h("div", { class: "pp-info" },
-        h("div", { class: "row-flex" }, pill(p.stage), h("span", { class: "xs faint ltr" }, p.id), problem ? h("a", { class: "xs", href: `#problem/${problem.id}`, onclick: (ev) => { ev.preventDefault(); openRecordById("problem", problem.id); } }, icon("target", "sm"), " ", String(problem.title).slice(0, 60)) : null),
+        h("div", { class: "row-flex" }, h("span", { class: "tag" }, `שלב: ${label(p.stage)}`), problem ? h("a", { class: "xs", href: `#problem/${problem.id}`, onclick: (ev) => { ev.preventDefault(); openRecordById("problem", problem.id); } }, icon("target", "sm"), " ", clip(human(problem.title), 70)) : null),
         h("h1", { class: "pp-title", dir: "auto" }, p.store_title || p.name),
         p.store_title && p.store_title !== p.name ? h("p", { class: "small muted", dir: "auto" }, p.name) : null,
         h("div", { class: "pp-score" }, scoreRing(p.score, { big: true, veto: !!p.veto }),
           h("div", { class: "stack-sm grow" },
-            strong.length ? h("div", { class: "sw good" }, icon("up", "sm"), h("span", {}, strong.map(([c, v]) => `${short(c)} ${v}`).join(" · "))) : null,
-            weak.length ? h("div", { class: "sw bad" }, icon("alert", "sm"), h("span", {}, weak.map(([c, v]) => `${short(c)} ${v}`).join(" · "))) : null,
-            h("a", { class: "xs", href: `#product/${p.id}`, onclick: (ev) => { ev.preventDefault(); document.getElementById("sec-score").scrollIntoView({ behavior: "smooth" }); } }, "איך הציון בנוי ←"))),
-        h("div", { class: "pc-metrics" },
-          metric("מחיר", p.price ? money(p.price) : "–", p.compare_at_price ? `לפני הנחה ${money(p.compare_at_price)}` : null),
-          metric("רווח לפני פרסום", e ? money(e.gross) : "–", e ? `${e.pct}%${e.fromSupplier ? " · לפי ספק" : ""}` : "חסרה עלות", e ? (e.gross >= 60 ? "good" : e.gross >= 30 ? "warn" : "bad") : ""),
-          metric("CPA לאיזון", e ? money(e.gross) : "–", e && e.gross > 0 ? `ROAS ${fmt(Math.round((10 * p.price) / e.gross) / 10)}` : null),
-          metric("תחרות", p.c_competition != null ? `${p.c_competition}/5` : "–", p.market_orders_est ? `ישירים ~${fmt(p.market_orders_est)}/ח׳` : comps.length ? `${comps.length} מתחרים` : "לא נבדק", p.c_competition >= 4 ? "good" : p.c_competition != null && p.c_competition <= 2 ? "bad" : "")),
-        next ? h("div", { class: "pc-next", dir: "auto" }, h("b", {}, `${next[0]}: `), next[1]) : null,
+            h("h2", { class: `verdict ${verdict(p.score, p.veto)[1]}` }, verdict(p.score, p.veto)[0]),
+            strong.map(([c]) => h("div", { class: "sw good" }, icon("check", "sm"), h("span", {}, critSay(c, true)))),
+            weak.map(([c]) => h("div", { class: "sw bad" }, icon("alert", "sm"), h("span", {}, critSay(c, false)))),
+            h("a", { class: "xs", href: `#product/${p.id}`, onclick: (ev) => { ev.preventDefault(); document.getElementById("sec-score").scrollIntoView({ behavior: "smooth" }); } }, "למה? לראות את כל השיקולים"))),
+        productTiles(p, e, sup, comps.length),
+        next ? moreText(next[0], next[1]) : null,
         h("div", { class: "pp-actions" },
           h("button", { class: "btn primary", onclick: () => studioSheet(p, { refresh }) }, icon("spark", "sm"), "ליצור תמונות"),
           h("button", { class: "btn", onclick: () => writerSheet(p, "ad_copy", { refresh }) }, icon("mega", "sm"), "טקסטים למודעות"),
           h("button", { class: "btn", onclick: () => openAssistant({ prompt: `מה הצעד הבא הכי חשוב עבור ${p.id}?`, ctx: { type: "product", id: p.id } }) }, icon("bulb", "sm"), "מה הלאה?")))),
     stageSteps(p.stage),
     strip,
-    sec("score", "ציון המוצר", `משוקלל לפי מודל גרסה ${SCHEMA.weights.version || 1}, שלומד מתוצאות. לוחצים על קריטריון כדי לראות את הראיות שלו.`, h("div", { class: "card pad" }, scoreBars(p)),
+    sec("score", "למה ההערכה הזו", "השאלות ששאלנו על המוצר ומה יצא. לוחצים על שאלה כדי לראות על מה התשובה מבוססת.", h("div", { class: "card pad" }, scoreBars(p)),
       h("div", { class: "row-flex" }, PRODUCT_AUTOMATIONS.filter((a) => a.icon !== "factory" && a.icon !== "image").map((a) => h("button", { class: "btn sm", onclick: (ev) => runOnRecord(a, p, ev.currentTarget, { refresh }) }, icon(a.icon, "sm"), a.label)))),
-    sec("money", "כלכלת יחידה", e && e.fromSupplier ? `לפי הספק הכי משתלם (${sup.id}). העלות של המוצר עצמו עוד לא נקבעה.` : null, econBlock(p, sup)),
-    sec("suppliers", "ספקים", "השוואה לפי עלות עד הבית, ימי משלוח ורווח ליחידה.", ...supplierCompare(p, sups, refresh)),
+    sec("money", "לאן הולך הכסף מכל מכירה", e && e.fromSupplier ? `לפי הספק הכי משתלם כרגע: ${supName(sup)}.` : null, econBlock(p, sup)),
+    sec("suppliers", "ספקים", "מי שולח את המוצר ישר ללקוח, כמה זה עולה לנו ותוך כמה זמן זה מגיע.", ...supplierCompare(p, sups, refresh)),
     sec("competitors", "מתחרים", null, await competitorBlock(p, { refresh })),
     sec("content", "תוכן: תמונות וטקסטים", "הכל שלנו: נוצר בסטודיו או צולם על ידינו. מכאן זה הולך לחנות ולקמפיינים.", ...galleryBlock(p, assets, briefs, refresh)),
     sec("store", "בחנות", null, ...storeSection(p, refresh)),
     sec("research", "מחקר וראיות", null,
-      p.main_risk || p.cheapest_test ? h("div", { class: "facts" }, p.main_risk ? h("div", { class: "fact wide" }, h("div", { class: "k" }, "הסיכון העיקרי"), h("div", { class: "v", dir: "auto" }, inline(p.main_risk))) : null, p.cheapest_test ? h("div", { class: "fact wide" }, h("div", { class: "k" }, "הבדיקה הזולה ביותר"), h("div", { class: "v", dir: "auto" }, inline(p.cheapest_test))) : null) : null,
-      research.length ? h("div", { class: "rows" }, research.slice(0, 8).map((r) => h("a", { class: "rec-row", href: `#research/${r.id}`, onclick: (ev) => { ev.preventDefault(); openRecordById("research", r.id); } }, h("span", { class: "avatar" }, icon("chart")), h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, r.title), h("div", { class: "meta" }, r.status ? pill(r.status) : null, h("span", { class: "id" }, r.id), r.updated ? h("span", {}, ago(r.updated)) : null))))) : null,
+      p.main_risk || p.cheapest_test ? h("div", { class: "facts" }, p.main_risk ? h("div", { class: "fact wide" }, h("div", { class: "k" }, "הסיכון העיקרי"), h("div", { class: "v soft", dir: "auto" }, inline(p.main_risk))) : null, p.cheapest_test ? h("div", { class: "fact wide" }, h("div", { class: "k" }, "הצעד הבא: הבדיקה הזולה ביותר"), h("div", { class: "v soft", dir: "auto" }, inline(p.cheapest_test))) : null) : null,
+      research.length ? h("div", { class: "rows" }, research.slice(0, 5).map((r) => h("a", { class: "rec-row", href: `#research/${r.id}`, onclick: (ev) => { ev.preventDefault(); openRecordById("research", r.id); } }, h("span", { class: "avatar" }, icon("chart")), h("div", { class: "main" }, h("div", { class: "title", dir: "auto" }, human(r.title)), h("div", { class: "meta" }, r.status ? pill(r.status) : null, r.updated ? h("span", {}, ago(r.updated)) : null))))) : null,
       h("div", { class: "row-flex" }, h("button", { class: "btn sm", onclick: () => researchPicker({ product: p.id, problem: p.problem }) }, icon("chart", "sm"), "מחקר נתונים")),
       evidenceRest.length ? h("details", { class: "card pad" }, h("summary", {}, "ראיות כלליות"), h("div", { class: "mt" }, md(evidenceRest.join("\n")))) : null,
       p.notes ? h("details", { class: "card pad" }, h("summary", {}, "הערות"), h("div", { class: "mt" }, md(p.notes))) : null,
       p.supplier_questions ? h("details", { class: "card pad" }, h("summary", {}, "שאלות לספקים"), h("div", { class: "mt" }, md(p.supplier_questions))) : null,
       await connections("product", p, rel)),
-    h("p", { class: "meta-line" }, `נוצר ${stamp(p.created)} ע״י ${byWho(p.created_by)} · עודכן ${ago(p.updated)} ע״י ${byWho(p.updated_by)}`),
+    metaLine(p),
   ];
 }
 
@@ -3227,7 +3348,7 @@ async function announce(n) {
   const x = items.find((i) => !i.read);
   if (!x || $root.dataset.view === "inbox") { if ($root.dataset.view === "inbox") route({ quiet: true }); return; }
   const el = h("a", { class: `heads-up k-${x.kind}`, href: x.url.replace(/^\//, "") || "#inbox", onclick: async () => { el.remove(); await post({ op: "notif_read", ids: [x.id] }).catch(() => {}); pulse(); } },
-    h("span", { class: "avatar" }, icon(KIND_ICON[x.kind] || "bell")), h("div", { class: "grow" }, h("b", { dir: "auto" }, x.title), x.body ? h("span", { class: "small", dir: "auto" }, x.body) : null));
+    h("span", { class: "avatar" }, icon(KIND_ICON[x.kind] || "bell")), h("div", { class: "grow" }, h("b", { dir: "auto" }, human(x.title)), x.body ? h("span", { class: "small", dir: "auto" }, human(x.body)) : null));
   document.body.append(el);
   haptic(12);
   requestAnimationFrame(() => el.classList.add("in"));
@@ -3313,7 +3434,7 @@ async function boot(to) {
     SCHEMA = await get("schema");
     ME = SCHEMA.me;
     phaseLabels();
-    OV = await get("overview");
+    [OV] = await Promise.all([get("overview"), loadNames()]);
     COUNTS = OV.counts;
     PULSE.approvals = PENDING = (OV.approvals_pending || []).length;
     if (to) history.replaceState(null, "", `#${to}`);

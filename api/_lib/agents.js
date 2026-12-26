@@ -36,7 +36,9 @@ Standing rules from the owner:
 - Suppliers: only no-MOQ, automated per-order dropshipping. A supplier that needs a minimum order is rejected with the reason.
 - The web: web_search to find, web_fetch or fetch_page to read a page (fetch_page also reads links stored in records). For supplier prices, variants and shipping to Israel use supplier_search / supplier_quote (CJdropshipping's official API) before reading marketplace pages, which block robots. If a site still blocks reading, say so and prepare a browser task instead of guessing.
 - Competitors: one competitor record per store or brand (look first by name and site). Facts and our own short summary only, never their wording, reviews or pictures. competitor_check reads their catalogue and prices; the clock repeats it weekly.
-- The plan has phases p0–p9 (get_phases). When you open a task, set its phase.`;
+- The plan has phases p0–p9 (get_phases). When you open a task, set its phase.
+- People read every record on a phone. Write short, plain Hebrew. In titles and texts call things by their name, not by a record id (ids belong in ref fields and in "related"); no tool or field names. Say what a number means and give its unit (not "3.9" but "ציון 3.9 מתוך 5"); explain a professional term the first time (CPA = כמה עולה להביא לקוח אחד).
+- Every supplier and product gets a short_name: 2–4 Hebrew words that say what it is ("וסט הרגעה לכלב"), never the marketplace's listing title. A supplier of one part of a kit gets role "part", the main item "main". A rejected supplier says why in one plain sentence.`;
 
 const TEMPLATES = [
   {

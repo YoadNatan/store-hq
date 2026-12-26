@@ -594,19 +594,19 @@ function marketOf(p, comps) {
     else if (crowd <= 6) score = 3;
     else if (crowd <= 10) score = 2;
     else score = 1;
-    why.push(`בישראל: ${direct.length} ישירים, ${indirect.length} עקיפים${provenIL.length ? `; עם סימני מכירה: ${provenIL.map((c) => c.name).join(", ")}` : "; לאף אחד עוד אין סימן מכירה מובהק (מודעה 30+ יום, 30+ הזמנות בחודש או 50+ ביקורות)"}.`);
+    why.push(`בישראל: ${direct.length} מתחרים ישירים, ${indirect.length} עקיפים${provenIL.length ? `; עם סימני מכירה: ${provenIL.map((c) => c.name).join(", ")}` : "; לאף אחד עוד אין סימן מכירה מובהק (מודעה 30+ יום, 30+ הזמנות בחודש או 50+ ביקורות)"}.`);
     if (!provenIL.length && provenAbroad) why.push("הביקוש מוכח בחו״ל.");
   }
   const adsPressure = direct.reduce((a, c) => a + (c.ads_active || 0), 0);
-  if (adsPressure >= 25) { score -= 1; why.push(`${adsPressure} מודעות פעילות אצל הישירים: עלות קהל גבוהה.`); }
+  if (adsPressure >= 25) { score -= 1; why.push(`${adsPressure} מודעות פעילות אצל המתחרים הישירים, ולכן הפרסום יהיה יקר יותר.`); }
   const ours = p.price;
   const cheap = ours ? direct.filter((c) => c.price_min != null && c.price_min < ours * 0.6) : [];
-  if (cheap.length >= 2) { score -= 1; why.push(`${cheap.length} ישירים מוכרים ב-40%+ פחות מאיתנו: מלחמת מחירים.`); }
+  if (cheap.length >= 2) { score -= 1; why.push(`${cheap.length} מתחרים ישירים מוכרים ב-40% ויותר פחות מאיתנו: מלחמת מחירים.`); }
   if ((p.c_gap || 0) >= 4 && score <= 3) { score += 1; why.push("בידול חזק (c_gap 4+) מפצה על חלק מהצפיפות."); }
   score = Math.max(1, Math.min(5, score));
   const known = direct.filter((c) => c.est_orders_month != null);
   const orders = known.length ? known.reduce((a, c) => a + c.est_orders_month, 0) : null;
-  if (orders != null) why.push(`הישירים מוכרים יחד כ-${n0(orders)} הזמנות בחודש (הערכה, ${known.length} מתוך ${direct.length}).`);
+  if (orders != null) why.push(orders ? `המתחרים הישירים מוכרים יחד כ-${n0(orders)} הזמנות בחודש (הערכה, לפי ${known.length} מתוך ${direct.length}).` : `לא זוהו מכירות אצל המתחרים הישירים (הערכה, לפי ${known.length} מתוך ${direct.length}).`);
   return { score, label: SCORE_LABEL[score], direct: direct.length, indirect: indirect.length, proven: provenIL.map((c) => c.id), proven_abroad: provenAbroad, ads_pressure: adsPressure, market_orders: orders, why };
 }
 async function market(productId, by) {
@@ -680,7 +680,7 @@ async function compare(productId) {
   const stale = theirs.filter((c) => !c.last_checked).length;
   if (stale) insights.push(`${stale} מתחרים עוד לא נבדקו.`);
   const m = marketOf(p, rows);
-  const selling = theirs.filter((c) => c.est_orders_month != null).sort((a, b) => b.est_orders_month - a.est_orders_month);
+  const selling = theirs.filter((c) => c.est_orders_month > 0).sort((a, b) => b.est_orders_month - a.est_orders_month);
   if (selling.length) insights.push(`הכי הרבה מכירות (הערכה): ${selling.slice(0, 3).map((c) => `${c.name} כ-${n0(c.est_orders_month)} בחודש`).join(", ")}.`);
   return { product: { id: p.id, name: p.name }, ours, competitors: theirs, insights, market: m };
 }

@@ -166,7 +166,7 @@ function pickVariant(list, { vid, match } = {}) {
 // One CJ listing in depth: variants, weight and shipping to Israel per variant. vid or match picks the variant to
 // save (it is always quoted); otherwise the middle-priced of the first few. With product (PD-…), saves it as a supplier
 // candidate (per-order, MOQ 1) linked to that product; with supplier (SP-…), updates that record.
-async function quote({ id, product, supplier, variants = 3, vid, match, save, by } = {}) {
+async function quote({ id, product, supplier, variants = 3, vid, match, save, by, short_name } = {}) {
   if (!id) throw bad("צריך id של המוצר ב-CJ (pid)");
   if (!cjOn()) return { ok: false, error: HOW.cj };
   const d = await cjProduct(id);
@@ -193,6 +193,7 @@ async function quote({ id, product, supplier, variants = 3, vid, match, save, by
     const fields = {
       images: (d.images || []).slice(0, 8).join("\n") || undefined,
       name: `CJ – ${d.title.slice(0, 60)} (${id})`,
+      short_name: short_name || undefined,
       kind: "dropship_platform", platform: "CJdropshipping", url: d.url, moq: 1, status: "candidate",
       unit_cost: unit != null ? round(unit * USD_ILS()) : undefined,
       shipping_il: ship ? round(ship.cost_usd * USD_ILS()) : undefined,
