@@ -123,6 +123,15 @@ async function readFile(key) {
   const f = await S.getJSON(`img:${key}`);
   return f ? { mime: f.mime, buf: Buffer.from(f.data, "base64") } : null;
 }
+// Figma's asset links stop working after 7 days (all our pictures went blank on 15.12.2026), so what is behind one is
+// copied to our own storage when the asset is saved. Any other link is kept as it is.
+const EXPIRING = /^https:\/\/www\.figma\.com\/api\/mcp\/asset\//;
+async function keepUrl(url) {
+  if (!EXPIRING.test(url || "")) return url;
+  const f = await assetBytes({ url }).catch(() => null);
+  if (!f || !EXT[f.mime]) throw bad("הקישור של Figma כבר לא עובד (הוא תקף 7 ימים). צריך לייצא את התמונה שוב.");
+  return (await storeFile(f.buf, f.mime)).url;
+}
 // The bytes of one of our own pictures (an asset), for a reference.
 async function assetBytes(a) {
   const m = /[?&]k=([a-f0-9]{24})/.exec(a.url || "");
@@ -357,4 +366,4 @@ async function supplierImages(id, by) {
   return { ok: true, supplier: sp.id, images: imgs.length, note: "תמונות הספק נשמרו כקישורים לצפייה פנימית בלבד: לא עולות לחנות ולא משמשות כרפרנס ליצירה." };
 }
 
-module.exports = { generate, upload, toStore, write, budget, askBudget, supplierImages, readFile, storeFile, assetBytes, productFacts, KINDS, ASPECTS, PRICES, priceUsd, foreign, _setFetch };
+module.exports = { generate, upload, toStore, write, budget, askBudget, supplierImages, readFile, storeFile, keepUrl, assetBytes, productFacts, KINDS, ASPECTS, PRICES, priceUsd, foreign, _setFetch };

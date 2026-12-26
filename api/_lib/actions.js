@@ -60,7 +60,7 @@ function draftMessage(product, sup, extra) {
   return {
     subject: (() => { const en = String(product.name).replace(/[^\x20-\x7E]/g, " ").replace(/[^A-Za-z0-9]+$/, "").replace(/\s+/g, " ").trim(); return `Dropshipping inquiry: single orders to Israel${/[A-Za-z]{3}/.test(en) ? ` (${en.slice(0, 60)})` : ""}`; })(),
     message: [
-      `Hello ${String(sup.name).replace(/[^\x20-\x7E]/g, "").split(":")[0].trim() || "there"} team,`,
+      /cjdropshipping/i.test(`${sup.platform || ""} ${sup.url || ""}`) ? "Hello CJdropshipping team," : `Hello ${String(sup.name).replace(/[^\x20-\x7E]/g, "").split(":")[0].trim() || "there"} team,`,
       "",
       `We are a new online pet brand in Israel and we are interested in ${item}.`,
       "We work with dropshipping only: each customer order is placed with you one by one and shipped directly to the customer in Israel. We do not hold stock.",
