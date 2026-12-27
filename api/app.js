@@ -80,14 +80,16 @@ const inviteLink = (req, r) => ({ user: r.user, link: `${H.siteOf(req)}/#invite/
 module.exports = async (req, res) => {
   // Our own pictures kept in Redis (when Vercel Blob isn't connected): public by an unguessable key, so Shopify can
   // read them when a product is pushed. Never anything but studio pictures and our own uploads.
-  if (req.method === "GET" && /[?&]op=img(&|$)/.test(req.url || "")) {
+  // Shopify asks with HEAD before it downloads; a refusal there leaves the product with no pictures.
+  if (["GET", "HEAD"].includes(req.method) && /[?&]op=img(&|$)/.test(req.url || "")) {
     const f = await require("./_lib/studio.js").readFile(H.query(req).k).catch(() => null);
     if (!f) { res.statusCode = 404; return res.end("not found"); }
     res.statusCode = 200;
     res.setHeader("Content-Type", f.mime);
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    return res.end(f.buf);
+    res.setHeader("Content-Length", f.buf.length);
+    return res.end(req.method === "HEAD" ? undefined : f.buf);
   }
   // The collector on the owner's computer has its own token, good for its work only.
   if (req.method === "POST" && req.headers.authorization) {

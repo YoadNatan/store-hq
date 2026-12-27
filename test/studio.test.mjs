@@ -93,7 +93,12 @@ test("with an approved budget: pictures become our assets, served without Blob, 
   assert.equal(img.status, 200);
   assert.equal(img.headers.get("content-type"), "image/png");
   assert.deepEqual(Buffer.from(await img.arrayBuffer()), PNG);
+  const head = await fetch(`${base}/api/app?op=img&k=${k}`, { method: "HEAD" }); // Shopify asks this first, and skips the picture on a refusal
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-type"), "image/png");
+  assert.equal(head.headers.get("content-length"), String(PNG.length));
   assert.equal((await fetch(`${base}/api/app?op=img&k=../../x`)).status, 404);
+  assert.equal((await fetch(`${base}/api/app?op=img&k=../../x`, { method: "HEAD" })).status, 404);
   const st = await tool("studio_status", {});
   assert.equal(st.images_this_month, 2);
   assert.ok(st.spent_ils > 0.4 && st.spent_ils < 0.6, String(st.spent_ils));
