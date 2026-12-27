@@ -74,6 +74,9 @@ async function readPage(chrome, job) {
     // Public pages only, as a visitor: if someone signed in to Facebook in this profile, don't read.
     const { cookies } = await chrome.send("Storage.getCookies");
     if (cookies.some((c) => c.name === "c_user" && /facebook\.com$/.test(c.domain))) return { state: "refused", why: "signed in to Facebook" };
+    // A tab opened in the background counts as hidden and is never drawn, so a page that draws its charts only when
+    // they are on screen (Google Trends) would stay empty.
+    await s("Emulation.setFocusEmulationEnabled", { enabled: true });
     await s("Network.enable");
     await s("Network.setExtraHTTPHeaders", { headers: { "Accept-Language": "en-US,en;q=0.9" } });
     const nav = await s("Page.navigate", { url: job.url });

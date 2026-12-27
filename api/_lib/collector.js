@@ -28,6 +28,8 @@ async function pair() {
 async function claim(code, name) {
   // DEL answers 1 only once, so a code can't be used twice.
   if (!code || Number(await S.cmd("DEL", `colpair:${hash(code)}`)) !== 1) throw fail("הקוד פג או כבר נוצל. צריך ליצור פקודה חדשה בהגדרות.", 403);
+  // A reinstall usually brings a fixed program, so a page the old one couldn't read is tried again; a site's refusal still rests.
+  for (const k of KEYS) if ((await S.cmd("GET", restKey(k))) === "unreadable") await S.del(restKey(k));
   const token = `shqc_${crypto.randomBytes(32).toString("base64url")}`;
   await S.setJSON(CFG, { hash: hash(token), name: String(name || "").replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 60) || "מחשב", since: new Date().toISOString(), seen: new Date().toISOString() });
   return { token };
@@ -62,7 +64,7 @@ const READ = {
   // The chart keeps its numbers in a table for screen readers: a date, then one number per term.
   trends: `(() => {${STOPPED}
     const table = [...document.querySelectorAll("table")].find((t) => t.rows.length > 20);
-    if (!table) return { state: "wait", why: /Oops|went wrong/i.test(seen) ? "page error" : /doesn.t have enough data/i.test(seen) ? "no data" : "no table" };
+    if (!table) return { state: "wait", why: /Oops|went wrong/i.test(seen) ? "page error" : /doesn.t have enough data/i.test(seen) ? "no data" : "no table, page " + document.visibilityState + ", " + document.querySelectorAll("svg").length + " charts, " + seen.length + " letters" };
     const MON = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
     const day = (s) => {
       const t = s.replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, "").trim();
@@ -168,8 +170,8 @@ async function result(b) {
   const j = (await waiting()).find((x) => x.id === b.id);
   if (!j) return { ok: true, ignored: true };
   if (b.state !== "ok") {
-    await S.cmd("SET", restKey(j.source), "1", "EX", 86400);
-    await drop(j, b.state === "refused" ? (REFUSED[b.why] || "האתר לא אפשר לקרוא את הדף, אז האוסף במחשב עצר.") : `האוסף במחשב לא הצליח לקרוא את הדף (${String(b.why || b.state || "").replace(/[^\w ]/g, "").slice(0, 60)}).`);
+    await S.cmd("SET", restKey(j.source), b.state === "refused" ? "refused" : "unreadable", "EX", 86400);
+    await drop(j, b.state === "refused" ? (REFUSED[b.why] || "האתר לא אפשר לקרוא את הדף, אז האוסף במחשב עצר.") : `האוסף במחשב לא הצליח לקרוא את הדף (${String(b.why || b.state || "").replace(/[^\w ,]/g, "").slice(0, 80)}).`);
     return { ok: true };
   }
   const data = clean(j.source, b);

@@ -86,7 +86,7 @@ test("a computer that is off for days gets no new work, and disconnecting ends i
 const CHROME = process.env.SHQ_CHROME || ["/opt/pw-browsers/chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome"].find((f) => fs.existsSync(f));
 const MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
 const PAGES = {
-  "/trends": `<iframe src="about:blank?recaptcha" width="1" height="1"></iframe><div id=c>loading</div><script>setTimeout(() => { document.getElementById("c").innerHTML = "<table><tr><th>x</th><th>y</th></tr>" + ${JSON.stringify(Array.from({ length: 60 }, (_, i) => { const d = new Date(Date.UTC(2025, 9, 26) + i * 7 * 864e5); return `<tr><td>\u202a${MON[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}\u202c</td><td>${i < 55 ? 40 : "&lt;1"}</td></tr>`; }).join(""))} + "</table>"; }, 500)</script>`,
+  "/trends": `<iframe src="about:blank?recaptcha" width="1" height="1"></iframe><div id=c>loading</div><script>setTimeout(() => requestAnimationFrame(() => { document.getElementById("c").innerHTML = "<table><tr><th>x</th><th>y</th></tr>" + ${JSON.stringify(Array.from({ length: 60 }, (_, i) => { const d = new Date(Date.UTC(2025, 9, 26) + i * 7 * 864e5); return `<tr><td>\u202a${MON[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}\u202c</td><td>${i < 55 ? 40 : "&lt;1"}</td></tr>`; }).join(""))} + "</table>"; }), 500)</script>`,
   "/meta": `<div>~1,200 results</div><script type="application/json">${JSON.stringify({ a: [{ search_results_connection: { count: 1200, edges: [{ node: { collated_results: [{ ad_archive_id: "1", page_id: "55555", page_name: "Shop", start_date: 1764547200, snapshot: { display_format: "VIDEO", body: { text: "SECRET" }, link_url: "https://a.co.il" } }] } }] } }] })}</script>`,
   "/cards": `<div><div>~2 results</div><div class=l>${[1, 2].map((i) => `<div><div><span>Library ID: 90${i}</span></div><span>Started running on Dec ${i}, 2026 · x</span><a href="https://www.facebook.com/12345${i}/">Shop ${i}</a><a href="https://l.facebook.com/l.php?u=https%3A%2F%2Fa.co.il">go</a><video></video></div>`).join("")}</div></div>`,
   "/limit": "<title>Error 429 (Too Many Requests)!!1</title><p>That is an error.</p>",
@@ -99,7 +99,8 @@ test("the real program opens the pages, reads them and stops at a robot check", 
   const env = { ...process.env, SHQ_COLLECTOR_HOME: home, SHQ_CHROME: CHROME, SHQ_CHROME_ARGS: "--headless=new --no-sandbox", SHQ_GAP_MS: "0", SHQ_WAIT_MS: "15000", SHQ_TEST_HOST: host, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" };
   const run = (...a) => new Promise((ok) => { let out = ""; const p = spawn(process.execPath, ["public/collector/collector.mjs", ...a], { env }); p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { out += d; }); p.on("close", (code) => ok({ code, out })); });
   try {
-    assert.equal((await run("claim", base, await codeOf())).code, 0);
+    const claim = async () => assert.equal((await run("claim", base, await codeOf())).code, 0);
+    await claim();
     assert.equal(fs.statSync(path.join(home, "config.json")).mode & 0o777, 0o600);
     const go = async (source, params, at) => {
       const r = await tool("research_run", { source, params });
@@ -117,12 +118,16 @@ test("the real program opens the pages, reads them and stops at a robot check", 
     assert.equal(recs[2].data.count, 2); assert.deepEqual(recs[2].data.formats, [["video", 2]]);
     assert.ok(!JSON.stringify(recs).includes("SECRET"));
     assert.match(recs[3].summary, /אימות רובוט/);
-    await S.del("colrest:trends");
+    await claim(); // reinstalling doesn't shorten the rest a site asked for
+    assert.equal(await S.cmd("GET", "colrest:trends"), "refused");
+    await S.cmd("SET", "colrest:trends", "unreadable");
+    await claim(); // but it does after a page our own program failed to read
+    assert.equal(await S.cmd("GET", "colrest:trends"), null);
     const limit = await go("trends", { terms: "עומס" }, `${host}/limit`);
     await run();
     assert.match((await tool("get_record", { type: "research", id: limit })).summary, /429/);
     const bad = await go("meta_ads", { q: "ג" }, "example.com/x");
     await run();
     assert.equal((await tool("get_record", { type: "research", id: bad })).status, "failed", "another site is never opened");
-  } finally { web.close(); fs.rmSync(home, { recursive: true, force: true }); }
+  } finally { web.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 });
